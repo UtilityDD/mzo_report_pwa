@@ -578,10 +578,13 @@ class DataHub {
                 }
 
                 // Lazy dumps (Meter, CAPEX): never full-GET without a cheap version.
-                // Clerk sheets (Loss, Collection, …): same-day skip on page open;
-                // header Sync / a new day still downloads so paste-updates appear.
+                // Homepage Sync still skips them via skipVercelBody below.
+                // A report that passes forceCheck (PM Surya Ghar) downloads when
+                // Google sends no ETag, Last-Modified, or length, then compares
+                // the body fingerprint. Clerk sheets (Loss, Collection, …):
+                // same-day skip on page open; header Sync / a new day still downloads.
                 if (!force && hasBody && !remoteVer) {
-                    if (dataset.lazySync) {
+                    if (dataset.lazySync && !forceCheck) {
                         this.syncStatus[key] = 'done';
                         return 'unchanged';
                     }

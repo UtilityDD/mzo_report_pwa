@@ -541,35 +541,75 @@ function visibleOfficeTabs() {
       paintKpis(base);
       paintAnalysis(viewRows(base));
     }
+    const PMSGY_JOBS = [
+      ['CACHE_PMSGY_MALDA', 'Malda'],
+      ['CACHE_PMSGY_UD', 'Raiganj'],
+      ['CACHE_PMSGY_DD', 'Balurghat']
+    ];
+    function rowsFromCsvs(csvs) {
+      const parts = [];
+      for (let i = 0; i < PMSGY_JOBS.length; i++) parts.push(ingest(csvs[i] || '', PMSGY_JOBS[i][1]));
+      return parts[0].concat(parts[1], parts[2]);
+    }
+    function paintRows(rows) {
+      let maxLast = 0;
+      rows.forEach((r) => { if (r.last > maxLast) maxLast = r.last; });
+      const label = fmtDate(maxLast);
+      const el = document.getElementById('asOn');
+      el.textContent = 'As on ' + label;
+      el.hidden = !label;
+      try { localStorage.setItem('mzo_pmsgy_as_on', label); } catch (_) {}
+      if (window.MzoScope) rows = MzoScope.filterRows(rows);
+      rawData = rows;
+      if (!rawData.length) throw new Error('empty');
+      populateFilters();
+      applyFilters();
+      document.getElementById('loading').hidden = true;
+    }
+    function pmsgyVersionStamp() {
+      return PMSGY_JOBS.map((job) => {
+        try { return localStorage.getItem('mzo_hub_ver_' + job[0]) || ''; } catch (_) { return ''; }
+      }).join('|');
+    }
     async function loadData() {
       const err = document.getElementById('error');
       err.style.display = 'none';
       try {
         if (!window.mzoDataHub) throw new Error('Data hub missing');
-        const jobs = [
-          ['CACHE_PMSGY_MALDA', 'Malda'],
-          ['CACHE_PMSGY_UD', 'Raiganj'],
-          ['CACHE_PMSGY_DD', 'Balurghat']
-        ];
-        await Promise.all(jobs.map((j) => window.mzoDataHub.waitForDataset(j[0])));
-        const parts = [];
-        for (let i = 0; i < jobs.length; i++) {
-          const csv = (await window.mzoDataHub.get(jobs[i][0])) || '';
-          parts.push(ingest(csv, jobs[i][1]));
+        const peeked = await Promise.all(PMSGY_JOBS.map((job) => (
+          typeof window.mzoDataHub._peek === 'function'
+            ? window.mzoDataHub._peek(job[0])
+            : Promise.resolve('')
+        )));
+        let painted = false;
+        if (peeked.every((csv) => csv)) {
+          try { paintRows(rowsFromCsvs(peeked)); painted = true; } catch (_) {}
         }
-        let rows = parts[0].concat(parts[1], parts[2]);
-        let maxLast = 0;
-        rows.forEach((r) => { if (r.last > maxLast) maxLast = r.last; });
-        const label = fmtDate(maxLast);
-        const el = document.getElementById('asOn');
-        el.textContent = 'As on ' + label;
-        el.hidden = !label;
-        try { localStorage.setItem('mzo_pmsgy_as_on', label); } catch (_) {}
-        if (window.MzoScope) rows = MzoScope.filterRows(rows);
-        rawData = rows;
-        if (!rawData.length) throw new Error('empty');
-        populateFilters();
-        applyFilters();
+        // Google's published CSV has no ETag or Last-Modified. forceCheck
+        // downloads and fingerprint-compares; a plain wait would keep IndexedDB.
+        const results = await Promise.all(PMSGY_JOBS.map((job) => (
+          window.mzoDataHub.waitForDataset(job[0], { forceCheck: true })
+        )));
+        const updated = results.some((result) => result === 'updated');
+        if (painted && updated) {
+          const stamp = pmsgyVersionStamp();
+          let reload = true;
+          try {
+            if (sessionStorage.getItem('mzo_pmsgy_reload_ver') === stamp) reload = false;
+            else sessionStorage.setItem('mzo_pmsgy_reload_ver', stamp);
+          } catch (_) {}
+          if (reload) {
+            window.location.reload();
+            return;
+          }
+        }
+        if (!painted || updated) {
+          const csvs = [];
+          for (let i = 0; i < PMSGY_JOBS.length; i++) {
+            csvs.push((await window.mzoDataHub.get(PMSGY_JOBS[i][0])) || '');
+          }
+          paintRows(rowsFromCsvs(csvs));
+        }
       } catch (e) {
         console.error(e);
         err.textContent = 'Could not load PM Surya Ghar. Refresh this page.';
