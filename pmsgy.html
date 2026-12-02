@@ -84,6 +84,21 @@
     tbody tr:hover { background: #f0fdfa; }
     tr.total { font-weight: 700; background: #f1f5f9; cursor: default; }
     tr.total:hover { background: #f1f5f9; }
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { background: #f1f5f9; color: var(--text); }
+    th.sortable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+    th.sortable .sort-mark {
+      font-style: normal; font-weight: 700; font-size: 9px; line-height: 1;
+      margin-left: 3px; opacity: 0.55; color: var(--muted); vertical-align: middle;
+    }
+    th.sortable:hover .sort-mark { opacity: 0.9; }
+    th.sortable.sorted,
+    th.sortable.sorted .sort-mark { color: var(--primary); }
+    th.sortable.sorted .sort-mark { opacity: 1; }
+    table.summary thead th.sortable:hover,
+    table.summary thead th.sortable:first-child:hover { background: #f1f5f9; }
+    table.summary thead th.sortable.sorted,
+    table.summary thead th.sortable.sorted:first-child { background: #f0fdfa; color: var(--primary); }
     .badge { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 7px; background: #e2e8f0; }
     .badge.Feasibility { background: #ffedd5; color: #9a3412; }
     .badge.Vendor { background: #ede9fe; color: #5b21b6; }
@@ -192,6 +207,7 @@
     let analysisJump = true;
     let stageDrill = '';
     let consumerByAppl = {};
+    const tabSort = { region: null, division: null, ccc: null, vendor: null, stage: null, applications: null };
 
     function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function parseCsv(text) {
@@ -428,6 +444,116 @@
       }
       return rows;
     }
+    function sortBlankText(value) {
+      if (value == null) return true;
+      const s = String(value).trim();
+      return !s || /^(?:[-–—]|n\/?a|null|undefined)$/i.test(s);
+    }
+    function sortNumber(value) {
+      if (typeof value === 'number') return isFinite(value) ? value : null;
+      if (sortBlankText(value)) return null;
+      let s = String(value).trim().replace(/,/g, '').replace(/₹/g, '').replace(/\s+/g, '');
+      s = s.replace(/^rs\.?/i, '');
+      if (s.endsWith('%')) s = s.slice(0, -1);
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Z]*)$/);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return isFinite(n) ? n : null;
+    }
+    function sortDate(value) {
+      if (value instanceof Date) {
+        const t = value.getTime();
+        return isFinite(t) && t > 0 ? t : null;
+      }
+      if (typeof value === 'number') return isFinite(value) && value > 0 ? value : null;
+      if (sortBlankText(value)) return null;
+      const s = String(value).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+        const t = Date.parse(s);
+        return isNaN(t) ? null : t;
+      }
+      const ms = parseDate(s);
+      return ms || null;
+    }
+    function sortMissing(value, type) {
+      if (type === 'num' || type === 'pct') return sortNumber(value) == null;
+      if (type === 'date') return sortDate(value) == null;
+      return sortBlankText(value);
+    }
+    function textCmp(a, b) {
+      return String(a == null ? '' : a).localeCompare(String(b == null ? '' : b), undefined, { sensitivity: 'base', numeric: true });
+    }
+    function compareSort(a, b, type, dir) {
+      const missingA = sortMissing(a, type);
+      const missingB = sortMissing(b, type);
+      if (missingA || missingB) {
+        if (missingA && missingB) return 0;
+        return missingA ? 1 : -1;
+      }
+      let cmp = 0;
+      if (type === 'num' || type === 'pct') cmp = sortNumber(a) - sortNumber(b);
+      else if (type === 'date') cmp = sortDate(a) - sortDate(b);
+      else cmp = textCmp(a, b);
+      if (!cmp) return 0;
+      return dir === 'desc' ? -cmp : cmp;
+    }
+    function sortSummaryBuckets(buckets, spec) {
+      const list = buckets.slice();
+      list.sort((a, b) => {
+        if (!spec) return (b.total - a.total) || a.label.localeCompare(b.label);
+        const cmp = compareSort(a[spec.key], b[spec.key], spec.type, spec.dir);
+        return cmp || a.label.localeCompare(b.label);
+      });
+      return list;
+    }
+    function sortStageGroups(groups, spec) {
+      const list = groups.slice();
+      list.sort((a, b) => {
+        if (!spec) return (b.total - a.total) || a.stage.localeCompare(b.stage);
+        const cmp = compareSort(a[spec.key], b[spec.key], spec.type, spec.dir);
+        return cmp || a.stage.localeCompare(b.stage) || a.sub.localeCompare(b.sub);
+      });
+      return list;
+    }
+    function consumerSortValue(row, key) {
+      if (key === 'consumer') return row.name || row.appl || '';
+      if (key === 'consumerId') return row.consumerId;
+      if (key === 'mobile') return row.mobile;
+      if (key === 'stage') return row.stage;
+      if (key === 'kw') return row.kw;
+      if (key === 'net') return row.net;
+      return row[key];
+    }
+    function sortConsumerRows(rows, spec) {
+      const list = rows.slice();
+      list.sort((a, b) => {
+        if (!spec) return (a.connected === b.connected ? 0 : a.connected ? 1 : -1) || a.appl.localeCompare(b.appl);
+        const cmp = compareSort(consumerSortValue(a, spec.key), consumerSortValue(b, spec.key), spec.type, spec.dir);
+        return cmp || (a.name || a.appl || '').localeCompare(b.name || b.appl || '') || a.appl.localeCompare(b.appl);
+      });
+      return list;
+    }
+    function firstSortDir(type) {
+      return (type === 'num' || type === 'pct' || type === 'date') ? 'desc' : 'asc';
+    }
+    function cycleSort(tab, key, type) {
+      const cur = tabSort[tab];
+      if (cur && cur.key === key) tabSort[tab] = { key: key, type: type, dir: cur.dir === 'asc' ? 'desc' : 'asc' };
+      else tabSort[tab] = { key: key, type: type, dir: firstSortDir(type) };
+      return tabSort[tab];
+    }
+    function sortMark(on, dir) {
+      return '<i class="sort-mark" aria-hidden="true">' + (on ? (dir === 'asc' ? '▲' : '▼') : '↕') + '</i>';
+    }
+    function sortTh(spec, key, type, inner, className, opts) {
+      opts = opts || {};
+      const on = !!(spec && spec.key === key);
+      const cls = ['sortable', className || '', on ? 'sorted' : ''].filter(Boolean).join(' ');
+      const ariaSort = on ? (spec.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+      const ariaLabel = opts.aria ? ' aria-label="' + esc(opts.aria) + '"' : '';
+      const mark = opts.mark === false ? '' : sortMark(on, on ? spec.dir : '');
+      return '<th class="' + cls + '" data-sort="' + key + '" data-sort-type="' + type + '" tabindex="0" aria-sort="' + ariaSort + '"' + ariaLabel + '>' + inner + mark + '</th>';
+    }
     function tally(rows, field) {
       const map = {};
       rows.forEach((r) => {
@@ -450,7 +576,7 @@
         if (r.subsidyDisbursed) b.subsidyDisbursed += 1;
         if (r.category === 'RWA') b.rwa += 1;
       });
-      return Object.values(map).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+      return Object.values(map);
     }
     function paintKpis(base) {
       const n = (fn) => base.filter(fn).length;
@@ -499,11 +625,16 @@ function visibleOfficeTabs() {
         return '<td class="num' + hot + '">' + n.toLocaleString('en-IN') + '</td>';
       }).join('');
     }
-    function summaryNumHeads() {
+    function summaryNumHeads(spec) {
       return SUMMARY_NUMS.map((col) => {
         const label = col[1].replace('\n', ' ');
-        const lines = col[1].split('\n').map((line) => '<span>' + esc(line) + '</span>').join('');
-        return '<th class="num" aria-label="' + esc(label) + '">' + lines + '</th>';
+        const on = !!(spec && spec.key === col[0]);
+        const parts = col[1].split('\n');
+        const lines = parts.map((line, i) => {
+          const mark = i === parts.length - 1 ? sortMark(on, on ? spec.dir : '') : '';
+          return '<span>' + esc(line) + mark + '</span>';
+        }).join('');
+        return sortTh(spec, col[0], 'num', lines, 'num', { aria: label, mark: false });
       }).join('');
     }
     function officeRows(buckets, kind) {
@@ -527,28 +658,37 @@ function visibleOfficeTabs() {
     function summaryTable(kind, rows) {
       const field = kind === 'region' ? 'REGION_NORM' : kind === 'division' ? 'DIVISION_NORM' : kind === 'ccc' ? 'CCC_NORM' : 'vendorLabel';
       const title = kind === 'region' ? 'Region' : kind === 'division' ? 'Division' : kind === 'ccc' ? 'CCC' : 'Vendor';
-      const head = kind === 'ccc' ? '<th>CCC</th><th>Division</th>' : '<th>' + title + '</th>';
+      const spec = tabSort[kind];
+      const head = kind === 'ccc'
+        ? sortTh(spec, 'label', 'text', 'CCC') + sortTh(spec, 'division', 'text', 'Division')
+        : sortTh(spec, 'label', 'text', title);
       const klass = kind === 'ccc' ? 'summary with-division' : 'summary';
-      return '<div class="scroll"><table class="' + klass + '"><thead><tr>' + head + summaryNumHeads() +
-        '</tr></thead><tbody>' + officeRows(tally(rows, field), kind) + '</tbody></table></div>';
+      const buckets = sortSummaryBuckets(tally(rows, field), spec);
+      return '<div class="scroll"><table class="' + klass + '"><thead><tr>' + head + summaryNumHeads(spec) +
+        '</tr></thead><tbody>' + officeRows(buckets, kind) + '</tbody></table></div>';
     }
-    function stageTable(rows) {
+    function stageGroups(rows) {
       const map = {};
       rows.forEach((r) => {
-        const key = r.stage + '	' + r.sub;
+        const key = r.stage + '\t' + r.sub;
         if (!map[key]) map[key] = { stage: r.stage, sub: r.sub, total: 0 };
         map[key].total += 1;
       });
-      const stages = Object.values(map).sort((a, b) => b.total - a.total || a.stage.localeCompare(b.stage));
+      return Object.values(map);
+    }
+    function stageTable(rows) {
+      const spec = tabSort.stage;
+      const stages = sortStageGroups(stageGroups(rows), spec);
       const sum = stages.reduce((n, s) => n + s.total, 0);
       const body = stages.map((s) =>
         '<tr data-drill="stage" data-stage="' + esc(s.stage) + '" data-sub="' + esc(s.sub) + '"><td>' + esc(s.stage) + '</td><td>' + esc(s.sub) + '</td><td class="num">' + s.total + '</td></tr>'
       ).join('') || '<tr><td colspan="3" class="muted">No applications in this view.</td></tr>';
-      return '<div class="scroll"><table><thead><tr><th>Current stage</th><th>Sub status</th><th class="num">Total</th></tr></thead><tbody>' +
+      const head = sortTh(spec, 'stage', 'text', 'Current stage') + sortTh(spec, 'sub', 'text', 'Sub status') + sortTh(spec, 'total', 'num', 'Total', 'num');
+      return '<div class="scroll"><table><thead><tr>' + head + '</tr></thead><tbody>' +
         body + (stages.length ? '<tr class="total"><td>Total</td><td></td><td class="num">' + sum + '</td></tr>' : '') + '</tbody></table></div>';
     }
     function applicationTable(rows) {
-      const list = rows.slice().sort((a, b) => (a.connected === b.connected ? 0 : a.connected ? 1 : -1) || a.appl.localeCompare(b.appl));
+      const list = sortConsumerRows(rows, tabSort.applications);
       const shown = list.slice(0, 150);
       consumerByAppl = {};
       shown.forEach((r) => { consumerByAppl[r.appl] = r; });
@@ -563,14 +703,21 @@ function visibleOfficeTabs() {
       ).join('') || '<tr><td colspan="6" class="muted">No applications in this view.</td></tr>') +
         (list.length ? '<tr class="total"><td>Total</td><td colspan="5">' + list.length.toLocaleString('en-IN') +
           (list.length > shown.length ? ' · first ' + shown.length + ' shown' : '') + '</td></tr>' : '');
-      return '<div class="scroll"><table class="consumer-list"><thead><tr><th>Consumer</th><th>Consumer ID</th><th>Mobile</th><th class="wide-col">Stage</th><th class="wide-col num">kW</th><th class="wide-col">Net metering</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      const spec = tabSort.applications;
+      const head = sortTh(spec, 'consumer', 'text', 'Consumer') +
+        sortTh(spec, 'consumerId', 'text', 'Consumer ID') +
+        sortTh(spec, 'mobile', 'text', 'Mobile') +
+        sortTh(spec, 'stage', 'text', 'Stage', 'wide-col') +
+        sortTh(spec, 'kw', 'num', 'kW', 'wide-col num') +
+        sortTh(spec, 'net', 'date', 'Net metering', 'wide-col');
+      return '<div class="scroll"><table class="consumer-list"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     const EXCEL_TAB = { region: 'Region', division: 'Division', ccc: 'CCC', vendor: 'Vendor', stage: 'Stage', applications: 'Consumers' };
     const EXCEL_NUM_HEADS = ['App. Received', 'Vendor Selected', 'Agreement Done', 'Installation Done', 'Inspection Approved', 'Pending Inspection', 'Subsidy Redeemed', 'Subsidy Disbursed', 'RWA'];
     function summarySheet(kind, rows) {
       const field = kind === 'region' ? 'REGION_NORM' : kind === 'division' ? 'DIVISION_NORM' : kind === 'ccc' ? 'CCC_NORM' : 'vendorLabel';
       const title = EXCEL_TAB[kind] || 'Report';
-      const buckets = tally(rows, field);
+      const buckets = sortSummaryBuckets(tally(rows, field), tabSort[kind]);
       const header = (kind === 'ccc' ? ['CCC', 'Division'] : [title]).concat(EXCEL_NUM_HEADS);
       if (!buckets.length) return [header, ['No applications in this view']];
       const sum = { total: 0, vendor: 0, agreement: 0, installationDone: 0, inspectionApproved: 0, pendingInspection: 0, subsidyRedeemed: 0, subsidyDisbursed: 0, rwa: 0 };
@@ -584,20 +731,14 @@ function visibleOfficeTabs() {
       return [header].concat(body);
     }
     function stageSheet(rows) {
-      const map = {};
-      rows.forEach((r) => {
-        const key = r.stage + '\t' + r.sub;
-        if (!map[key]) map[key] = { stage: r.stage, sub: r.sub, total: 0 };
-        map[key].total += 1;
-      });
-      const stages = Object.values(map).sort((a, b) => b.total - a.total || a.stage.localeCompare(b.stage));
+      const stages = sortStageGroups(stageGroups(rows), tabSort.stage);
       const header = ['Current stage', 'Sub status', 'Total'];
       if (!stages.length) return [header, ['No applications in this view']];
       const sum = stages.reduce((n, s) => n + s.total, 0);
       return [header].concat(stages.map((s) => [s.stage, s.sub, s.total]), [['Total', '', sum]]);
     }
     function consumerSheet(rows) {
-      const list = rows.slice().sort((a, b) => (a.connected === b.connected ? 0 : a.connected ? 1 : -1) || a.appl.localeCompare(b.appl));
+      const list = sortConsumerRows(rows, tabSort.applications);
       const header = ['Consumer', 'Consumer ID', 'Mobile', 'Stage', 'kW', 'Net metering'];
       if (!list.length) return [header, ['No applications in this view']];
       const body = list.map((r) => {
@@ -798,7 +939,32 @@ function visibleOfficeTabs() {
       analysisJump = false;
       applyFilters();
     });
+    function applyHeaderSort(th, fromKey) {
+      const key = th.getAttribute('data-sort');
+      const type = th.getAttribute('data-sort-type') || 'text';
+      if (!key || !tabSort.hasOwnProperty(analysisTab)) return;
+      const scroller = th.closest('.scroll');
+      const top = scroller ? scroller.scrollTop : 0;
+      const left = scroller ? scroller.scrollLeft : 0;
+      cycleSort(analysisTab, key, type);
+      applyFilters();
+      const nextScroll = document.querySelector('#analysisTable .scroll');
+      if (nextScroll) {
+        nextScroll.scrollTop = top;
+        nextScroll.scrollLeft = left;
+      }
+      if (fromKey) {
+        const next = document.querySelector('#analysisTable th[data-sort="' + key + '"]');
+        if (next) next.focus();
+      }
+    }
     document.getElementById('analysisTable').addEventListener('click', (e) => {
+      const th = e.target.closest('th[data-sort]');
+      if (th) {
+        e.preventDefault();
+        applyHeaderSort(th, false);
+        return;
+      }
       const tr = e.target.closest('tr[data-drill], tr.consumer-row');
       if (!tr || tr.classList.contains('total')) return;
       if (tr.classList.contains('consumer-row')) {
@@ -837,6 +1003,13 @@ function visibleOfficeTabs() {
       } else return;
       analysisJump = true;
       applyFilters();
+    });
+    document.getElementById('analysisTable').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      e.preventDefault();
+      applyHeaderSort(th, true);
     });
     document.getElementById('analysisBreadcrumb').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-crumb]');
