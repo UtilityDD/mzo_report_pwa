@@ -6,6 +6,7 @@
   <title>PM Surya Ghar | MZO</title>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="mzo_data_hub.js"></script>
   <script src="mzo_scope.js?v=12"></script>
   <style>
@@ -44,6 +45,14 @@
     .kpi.loan { border-left-color: #b45309; }
     .kpi.rwa { border-left-color: #db2777; }
     .section-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; margin: 2px 0 8px; padding-left: 8px; border-left: 3px solid var(--primary); }
+    .table-tools { display: flex; justify-content: flex-end; margin: 0 0 6px; }
+    .excel-btn {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+      border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text);
+      font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .excel-btn svg { display: block; flex: 0 0 auto; }
+    .excel-btn:hover { background: #f0fdfa; border-color: #99f6e4; }
     .filter-badge { border: 0; background: var(--primary); color: #fff; border-radius: 999px; padding: 2px 8px; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
     .filter-badge[hidden] { display: none !important; }
     .crumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -58,6 +67,19 @@
     th, td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; text-align: left; }
     th { font-size: 11px; text-transform: uppercase; color: var(--muted); background: #f8fafc; position: sticky; top: 0; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.summary { min-width: 820px; }
+    table.summary.with-division { min-width: 940px; }
+    table.summary th.num { vertical-align: bottom; line-height: 1.15; min-width: 4.6rem; font-weight: 700; }
+    table.summary th.num span { display: block; white-space: nowrap; }
+    table.summary th:first-child,
+    table.summary td:first-child { position: sticky; left: 0; z-index: 1; }
+    table.summary thead th:first-child { z-index: 3; background: #f8fafc; }
+    table.summary tbody td:first-child { background: #fff; box-shadow: 1px 0 0 #e2e8f0; }
+    table.summary tr.total td:first-child { background: #f1f5f9; }
+    table.summary tbody tr:hover td:first-child { background: #f0fdfa; }
+    table.summary td.pending-hot { background: #fff7ed; color: #9a3412; font-weight: 700; }
+    table.summary tbody tr:hover td.pending-hot { background: #ffedd5; }
+    table.summary tr.total td.pending-hot { background: #ffedd5; }
     tbody tr { cursor: pointer; }
     tbody tr:hover { background: #f0fdfa; }
     tr.total { font-weight: 700; background: #f1f5f9; cursor: default; }
@@ -70,7 +92,7 @@
     .badge.Loan { background: #fef3c7; color: #92400e; }
     .hot { color: #b91c1c; font-weight: 700; }
     .muted { color: var(--muted); }
-    .scroll { max-height: 70vh; overflow: auto; }
+    .scroll { max-height: 70vh; overflow: auto; -webkit-overflow-scrolling: touch; }
     .detail { position: fixed; inset: 0; z-index: 2100; background: rgba(15,23,42,.4); display: flex; align-items: flex-end; justify-content: center; padding: 12px 0 calc(16px + env(safe-area-inset-bottom, 0px)); }
     .detail[hidden] { display: none !important; }
     .detail-card { width: min(520px, 100%); max-height: calc(100dvh - 48px - env(safe-area-inset-bottom, 0px)); overflow: auto; background: #fff; border-radius: 16px 16px 0 0; padding: 12px 14px 16px; }
@@ -96,6 +118,7 @@
       .wrap { padding: 8px 8px 72px; }
       .panel { padding: 6px; }
       .pills button { padding: 4px 8px; font-size: 12px; }
+      .excel-btn { height: 26px; padding: 0 7px; }
       th, td { padding: 3px 4px; font-size: 11px; line-height: 1.15; }
       .wide-col { display: none; }
       .detail { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
@@ -138,7 +161,15 @@
       <button type="button" data-analysis="stage">Stage</button>
       <button type="button" data-analysis="applications">Consumer wise</button>
     </div>
-    <section class="panel" id="analysisTable"></section>
+    <section class="panel">
+      <div class="table-tools">
+        <button type="button" id="downloadExcel" class="excel-btn" title="Download in Excel" aria-label="Download in Excel">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>
+          <span>Excel</span>
+        </button>
+      </div>
+      <div id="analysisTable"></div>
+    </section>
     <div class="detail" id="consumerDetail" hidden>
       <div class="detail-card">
         <div class="detail-head"><strong id="detailTitle">Consumer</strong><button type="button" id="detailClose">Close</button></div>
@@ -206,10 +237,10 @@
     }
     function parseDate(raw) {
       const s = String(raw || '').trim();
-      let m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{2,4})/);
-      if (m && MONTHS[m[2].toLowerCase()] != null) {
+      let m = s.match(/^(\d{1,2})-([A-Za-z]+)-(\d{2,4})/);
+      if (m && MONTHS[m[2].toLowerCase().slice(0, 3)] != null) {
         let y = +m[3]; if (y < 100) y += 2000;
-        return Date.UTC(y, MONTHS[m[2].toLowerCase()], +m[1]);
+        return Date.UTC(y, MONTHS[m[2].toLowerCase().slice(0, 3)], +m[1]);
       }
       m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
       if (m) {
@@ -257,15 +288,29 @@
       }
       return { region: regionName, division: division || '', ccc: ccc || '' };
     }
+    function isYes(raw) { return /^yes$/i.test(String(raw || '').trim()); }
     function flags(row) {
       const installStatus = pick(row, ['Installation Status']);
+      const inspectionStatus = pick(row, ['Inspection Status']);
       const installed = /installation completed/i.test(installStatus);
-      const connected = !!parseDate(pick(row, ['Net Metering Date']));
+      const installationDone = /installation completed and accepted by consumer/i.test(installStatus);
+      const inspectionApproved = /^approved$/i.test(inspectionStatus);
+      // Accepted installation that is not yet approved. On the live sheets this
+      // is Inspection Status = Pending, plus accepted rows whose Inspection
+      // Status is still blank while the stage is Inspection / Pending.
+      // A returned-by-discom row can say Pending and is not Installation Done.
+      const pendingInspection = installationDone && !inspectionApproved;
+      const agreement = !!parseDate(pick(row, ['Agreement Upload Date'])) || isYes(pick(row, ['Vendor - Customer Agreement Uploaded']));
       return {
         vendor: !!pick(row, ['Vendor Name']),
-        agreement: !!parseDate(pick(row, ['Agreement Upload Date'])),
+        agreement: agreement,
         installed: installed,
-        connected: connected
+        installationDone: installationDone,
+        inspectionApproved: inspectionApproved,
+        pendingInspection: pendingInspection,
+        connected: !!parseDate(pick(row, ['Net Metering Date'])),
+        subsidyRedeemed: isYes(pick(row, ['Subsidy Redeemed'])),
+        subsidyDisbursed: /^subsidy released$/i.test(pick(row, ['Subsidy Stage Status']))
       };
     }
     function ingest(csv, regionName) {
@@ -291,6 +336,11 @@
           vendorSet: mark.vendor,
           agreement: mark.agreement,
           installed: mark.installed,
+          installationDone: mark.installationDone,
+          inspectionApproved: mark.inspectionApproved,
+          pendingInspection: mark.pendingInspection,
+          subsidyRedeemed: mark.subsidyRedeemed,
+          subsidyDisbursed: mark.subsidyDisbursed,
           connected: mark.connected,
           REGION: office.region,
           DIVISION: office.division,
@@ -367,7 +417,7 @@
       let rows = base;
       if (kpiKey === 'vendor') rows = rows.filter((r) => r.vendorSet);
       else if (kpiKey === 'agreement') rows = rows.filter((r) => r.agreement);
-      else if (kpiKey === 'installed') rows = rows.filter((r) => r.installed);
+      else if (kpiKey === 'installed') rows = rows.filter((r) => r.installationDone);
       else if (kpiKey === 'connected') rows = rows.filter((r) => r.connected);
       else if (kpiKey === 'rwa') rows = rows.filter((r) => r.category === 'RWA');
       if (stageDrill) {
@@ -383,13 +433,21 @@
       rows.forEach((r) => {
         const key = r[field] || (field === 'CCC_NORM' ? 'CCC pending' : field === 'vendorLabel' ? 'No vendor' : 'Unknown');
         if (!map[key]) {
-          map[key] = { label: key, division: r.DIVISION_NORM, total: 0, agreement: 0, installed: 0, connected: 0, rwa: 0 };
+          map[key] = {
+            label: key, division: r.DIVISION_NORM, total: 0, vendor: 0, agreement: 0,
+            installationDone: 0, inspectionApproved: 0, pendingInspection: 0,
+            subsidyRedeemed: 0, subsidyDisbursed: 0, rwa: 0
+          };
         }
         const b = map[key];
         b.total += 1;
+        if (r.vendorSet) b.vendor += 1;
         if (r.agreement) b.agreement += 1;
-        if (r.installed) b.installed += 1;
-        if (r.connected) b.connected += 1;
+        if (r.installationDone) b.installationDone += 1;
+        if (r.inspectionApproved) b.inspectionApproved += 1;
+        if (r.pendingInspection) b.pendingInspection += 1;
+        if (r.subsidyRedeemed) b.subsidyRedeemed += 1;
+        if (r.subsidyDisbursed) b.subsidyDisbursed += 1;
         if (r.category === 'RWA') b.rwa += 1;
       });
       return Object.values(map).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
@@ -400,7 +458,7 @@
         ['total', 'total', 'Total', base.length, 'Applications'],
         ['vendor', 'vendor', 'Vendor', n((r) => r.vendorSet), 'Vendor name filled'],
         ['agreement', 'agree', 'Agreement', n((r) => r.agreement), 'Agreement upload date'],
-        ['installed', 'conn', 'Installed', n((r) => r.installed), 'Solar plate completed'],
+        ['installed', 'conn', 'Installed', n((r) => r.installationDone), 'Accepted by consumer'],
         ['connected', 'meter', 'Connected', n((r) => r.connected), 'Net metering date'],
         ['rwa', 'rwa', 'RWA', n((r) => r.category === 'RWA'), 'Welfare association']
       ];
@@ -423,31 +481,56 @@ function visibleOfficeTabs() {
       if (vis.ccc) return 'ccc';
       return 'vendor';
     }
+    const SUMMARY_NUMS = [
+      ['total', 'App.\nReceived'],
+      ['vendor', 'Vendor\nSelected'],
+      ['agreement', 'Agreement\nDone'],
+      ['installationDone', 'Installation\nDone'],
+      ['inspectionApproved', 'Inspection\nApproved'],
+      ['pendingInspection', 'Pending\nInspection'],
+      ['subsidyRedeemed', 'Subsidy\nRedeemed'],
+      ['subsidyDisbursed', 'Subsidy\nDisbursed'],
+      ['rwa', 'RWA']
+    ];
+    function summaryNumCells(bucket) {
+      return SUMMARY_NUMS.map((col) => {
+        const n = bucket[col[0]] || 0;
+        const hot = col[0] === 'pendingInspection' && n > 0 ? ' pending-hot' : '';
+        return '<td class="num' + hot + '">' + n.toLocaleString('en-IN') + '</td>';
+      }).join('');
+    }
+    function summaryNumHeads() {
+      return SUMMARY_NUMS.map((col) => {
+        const label = col[1].replace('\n', ' ');
+        const lines = col[1].split('\n').map((line) => '<span>' + esc(line) + '</span>').join('');
+        return '<th class="num" aria-label="' + esc(label) + '">' + lines + '</th>';
+      }).join('');
+    }
     function officeRows(buckets, kind) {
-      const cols = kind === 'ccc' ? 7 : 6;
+      const nameCols = kind === 'ccc' ? 2 : 1;
+      const cols = nameCols + SUMMARY_NUMS.length;
       if (!buckets.length) return '<tr><td colspan="' + cols + '" class="muted">No applications in this view.</td></tr>';
-      const sum = { total: 0, agreement: 0, installed: 0, connected: 0, rwa: 0 };
+      const sum = { total: 0, vendor: 0, agreement: 0, installationDone: 0, inspectionApproved: 0, pendingInspection: 0, subsidyRedeemed: 0, subsidyDisbursed: 0, rwa: 0 };
       buckets.forEach((b) => {
-        sum.total += b.total; sum.agreement += b.agreement; sum.installed += b.installed; sum.connected += b.connected; sum.rwa += b.rwa;
+        SUMMARY_NUMS.forEach((col) => { sum[col[0]] += b[col[0]] || 0; });
       });
-      const nums = (b) => '<td class="num">' + b.total + '</td><td class="num">' + b.agreement + '</td><td class="num">' + b.installed + '</td><td class="num">' + b.connected + '</td><td class="num">' + b.rwa + '</td>';
       const body = buckets.map((b) => {
         const attr = kind === 'ccc'
           ? ' data-drill="ccc" data-value="' + esc(b.label) + '" data-division="' + esc(b.division) + '"'
           : ' data-drill="' + kind + '" data-value="' + esc(b.label) + '"';
         const name = kind === 'ccc' ? '<td>' + esc(b.label) + '</td><td>' + esc(b.division) + '</td>' : '<td>' + esc(b.label) + '</td>';
-        return '<tr' + attr + '>' + name + nums(b) + '</tr>';
+        return '<tr' + attr + '>' + name + summaryNumCells(b) + '</tr>';
       }).join('');
       const totalName = kind === 'ccc' ? '<td>Total</td><td></td>' : '<td>Total</td>';
-      return body + '<tr class="total">' + totalName + nums(sum) + '</tr>';
+      return body + '<tr class="total">' + totalName + summaryNumCells(sum) + '</tr>';
     }
     function summaryTable(kind, rows) {
       const field = kind === 'region' ? 'REGION_NORM' : kind === 'division' ? 'DIVISION_NORM' : kind === 'ccc' ? 'CCC_NORM' : 'vendorLabel';
       const title = kind === 'region' ? 'Region' : kind === 'division' ? 'Division' : kind === 'ccc' ? 'CCC' : 'Vendor';
       const head = kind === 'ccc' ? '<th>CCC</th><th>Division</th>' : '<th>' + title + '</th>';
-      return '<div class="scroll"><table><thead><tr>' + head +
-        '<th class="num">Total</th><th class="num">Agreement</th><th class="num">Installed</th><th class="num">Connected</th><th class="num">RWA</th></tr></thead><tbody>' +
-        officeRows(tally(rows, field), kind) + '</tbody></table></div>';
+      const klass = kind === 'ccc' ? 'summary with-division' : 'summary';
+      return '<div class="scroll"><table class="' + klass + '"><thead><tr>' + head + summaryNumHeads() +
+        '</tr></thead><tbody>' + officeRows(tally(rows, field), kind) + '</tbody></table></div>';
     }
     function stageTable(rows) {
       const map = {};
@@ -481,6 +564,77 @@ function visibleOfficeTabs() {
         (list.length ? '<tr class="total"><td>Total</td><td colspan="5">' + list.length.toLocaleString('en-IN') +
           (list.length > shown.length ? ' · first ' + shown.length + ' shown' : '') + '</td></tr>' : '');
       return '<div class="scroll"><table class="consumer-list"><thead><tr><th>Consumer</th><th>Consumer ID</th><th>Mobile</th><th class="wide-col">Stage</th><th class="wide-col num">kW</th><th class="wide-col">Net metering</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    }
+    const EXCEL_TAB = { region: 'Region', division: 'Division', ccc: 'CCC', vendor: 'Vendor', stage: 'Stage', applications: 'Consumers' };
+    const EXCEL_NUM_HEADS = ['App. Received', 'Vendor Selected', 'Agreement Done', 'Installation Done', 'Inspection Approved', 'Pending Inspection', 'Subsidy Redeemed', 'Subsidy Disbursed', 'RWA'];
+    function summarySheet(kind, rows) {
+      const field = kind === 'region' ? 'REGION_NORM' : kind === 'division' ? 'DIVISION_NORM' : kind === 'ccc' ? 'CCC_NORM' : 'vendorLabel';
+      const title = EXCEL_TAB[kind] || 'Report';
+      const buckets = tally(rows, field);
+      const header = (kind === 'ccc' ? ['CCC', 'Division'] : [title]).concat(EXCEL_NUM_HEADS);
+      if (!buckets.length) return [header, ['No applications in this view']];
+      const sum = { total: 0, vendor: 0, agreement: 0, installationDone: 0, inspectionApproved: 0, pendingInspection: 0, subsidyRedeemed: 0, subsidyDisbursed: 0, rwa: 0 };
+      const body = buckets.map((b) => {
+        SUMMARY_NUMS.forEach((col) => { sum[col[0]] += b[col[0]] || 0; });
+        const name = kind === 'ccc' ? [b.label, b.division || ''] : [b.label];
+        return name.concat(SUMMARY_NUMS.map((col) => b[col[0]] || 0));
+      });
+      const totalName = kind === 'ccc' ? ['Total', ''] : ['Total'];
+      body.push(totalName.concat(SUMMARY_NUMS.map((col) => sum[col[0]] || 0)));
+      return [header].concat(body);
+    }
+    function stageSheet(rows) {
+      const map = {};
+      rows.forEach((r) => {
+        const key = r.stage + '\t' + r.sub;
+        if (!map[key]) map[key] = { stage: r.stage, sub: r.sub, total: 0 };
+        map[key].total += 1;
+      });
+      const stages = Object.values(map).sort((a, b) => b.total - a.total || a.stage.localeCompare(b.stage));
+      const header = ['Current stage', 'Sub status', 'Total'];
+      if (!stages.length) return [header, ['No applications in this view']];
+      const sum = stages.reduce((n, s) => n + s.total, 0);
+      return [header].concat(stages.map((s) => [s.stage, s.sub, s.total]), [['Total', '', sum]]);
+    }
+    function consumerSheet(rows) {
+      const list = rows.slice().sort((a, b) => (a.connected === b.connected ? 0 : a.connected ? 1 : -1) || a.appl.localeCompare(b.appl));
+      const header = ['Consumer', 'Consumer ID', 'Mobile', 'Stage', 'kW', 'Net metering'];
+      if (!list.length) return [header, ['No applications in this view']];
+      const body = list.map((r) => {
+        const kw = String(r.kw || '').trim();
+        const kwNum = kw && !isNaN(Number(kw)) ? Number(kw) : (kw || '');
+        const who = (r.name || r.appl) + (r.name && r.appl ? '\n' + r.appl : '');
+        return [who, r.consumerId || '', r.mobile || '', r.stage || '', kwNum, r.net || ''];
+      });
+      body.push(['Total', list.length, '', '', '', '']);
+      return [header].concat(body);
+    }
+    function sheetForTab(tab, rows) {
+      if (tab === 'applications') return consumerSheet(rows);
+      if (tab === 'stage') return stageSheet(rows);
+      return summarySheet(tab, rows);
+    }
+    function asOnFileStamp() {
+      const text = String(document.getElementById('asOn').textContent || '').replace(/^As on\s*/i, '').trim();
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(text)) return text.replace(/\//g, '-');
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      return p(d.getDate()) + '-' + p(d.getMonth() + 1) + '-' + d.getFullYear();
+    }
+    function downloadExcel() {
+      const err = document.getElementById('error');
+      if (typeof XLSX === 'undefined') {
+        err.textContent = 'Excel download is unavailable offline. Reconnect and refresh.';
+        err.style.display = 'block';
+        return;
+      }
+      const rows = viewRows(officeFiltered());
+      const aoa = sheetForTab(analysisTab, rows);
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const wb = XLSX.utils.book_new();
+      const tabName = EXCEL_TAB[analysisTab] || 'Report';
+      XLSX.utils.book_append_sheet(wb, ws, tabName);
+      XLSX.writeFile(wb, 'PM-Surya-Ghar-' + tabName + '-' + asOnFileStamp() + '.xlsx');
     }
     function showConsumer(appl) {
       const r = consumerByAppl[appl];
@@ -541,35 +695,75 @@ function visibleOfficeTabs() {
       paintKpis(base);
       paintAnalysis(viewRows(base));
     }
+    const PMSGY_JOBS = [
+      ['CACHE_PMSGY_MALDA', 'Malda'],
+      ['CACHE_PMSGY_UD', 'Raiganj'],
+      ['CACHE_PMSGY_DD', 'Balurghat']
+    ];
+    function rowsFromCsvs(csvs) {
+      const parts = [];
+      for (let i = 0; i < PMSGY_JOBS.length; i++) parts.push(ingest(csvs[i] || '', PMSGY_JOBS[i][1]));
+      return parts[0].concat(parts[1], parts[2]);
+    }
+    function paintRows(rows) {
+      let maxLast = 0;
+      rows.forEach((r) => { if (r.last > maxLast) maxLast = r.last; });
+      const label = fmtDate(maxLast);
+      const el = document.getElementById('asOn');
+      el.textContent = 'As on ' + label;
+      el.hidden = !label;
+      try { localStorage.setItem('mzo_pmsgy_as_on', label); } catch (_) {}
+      if (window.MzoScope) rows = MzoScope.filterRows(rows);
+      rawData = rows;
+      if (!rawData.length) throw new Error('empty');
+      populateFilters();
+      applyFilters();
+      document.getElementById('loading').hidden = true;
+    }
+    function pmsgyVersionStamp() {
+      return PMSGY_JOBS.map((job) => {
+        try { return localStorage.getItem('mzo_hub_ver_' + job[0]) || ''; } catch (_) { return ''; }
+      }).join('|');
+    }
     async function loadData() {
       const err = document.getElementById('error');
       err.style.display = 'none';
       try {
         if (!window.mzoDataHub) throw new Error('Data hub missing');
-        const jobs = [
-          ['CACHE_PMSGY_MALDA', 'Malda'],
-          ['CACHE_PMSGY_UD', 'Raiganj'],
-          ['CACHE_PMSGY_DD', 'Balurghat']
-        ];
-        await Promise.all(jobs.map((j) => window.mzoDataHub.waitForDataset(j[0])));
-        const parts = [];
-        for (let i = 0; i < jobs.length; i++) {
-          const csv = (await window.mzoDataHub.get(jobs[i][0])) || '';
-          parts.push(ingest(csv, jobs[i][1]));
+        const peeked = await Promise.all(PMSGY_JOBS.map((job) => (
+          typeof window.mzoDataHub._peek === 'function'
+            ? window.mzoDataHub._peek(job[0])
+            : Promise.resolve('')
+        )));
+        let painted = false;
+        if (peeked.every((csv) => csv)) {
+          try { paintRows(rowsFromCsvs(peeked)); painted = true; } catch (_) {}
         }
-        let rows = parts[0].concat(parts[1], parts[2]);
-        let maxLast = 0;
-        rows.forEach((r) => { if (r.last > maxLast) maxLast = r.last; });
-        const label = fmtDate(maxLast);
-        const el = document.getElementById('asOn');
-        el.textContent = 'As on ' + label;
-        el.hidden = !label;
-        try { localStorage.setItem('mzo_pmsgy_as_on', label); } catch (_) {}
-        if (window.MzoScope) rows = MzoScope.filterRows(rows);
-        rawData = rows;
-        if (!rawData.length) throw new Error('empty');
-        populateFilters();
-        applyFilters();
+        // Google's published CSV has no ETag or Last-Modified. forceCheck
+        // downloads and fingerprint-compares; a plain wait would keep IndexedDB.
+        const results = await Promise.all(PMSGY_JOBS.map((job) => (
+          window.mzoDataHub.waitForDataset(job[0], { forceCheck: true })
+        )));
+        const updated = results.some((result) => result === 'updated');
+        if (painted && updated) {
+          const stamp = pmsgyVersionStamp();
+          let reload = true;
+          try {
+            if (sessionStorage.getItem('mzo_pmsgy_reload_ver') === stamp) reload = false;
+            else sessionStorage.setItem('mzo_pmsgy_reload_ver', stamp);
+          } catch (_) {}
+          if (reload) {
+            window.location.reload();
+            return;
+          }
+        }
+        if (!painted || updated) {
+          const csvs = [];
+          for (let i = 0; i < PMSGY_JOBS.length; i++) {
+            csvs.push((await window.mzoDataHub.get(PMSGY_JOBS[i][0])) || '');
+          }
+          paintRows(rowsFromCsvs(csvs));
+        }
       } catch (e) {
         console.error(e);
         err.textContent = 'Could not load PM Surya Ghar. Refresh this page.';
@@ -596,6 +790,7 @@ function visibleOfficeTabs() {
     vendorFilter.addEventListener('change', () => { analysisJump = true; applyFilters(); });
     categoryFilter.addEventListener('change', () => { analysisJump = true; applyFilters(); });
     searchBox.addEventListener('input', applyFilters);
+    document.getElementById('downloadExcel').addEventListener('click', downloadExcel);
     document.getElementById('pills').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-analysis]');
       if (!btn) return;
