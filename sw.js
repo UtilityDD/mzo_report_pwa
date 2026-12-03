@@ -71,7 +71,7 @@
 // v200: feeder outage sheet-links date is the latest report month
 // v208: Enable widget=true for Puja sheets so all sheet tabs are displayed
 // v209: Mobile masthead clean layout and logo sizing across all themes
-const CACHE_NAME = 'mzo-reports-cache-v310';
+const CACHE_NAME = 'mzo-reports-cache-v311';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -194,6 +194,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/media_news.html' ||
     pathname === '/disconnection.html' ||
     pathname === '/collection.html' ||
+    pathname === '/cmo.html' ||
     pathname === '/pending_mc.html' ||
     pathname === '/remosd5000.html' ||
     pathname === '/feeder_outage.html' ||
