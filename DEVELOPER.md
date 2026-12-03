@@ -114,7 +114,7 @@ Bump the **cache key** (`CACHE_FOO_v2`) if the stored row shape changes. Large d
 
 ## Service worker
 
-`CACHE_NAME` in `sw.js` is currently `mzo-reports-cache-v310` (`version.json` **2.68.2**). **Increment both** whenever HTML/CSS/JS that users already cached must update. `version.json` `message` is the full-screen “App updated” notice: the highlighted note and a Reload button. It shows only in the top window, so a report inside the home frame does not open a second notice. `mzo_app_update.js` fetches that file network-first and reloads desktop and the installed PWA. Do not add an install-app modal. The app-update banner is separate from dump `REPORT_AS_ON`. Do not intercept `*.supabase.co` in `sw.js` (same as Google Sheet CSVs). Network-first already includes `/index.html`, `/sheet_links.html`, `/sheet_open.html`, `/admin_users.html`, `/stock/upload.html`, `/mzo_data_hub.js`, `/mzo_present.js`, and `/version.json`. A network-first page is saved on a successful load (query string ignored). Offline navigation uses that saved page. `offline.html` is only for a page that was never saved. `/api/` stays a JSON 503 and is not cached.
+`CACHE_NAME` in `sw.js` is currently `mzo-reports-cache-v311` (`version.json` **2.68.3**). **Increment both** whenever HTML/CSS/JS that users already cached must update. `version.json` `message` is the full-screen “App updated” notice: the highlighted note and a Reload button. It shows only in the top window, so a report inside the home frame does not open a second notice. `mzo_app_update.js` fetches that file network-first and reloads desktop and the installed PWA. Do not add an install-app modal. The app-update banner is separate from dump `REPORT_AS_ON`. Do not intercept `*.supabase.co` in `sw.js` (same as Google Sheet CSVs). Network-first already includes `/index.html`, `/cmo.html`, `/sheet_links.html`, `/sheet_open.html`, `/admin_users.html`, `/stock/upload.html`, `/mzo_data_hub.js`, `/mzo_present.js`, and `/version.json`. A network-first page is saved on a successful load (query string ignored). Offline navigation uses that saved page. `offline.html` is only for a page that was never saved. `/api/` stays a JSON 503 and is not cached.
 
 **Presentation zoom:** the service worker inserts `/mzo_present.js` into HTML responses (right after `<head>`). `index.html` already includes that script, so the worker must not insert a second copy. Skip login, offline, `/power_map/`, `/sld/`, and `/accident/map.html`. Cache the original HTML, and inject only on the response sent to the page. If the page already has a full-window scroller (the home hub `.page`, nearly the whole viewport and not a side panel or dialog), zoom the content inside it so `html` does not grow a second scrollbar. Other reports, including NSC, zoom the page itself. A report open in the home iframe zooms inside that frame only.
 
@@ -217,6 +217,16 @@ Uploads (NSC, stock, defective meter) process the file **in the browser**, then 
 **NSC upload UI** (`nsc/upload.html`): Date, Excel, Upload only. Do not add pipeline essays, Apps Script paste notes, or a how-to box. Last live counts may sit on one muted line. Fail UI (sheet link + CSV) appears only after a write error.
 
 ---
+
+## CMO Grievances
+
+Page: `cmo.html` (home hub, `data-dataset="CACHE_CMO"`). The registered URL stays the published Google sheet (`gid=1066071765`, `output=csv`). Do not proxy it through Vercel.
+
+Google’s plain `output=csv` link flaps. It can return a stale snapshot that still parses, or a shorter file whose `Applicant Name & Mobile Number`, `District`, `Status`, and `Pending With` cells are blank. `output=tsv`, and the same CSV URL with a cache-busting `_=` parameter, return the aligned 17 columns.
+
+`mzoValidateCmoText` parses CSV or TSV (a tab in the header selects TSV; Papa Parse on the page is given that same delimiter). A body is valid only when those 17 headers are present and at least 10 rows have `District` of Malda, Uttar Dinajpur, or Dakshin Dinajpur plus a non-empty `Status`. `set('CACHE_CMO')` refuses anything else, including raw TSV.
+
+Sync and `waitForDataset('CACHE_CMO', { forceCheck: true })` do not trust the published CSV’s ETag or length. They download a cache-busted CSV, then a cache-busted TSV if that CSV fails validation, compare the body fingerprint, and store CSV only (a valid TSV is rewritten to CSV so home and Sheet links can keep splitting on commas). A plain `get()` may keep a valid body already fetched today. `cmo.html` validates IndexedDB first, discards a bad `CACHE_CMO`, then force-checks. If every fetch fails and no valid cache remains, the page shows an error and a Retry button instead of an empty dashboard.
 
 ## Bharat Net
 

@@ -608,6 +608,17 @@
       margin-bottom: 16px;
     }
 
+    .empty-state .cmo-retry-btn {
+      margin-top: 16px;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     /* Styles for the new table structure for main categories */
     .category-header-row td {
       padding: 12px 16px;
@@ -1145,71 +1156,165 @@
       }
     }
 
-    /**
-     * Fetches CSV data from the provided URL with retry logic (exponential backoff).
-     * @param {string} url - The URL of the CSV file.
-     * @returns {Promise<Array|null>} A promise that resolves with the parsed CSV data or null if fetching fails.
-     */
-    async function fetchCSV(url) {
-      showLoadingModal('Loading data from source...');
-      document.getElementById('district-summary-cards').innerHTML = '<div class="loading"></div>';
-      document.getElementById('pending-with-cards').innerHTML = '<div class="loading"></div>';
+    const CMO_ZONE_DISTRICTS = ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"];
 
-      // Try Data Hub first
+    function cmoZoneRows(rows) {
+      return (rows || []).filter(d =>
+        CMO_ZONE_DISTRICTS.includes(String(d["District"] || "").trim())
+      );
+    }
+
+    function parseCmoWithPapa(text) {
+      const headerLine = String(text || "").split(/\r?\n/, 1)[0] || "";
+      const delimiter = headerLine.split("\t").length >= 10 ? "\t" : ",";
+      const parsed = Papa.parse(text, {
+        header: true,
+        skipEmptyLines: true,
+        delimiter: delimiter
+      });
+      return parsed.data || [];
+    }
+
+    function cmoPayloadOk(text) {
+      return typeof text === "string" &&
+        window.mzoValidateCmoText &&
+        mzoValidateCmoText(text).ok;
+    }
+
+    async function peekCmoCache() {
+      if (typeof mzoDataHub === "undefined" || !mzoDataHub) return "";
+      if (typeof mzoDataHub._peek === "function") return await mzoDataHub._peek("CACHE_CMO");
+      if (typeof mzoDataHub.get === "function") return await mzoDataHub.get("CACHE_CMO");
+      return "";
+    }
+
+    async function discardInvalidCmoCache() {
+      if (typeof mzoDataHub === "undefined" || !mzoDataHub) return;
+      let cached = "";
+      try { cached = await peekCmoCache(); } catch (e) { return; }
+      if (!cached || cmoPayloadOk(cached)) return;
+      console.warn("Discarding invalid cached CMO sheet.");
+      try { await mzoDataHub.delete("CACHE_CMO"); } catch (e) {}
       try {
-        if (typeof mzoDataHub !== 'undefined') {
-          const cachedData = await mzoDataHub.get('CACHE_CMO');
-          if (cachedData) {
-            console.log("Successfully fetched CMO Grievances from DataHub.");
-            updateLoadingMessage('Processing cached data...');
-            const parsed = Papa.parse(cachedData, {
-              header: true,
-              skipEmptyLines: true
-            });
-            return parsed.data;
-          }
+        if (typeof mzoDataHub._writeStoredVersion === "function") {
+          mzoDataHub._writeStoredVersion("CACHE_CMO", "");
         }
-      } catch (e) {
-        console.warn("DataHub fetch failed, falling back to network.", e);
-      }
+      } catch (e) {}
+    }
 
-      console.log("Downloading CMO Grievances data from network...");
-
-      for (let i = 0; i < MAX_RETRIES; i++) {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) {
-            throw new Error(`HTTP error! status: ${res.status}`);
-          }
-          const csvText = await res.text();
-          updateLoadingMessage('Processing raw data...');
-          const parsed = Papa.parse(csvText, {
-            header: true,
-            skipEmptyLines: true
-          });
-          return parsed.data; // Success, return data
-        } catch (error) {
-          console.error(`Attempt ${i + 1} failed to fetch CSV:`, error);
-          if (i < MAX_RETRIES - 1) {
-            const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, i);
-            updateLoadingMessage(`Retrying in ${delay / 1000} seconds...`);
-            await new Promise(resolve => setTimeout(resolve, delay));
-          } else {
-            // Last attempt failed, show error message
-            const errorMessage = `
+    function showCmoLoadError() {
+      const errorMessage = `
           <div class="empty-state">
             <i class="fas fa-exclamation-circle"></i>
-            <p>Failed to load data after multiple attempts. Please check your internet connection or the Google Sheet URL and its public access settings.</p>
+            <p>The grievance sheet did not return usable Malda Zone rows. Check your connection, then try again.</p>
+            <button type="button" class="cmo-retry-btn" onclick="startCmo()">Retry</button>
           </div>
         `;
-            document.getElementById('district-summary-cards').innerHTML = errorMessage;
-            document.getElementById('pending-with-cards').innerHTML = errorMessage; // Update original error location
-            hideLoadingModal();
-            return null; // Return null to indicate failure
+      const summary = document.getElementById("district-summary-cards");
+      const pending = document.getElementById("pending-with-cards");
+      if (summary) summary.innerHTML = errorMessage;
+      if (pending) {
+        pending.innerHTML = `
+          <div class="empty-state">
+            <i class="fas fa-exclamation-circle"></i>
+            <p>Grievance rows are unavailable until the sheet loads.</p>
+          </div>
+        `;
+      }
+      hideLoadingModal();
+    }
+
+    async function rememberValidCmo(text) {
+      if (typeof mzoDataHub === "undefined" || !mzoDataHub || typeof mzoDataHub.set !== "function") return;
+      const stored = window.mzoCmoNormalizeForCache ? mzoCmoNormalizeForCache(text) : text;
+      if (!cmoPayloadOk(stored)) return;
+      await mzoDataHub.set("CACHE_CMO", stored);
+      if (typeof mzoDataHub._fingerprint === "function" && typeof mzoDataHub._writeStoredVersion === "function") {
+        mzoDataHub._writeStoredVersion("CACHE_CMO", mzoDataHub._fingerprint(stored));
+      }
+      if (typeof mzoDataHub._writeFetchedDay === "function") mzoDataHub._writeFetchedDay("CACHE_CMO");
+      if (mzoDataHub.syncStatus) mzoDataHub.syncStatus.CACHE_CMO = "done";
+    }
+
+    async function fetchCmoFromNetwork(url) {
+      const urls = window.mzoCmoCandidateUrls
+        ? mzoCmoCandidateUrls(url)
+        : [url];
+      for (let i = 0; i < urls.length; i++) {
+        for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+          try {
+            updateLoadingMessage(i === 0 ? "Loading grievances..." : "Trying the alternate sheet format...");
+            const res = await fetch(urls[i], { cache: "no-store" });
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            const text = await res.text();
+            const verdict = window.mzoValidateCmoText ? mzoValidateCmoText(text) : { ok: false, reason: "no-validator" };
+            if (!verdict.ok) {
+              console.warn("CMO payload rejected", verdict.reason);
+              break;
+            }
+            updateLoadingMessage("Processing grievance rows...");
+            await rememberValidCmo(text);
+            const stored = window.mzoCmoNormalizeForCache ? (mzoCmoNormalizeForCache(text) || text) : text;
+            return parseCmoWithPapa(stored);
+          } catch (error) {
+            console.error("CMO fetch attempt failed:", error);
+            if (attempt < MAX_RETRIES - 1) {
+              const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, attempt);
+              updateLoadingMessage("Retrying in " + (delay / 1000) + " seconds...");
+              await new Promise(resolve => setTimeout(resolve, delay));
+            }
           }
         }
       }
-      return null; // Should not be reached, but good practice
+      return null;
+    }
+
+    /**
+     * Loads CMO rows. A cached sheet is used only after validation.
+     * An invalid cache is discarded and a cache-busted CSV, then TSV, is fetched.
+     * @param {string} url - Published sheet URL.
+     * @returns {Promise<Array|null>}
+     */
+    async function fetchCSV(url) {
+      showLoadingModal("Loading data from source...");
+      document.getElementById("district-summary-cards").innerHTML = '<div class="loading"></div>';
+      document.getElementById("pending-with-cards").innerHTML = '<div class="loading"></div>';
+
+      let cachedValid = "";
+      try {
+        const cached = await peekCmoCache();
+        if (cmoPayloadOk(cached)) cachedValid = cached;
+        else if (cached) await discardInvalidCmoCache();
+      } catch (e) {
+        console.warn("CMO cache read failed.", e);
+      }
+
+      if (typeof mzoDataHub !== "undefined" && mzoDataHub && typeof mzoDataHub.waitForDataset === "function") {
+        updateLoadingMessage(cachedValid ? "Checking for a newer grievance sheet..." : "Downloading grievances...");
+        try {
+          await mzoDataHub.waitForDataset("CACHE_CMO", { forceCheck: true });
+        } catch (e) {
+          console.warn("CMO DataHub refresh failed.", e);
+        }
+        try {
+          const fresh = await peekCmoCache();
+          if (cmoPayloadOk(fresh)) {
+            console.log("Loaded CMO Grievances from DataHub.");
+            updateLoadingMessage("Processing grievance rows...");
+            return parseCmoWithPapa(fresh);
+          }
+        } catch (e) {}
+      } else if (cachedValid) {
+        return parseCmoWithPapa(cachedValid);
+      }
+
+      console.log("Downloading CMO Grievances from the published sheet...");
+      const direct = await fetchCmoFromNetwork(url);
+      if (direct && cmoZoneRows(direct).length >= 10) return direct;
+      if (cachedValid) return parseCmoWithPapa(cachedValid);
+
+      showCmoLoadError();
+      return null;
     }
 
     function groupAndCount(arr, key) {
@@ -1920,17 +2025,25 @@
     });
 
     // Initial data fetch and setup
-    fetchCSV(sheetURL).then(res => {
-      if (res) {
-        // Filter originalData immediately after fetching to only include desired districts
-        originalData = res.filter(d =>
-          ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"].includes(d["District"]?.trim())
-        );
-
-        setupTimeFilterButtons(); // Initialize time filter buttons
-        filterDataAndRender(); // Initial render with all data (now filtered by district)
+    let cmoLoading = false;
+    async function startCmo() {
+      if (cmoLoading) return;
+      cmoLoading = true;
+      try {
+        const res = await fetchCSV(sheetURL);
+        if (!res) return;
+        originalData = cmoZoneRows(res);
+        if (originalData.length >= 10) {
+          setupTimeFilterButtons();
+          filterDataAndRender();
+          return;
+        }
+        showCmoLoadError();
+      } finally {
+        cmoLoading = false;
       }
-    });
+    }
+    startCmo();
 
   </script>
 

@@ -22,6 +22,9 @@ const DATASETS = [
     // lazySync + page forceCheck: published Google CSV has no ETag / Last-Modified.
     // Do not use /api/pending-mc/meta csvUrl — that is the Supabase snapshot.
     { key: 'CACHE_PENDING_MC', label: 'Pending Master Card', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQmOUW4jxUtEGWhPHaoNBsvpBcGzhHJZRUx_9mxFBp91sfg4yD8WIqIK_xv0vlFs2yP-Ljz09JW1U2c/pub?gid=0&single=true&output=csv', type: 'csv', lazySync: true },
+    // Fetch is not this raw URL. Google's published CSV flaps between a stale
+    // snapshot and a column-shifted file. Sync uses a cache-busted CSV, then a
+    // cache-busted TSV, and stores only a validated CSV body.
     { key: 'CACHE_CMO', label: 'CMO Grievances', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv', type: 'csv' },
     { key: 'CACHE_STOCK', label: 'Stock Data', url: '/api/stock/dataset', type: 'csv', originHeavy: true, versionUrl: '/api/stock/meta', csvUrlField: 'csvUrl' },
     { key: 'CACHE_POWER_MAP', label: 'Power Map', url: '/api/power-map/data', type: 'csv', originHeavy: true, versionUrl: '/api/power-map/meta', csvUrlField: 'csvUrl' },
@@ -72,6 +75,223 @@ const PARSED_COMPANIONS = {
 
 const HUB_VERSIONS_URL = '/api/hub/versions';
 const PROBE_MAX_BYTES = 2048;
+
+/** Malda Zone districts on the CMO grievance sheet. */
+const MZO_CMO_DISTRICTS = ['Malda', 'Uttar Dinajpur', 'Dakshin Dinajpur'];
+const MZO_CMO_MIN_ZONE_ROWS = 10;
+const MZO_CMO_HEADERS = [
+    'Applicant Name & Mobile Number',
+    'Received Date & Time',
+    'Block/ Municipality',
+    'GP/ Ward',
+    'Police Station',
+    'District',
+    'Grievance Category',
+    'Grievance Description',
+    'Status',
+    'Assign To',
+    'Last ATN',
+    'Last ATN Remarks',
+    'Name',
+    'Phone',
+    'Pending With',
+    'Report Date',
+    'Grievance Since'
+];
+
+function mzoCmoDelimiter(text) {
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    const line = src.split(/\r?\n/, 1)[0] || '';
+    if (line.split('\t').length >= 10) return '\t';
+    return ',';
+}
+
+function mzoParseCmoTable(text, delimiter) {
+    const delim = delimiter || mzoCmoDelimiter(text);
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    if (delim === '\t') {
+        const lines = src.split(/\r?\n/);
+        if (lines.length && lines[lines.length - 1] === '') lines.pop();
+        const rows = [];
+        for (let i = 0; i < lines.length; i++) rows.push(lines[i].split('\t'));
+        return rows;
+    }
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    for (let i = 0; i < src.length; i++) {
+        const c = src[i];
+        if (inQuotes) {
+            if (c === '"') {
+                if (src[i + 1] === '"') {
+                    field += '"';
+                    i++;
+                } else {
+                    inQuotes = false;
+                }
+            } else {
+                field += c;
+            }
+            continue;
+        }
+        if (c === '"' && field === '') {
+            inQuotes = true;
+            continue;
+        }
+        if (c === ',') {
+            row.push(field);
+            field = '';
+            continue;
+        }
+        if (c === '\n') {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = '';
+            continue;
+        }
+        if (c === '\r') continue;
+        field += c;
+    }
+    if (field.length || row.length) {
+        row.push(field);
+        rows.push(row);
+    }
+    return rows;
+}
+
+function mzoCmoEscapeCell(value) {
+    const s = value == null ? '' : String(value);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+}
+
+function mzoCmoRowsFromText(text) {
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    const empty = { ok: false, reason: 'empty', delimiter: '', headers: [], rows: [] };
+    if (!src.trim()) return empty;
+    const sniff = src.slice(0, 400).toLowerCase();
+    if (sniff.indexOf('<!doctype html') !== -1 || sniff.indexOf('<html') !== -1) {
+        return { ok: false, reason: 'html', delimiter: '', headers: [], rows: [] };
+    }
+    const delimiter = mzoCmoDelimiter(src);
+    const table = mzoParseCmoTable(src, delimiter);
+    if (!table.length) return { ok: false, reason: 'no-rows', delimiter: delimiter, headers: [], rows: [] };
+    const headers = table[0].map((h) => String(h || '').trim());
+    const rows = [];
+    for (let r = 1; r < table.length; r++) {
+        const cells = table[r] || [];
+        let any = false;
+        for (let c = 0; c < cells.length; c++) {
+            if (String(cells[c] || '').trim()) { any = true; break; }
+        }
+        if (!any) continue;
+        const obj = {};
+        for (let c = 0; c < headers.length; c++) {
+            if (!headers[c]) continue;
+            obj[headers[c]] = cells[c] == null ? '' : String(cells[c]);
+        }
+        rows.push(obj);
+    }
+    return { ok: true, reason: '', delimiter: delimiter, headers: headers, rows: rows };
+}
+
+function mzoValidateCmoText(text) {
+    const parsed = mzoCmoRowsFromText(text);
+    const base = {
+        ok: false,
+        reason: parsed.reason || 'invalid',
+        delimiter: parsed.delimiter || '',
+        headers: parsed.headers || [],
+        rows: parsed.rows || [],
+        zoneCount: 0,
+        counts: { Malda: 0, 'Uttar Dinajpur': 0, 'Dakshin Dinajpur': 0 }
+    };
+    if (!parsed.ok) return base;
+    const missing = [];
+    for (let i = 0; i < MZO_CMO_HEADERS.length; i++) {
+        if (parsed.headers.indexOf(MZO_CMO_HEADERS[i]) === -1) missing.push(MZO_CMO_HEADERS[i]);
+    }
+    if (missing.length) {
+        base.reason = 'missing-columns';
+        return base;
+    }
+    const counts = { Malda: 0, 'Uttar Dinajpur': 0, 'Dakshin Dinajpur': 0 };
+    let zoneCount = 0;
+    for (let i = 0; i < parsed.rows.length; i++) {
+        const row = parsed.rows[i];
+        const district = String(row.District || '').trim();
+        const status = String(row.Status || '').trim();
+        if (!status || !counts.hasOwnProperty(district)) continue;
+        counts[district]++;
+        zoneCount++;
+    }
+    if (zoneCount < MZO_CMO_MIN_ZONE_ROWS) {
+        return {
+            ok: false,
+            reason: 'zone-rows:' + zoneCount,
+            delimiter: parsed.delimiter,
+            headers: parsed.headers,
+            rows: parsed.rows,
+            zoneCount: zoneCount,
+            counts: counts
+        };
+    }
+    return {
+        ok: true,
+        reason: '',
+        delimiter: parsed.delimiter,
+        headers: parsed.headers,
+        rows: parsed.rows,
+        zoneCount: zoneCount,
+        counts: counts
+    };
+}
+
+function mzoCmoToCsv(verdict) {
+    const lines = [MZO_CMO_HEADERS.map(mzoCmoEscapeCell).join(',')];
+    const rows = (verdict && verdict.rows) || [];
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        lines.push(MZO_CMO_HEADERS.map((h) => mzoCmoEscapeCell(row[h])).join(','));
+    }
+    return lines.join('\n');
+}
+
+/** Valid CSV is kept as fetched. Valid TSV is rewritten to CSV before IndexedDB. */
+function mzoCmoNormalizeForCache(text) {
+    const verdict = mzoValidateCmoText(text);
+    if (!verdict.ok) return '';
+    if (verdict.delimiter === ',') return String(text || '').replace(/^\uFEFF/, '');
+    return mzoCmoToCsv(verdict);
+}
+
+function mzoCmoCacheTextOk(data) {
+    return typeof data === 'string' && mzoCmoDelimiter(data) !== '\t' && mzoValidateCmoText(data).ok;
+}
+
+function mzoCmoFormatUrl(url, output) {
+    let u = String(url || '');
+    if (/output=(csv|tsv)/i.test(u)) u = u.replace(/output=(csv|tsv)/i, 'output=' + output);
+    else u += (u.indexOf('?') === -1 ? '?' : '&') + 'output=' + output;
+    return u;
+}
+
+function mzoCmoCacheBust(url, now) {
+    let base = String(url || '').replace(/([?&])_=[^&]*/g, '$1');
+    base = base.replace(/[?&]$/, '').replace(/\?&/g, '?').replace(/&&/g, '&');
+    const stamp = now == null ? Date.now() : now;
+    return base + (base.indexOf('?') === -1 ? '?' : '&') + '_=' + stamp;
+}
+
+function mzoCmoCandidateUrls(url, now) {
+    const stamp = now == null ? Date.now() : now;
+    return [
+        mzoCmoCacheBust(mzoCmoFormatUrl(url, 'csv'), stamp),
+        mzoCmoCacheBust(mzoCmoFormatUrl(url, 'tsv'), stamp)
+    ];
+}
 
 class DataHub {
     constructor() {
@@ -138,6 +358,9 @@ class DataHub {
 
     // Save data to cache
     async set(key, data) {
+        if (key === 'CACHE_CMO' && !mzoCmoCacheTextOk(data)) {
+            throw new Error('Refusing to store an invalid CMO sheet');
+        }
         await this.initPromise;
         if (this.useMemoryFallback) {
             this.memoryCache[key] = data;
@@ -408,6 +631,103 @@ class DataHub {
         return this._peek(key);
     }
 
+    // Drop a stored body without touching an in-flight sync promise.
+    async _dropStoredBody(key) {
+        await this.initPromise;
+        this._writeStoredVersion(key, '');
+        try { localStorage.removeItem(this._fetchedDayKey(key)); } catch (e) {}
+        if (this.useMemoryFallback) {
+            delete this.memoryCache[key];
+            return;
+        }
+        if (!this.db) return;
+        return new Promise((resolve, reject) => {
+            const transaction = this.db.transaction([STORE_NAME], 'readwrite');
+            const store = transaction.objectStore(STORE_NAME);
+            const request = store.delete(key);
+            request.onsuccess = () => resolve();
+            request.onerror = (e) => reject(e.target.error);
+        });
+    }
+
+    async _loadValidCmoText(datasetUrl) {
+        const urls = mzoCmoCandidateUrls(datasetUrl);
+        let lastReason = 'no-response';
+        for (let i = 0; i < urls.length; i++) {
+            let response = null;
+            try {
+                response = await this._fetchWithTimeout(urls[i], {
+                    credentials: 'omit',
+                    cache: 'no-store'
+                }, FETCH_TIMEOUT_MS);
+            } catch (err) {
+                lastReason = (err && err.message) || 'fetch-failed';
+                continue;
+            }
+            if (!response || !response.ok) {
+                lastReason = 'HTTP ' + (response ? response.status : 0);
+                continue;
+            }
+            let text = '';
+            try {
+                text = await response.text();
+            } catch (err) {
+                lastReason = (err && err.message) || 'read-failed';
+                continue;
+            }
+            const verdict = mzoValidateCmoText(text);
+            if (!verdict.ok) {
+                lastReason = verdict.reason || 'invalid';
+                console.warn('[DataHub] CACHE_CMO rejected', lastReason);
+                continue;
+            }
+            const stored = mzoCmoNormalizeForCache(text);
+            if (!stored || !mzoCmoCacheTextOk(stored)) {
+                lastReason = 'normalize-failed';
+                continue;
+            }
+            console.log(
+                '[DataHub] CACHE_CMO accepted',
+                verdict.zoneCount,
+                'zone rows via',
+                verdict.delimiter === '\t' ? 'tsv' : 'csv'
+            );
+            return stored;
+        }
+        throw new Error('CMO sheet failed validation (' + lastReason + ')');
+    }
+
+    // Published CSV has no trustworthy ETag. forceCheck downloads and compares
+    // the body fingerprint. A plain get() may keep a valid body fetched today.
+    async _syncCmo(key, dataset, peeked, opts) {
+        const force = !!(opts && opts.force);
+        const forceCheck = !!(opts && opts.forceCheck);
+        let body = peeked;
+        let hasBody = typeof body === 'string' && mzoCmoCacheTextOk(body);
+        if (this._hasBody(body) && !hasBody) {
+            await this._dropStoredBody(key);
+            body = '';
+            hasBody = false;
+        }
+        if (!force && !forceCheck && hasBody && this._readFetchedDay(key) === new Date().toDateString()) {
+            this.syncStatus[key] = 'done';
+            return 'unchanged';
+        }
+        const data = await this._loadValidCmoText(dataset.url);
+        const nextVer = this._fingerprint(data);
+        if (!force && hasBody && this._fingerprint(body) === nextVer) {
+            this._writeStoredVersion(key, nextVer);
+            this._writeFetchedDay(key);
+            this.syncStatus[key] = 'done';
+            return 'unchanged';
+        }
+        this._writeStoredVersion(key, nextVer);
+        await this.set(key, data);
+        this._writeFetchedDay(key);
+        this.syncStatus[key] = 'done';
+        return 'updated';
+    }
+
     // Remove one dataset from IndexedDB / memory cache
     async delete(key) {
         await this.initPromise;
@@ -522,6 +842,9 @@ class DataHub {
                 let metaJson = null;
                 const peeked = await this._peek(key);
                 const hasBody = this._hasBody(peeked);
+                if (dataset.key === 'CACHE_CMO') {
+                    return await this._syncCmo(key, dataset, peeked, { force, forceCheck });
+                }
                 const localVer = this._usableVersion(this._readStoredVersion(key));
                 const catalogVer = String((opts && opts.catalogVer) || '').trim();
                 const catalogCsv = String((opts && opts.catalogCsvUrl) || '').trim();
@@ -904,3 +1227,16 @@ function isSyncNeeded() {
 window.syncAllData = syncAllData;
 window.isSyncNeeded = isSyncNeeded;
 window.MZO_DATASETS = DATASETS;
+window.mzoValidateCmoText = mzoValidateCmoText;
+window.mzoCmoRowsFromText = mzoCmoRowsFromText;
+window.mzoCmoCandidateUrls = mzoCmoCandidateUrls;
+window.mzoCmoNormalizeForCache = mzoCmoNormalizeForCache;
+window.mzoCmo = {
+    validate: mzoValidateCmoText,
+    rowsFromText: mzoCmoRowsFromText,
+    candidateUrls: mzoCmoCandidateUrls,
+    normalizeForCache: mzoCmoNormalizeForCache,
+    headers: MZO_CMO_HEADERS,
+    districts: MZO_CMO_DISTRICTS,
+    minZoneRows: MZO_CMO_MIN_ZONE_ROWS
+};
