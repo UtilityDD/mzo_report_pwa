@@ -4597,13 +4597,10 @@ app.get('/api/hub/versions', async (req, res) => {
     }
 
     try {
-        const mcMeta = await readPendingMcMeta_();
-        if (mcMeta && mcMeta.version) {
-            versions.CACHE_PENDING_MC = mcMeta.version;
-            csvUrls.CACHE_PENDING_MC = mcMeta.csvUrl || PENDING_MC_SHEET_FALLBACK_URL;
-        } else {
-            csvUrls.CACHE_PENDING_MC = PENDING_MC_SHEET_FALLBACK_URL;
-        }
+        // Live published sheet. Do not advertise the Supabase snapshot version
+        // or csvUrl from pending-mc meta — homepage Sync would replace IndexedDB
+        // with that stale file. The report page force-checks the sheet itself.
+        csvUrls.CACHE_PENDING_MC = PENDING_MC_SHEET_FALLBACK_URL;
     } catch (e) {
         console.warn('[Hub versions] Pending MC:', e.message);
     }
@@ -4652,6 +4649,11 @@ app.get('/api/hub/versions', async (req, res) => {
             console.warn('[Hub versions] Metadata script fetch failed:', metaErr.message);
         }
     }
+
+    // Pending Master Card is refreshed on its own page. Drop any snapshot or
+    // metadata version so homepage Sync cannot download a stale csvUrl.
+    delete versions.CACHE_PENDING_MC;
+    csvUrls.CACHE_PENDING_MC = PENDING_MC_SHEET_FALLBACK_URL;
 
     res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
     return res.json({ status: 'success', versions, csvUrls });

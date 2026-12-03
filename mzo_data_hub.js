@@ -19,7 +19,9 @@ const DATASETS = [
     // Prefers uploaded dataset via /api/withheld/dataset (Supabase); fallback sheet/JSON on server
     { key: 'CACHE_WITHHELD_v4', label: 'Withheld NSC', url: '/api/withheld/dataset', type: 'csv', originHeavy: true, versionUrl: '/api/nsc/meta', csvUrlField: 'withheldCsvUrl', versionField: 'withheldVersion' },
     { key: 'CACHE_WEEKLY', label: 'Weekly Report', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSMuO-ddereEG6J2s2Bmqp-HXo85ky4S4R5Yt-0HdoNHHa5r8xOEK4MJ1Syhyqzjpm2lTI4sT85nR4N/pub?gid=0&single=true&output=csv', type: 'csv' },
-    { key: 'CACHE_PENDING_MC', label: 'Pending Master Card', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQmOUW4jxUtEGWhPHaoNBsvpBcGzhHJZRUx_9mxFBp91sfg4yD8WIqIK_xv0vlFs2yP-Ljz09JW1U2c/pub?gid=0&single=true&output=csv', type: 'csv', originHeavy: true, versionUrl: '/api/pending-mc/meta', csvUrlField: 'csvUrl', versionField: 'version', lazySync: true },
+    // lazySync + page forceCheck: published Google CSV has no ETag / Last-Modified.
+    // Do not use /api/pending-mc/meta csvUrl — that is the Supabase snapshot.
+    { key: 'CACHE_PENDING_MC', label: 'Pending Master Card', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQmOUW4jxUtEGWhPHaoNBsvpBcGzhHJZRUx_9mxFBp91sfg4yD8WIqIK_xv0vlFs2yP-Ljz09JW1U2c/pub?gid=0&single=true&output=csv', type: 'csv', lazySync: true },
     { key: 'CACHE_CMO', label: 'CMO Grievances', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv', type: 'csv' },
     { key: 'CACHE_STOCK', label: 'Stock Data', url: '/api/stock/dataset', type: 'csv', originHeavy: true, versionUrl: '/api/stock/meta', csvUrlField: 'csvUrl' },
     { key: 'CACHE_POWER_MAP', label: 'Power Map', url: '/api/power-map/data', type: 'csv', originHeavy: true, versionUrl: '/api/power-map/meta', csvUrlField: 'csvUrl' },
@@ -579,9 +581,9 @@ class DataHub {
 
                 // Lazy dumps (Meter, CAPEX): never full-GET without a cheap version.
                 // Homepage Sync still skips them via skipVercelBody below.
-                // A report that passes forceCheck (PM Surya Ghar) downloads when
-                // Google sends no ETag, Last-Modified, or length, then compares
-                // the body fingerprint. Clerk sheets (Loss, Collection, …):
+                // A report that passes forceCheck (PM Surya Ghar, Pending Master
+                // Card) downloads when Google sends no ETag, Last-Modified, or
+                // length, then compares the body fingerprint. Clerk sheets (Loss, Collection, …):
                 // same-day skip on page open; header Sync / a new day still downloads.
                 if (!force && hasBody && !remoteVer) {
                     if (dataset.lazySync && !forceCheck) {
