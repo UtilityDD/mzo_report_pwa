@@ -72,7 +72,8 @@
 // v208: Enable widget=true for Puja sheets so all sheet tabs are displayed
 // v209: Mobile masthead clean layout and logo sizing across all themes
 // v311: precache skips missing shell files so one 404 cannot fail install
-const CACHE_NAME = 'mzo-reports-cache-v311';
+// v312: home and division links no longer point at missing pages
+const CACHE_NAME = 'mzo-reports-cache-v312';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -209,6 +210,8 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/defective_meter_pipeline.js' ||
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
+    pathname === '/advance_divsion.html' ||
+    pathname === '/Upkeeping/analytics.html' ||
     pathname === '/stock/index.html' ||
     pathname === '/stock/script.js' ||
     pathname === '/stock/allotment.js' ||
