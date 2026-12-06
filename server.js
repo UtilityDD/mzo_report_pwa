@@ -629,6 +629,28 @@ function matchLoginUser(users, username, pin) {
     }) || null;
 }
 
+/**
+ * HTML login redirect.
+ * Local Express (npm run dev) keeps redirecting unsigned HTML to /login.html.
+ * On Vercel the flag defaults off: production HTML is served as static files
+ * and does not pass through this function. Set MZO_HTML_AUTH_GATE=1 only
+ * after HTML is routed through this server and login has been tested.
+ * MZO_HTML_AUTH_GATE=0 turns the redirect off everywhere.
+ */
+function htmlAuthGateEnabled() {
+    const flag = String(process.env.MZO_HTML_AUTH_GATE || '').trim().toLowerCase();
+    if (flag === '0' || flag === 'false' || flag === 'off') return false;
+    if (flag === '1' || flag === 'true' || flag === 'on') return true;
+    if (process.env.VERCEL) return false;
+    return true;
+}
+
+function isHtmlDocumentPath(pathName) {
+    if (!pathName || String(pathName).startsWith('/api/')) return false;
+    const ext = path.extname(pathName).toLowerCase();
+    return ext === '.html' || pathName === '/' || pathName === '';
+}
+
 // Authentication middleware
 async function requireAuth(req, res, next) {
     const pathName = req.path;
@@ -693,6 +715,9 @@ async function requireAuth(req, res, next) {
     
     // Redirect / return 401 if unauthenticated
     // API routes must never get an HTML login redirect (breaks CSV/JSON clients like Power Map)
+    if (!htmlAuthGateEnabled() && isHtmlDocumentPath(pathName)) {
+        return next();
+    }
     if (pathName.startsWith('/api/')) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     }

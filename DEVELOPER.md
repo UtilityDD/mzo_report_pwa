@@ -19,7 +19,7 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-Unauthenticated HTML requests redirect to `/login.html`. Use a real portal user to exercise report pages.
+Unauthenticated HTML requests redirect to `/login.html` when Express handles them (`npm run dev`). On Vercel, HTML is still a static file, so that redirect does not run in production. `MZO_HTML_AUTH_GATE` defaults off whenever `VERCEL` is set, and `vercel.json` does not send HTML through `server.js`. Set the variable to `1` only after that route exists and login (including any Google sign-in used by an embedded tool) has been tried on a preview. `0` turns the redirect off locally as well. API routes stay on the 401 JSON path either way. Use a real portal user to exercise report pages.
 
 ---
 
