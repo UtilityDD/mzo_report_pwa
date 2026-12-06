@@ -195,6 +195,25 @@ The portal supports a 3-state theme toggle: **Puja** (default: `body.puja-theme`
 
 ---
 
+## Errors
+
+Short screens, one or two actions, no explanation. Titles: **Page not found**, **Session expired**, **No access**, **Something went wrong**, **Offline**.
+
+| Case | What the user sees |
+|------|--------------------|
+| Unknown page or asset | `404.html` (Express `sendFile`, and on Vercel a filesystem miss serves it with status 404). This is not a redirect. |
+| `/api` 400 / 401 / 403 / 404 / 429 / 500 | JSON `{ status, message, code }`. Unknown `/api` paths are 404. A known `/api` path without a session stays 401. The error middleware never sends a stack. |
+| 401 or an expired `mzo_session` | `mzo_errors.js` shows **Session expired** and **Login** goes to `/login.html?next=<path>`. `next` is a same-origin path only. Login opens that path. The background `GET /api/hub/versions` poll does not cover the report. |
+| 403 / no role | `MzoErrors.showNoAccess()` or `403.html`. **Home** only. Call it when a role check fails. |
+| 5xx, timeout, or a failed fetch | Inline card, **Retry**. Cached DataHub rows stay on the page, with the saved date when there is one. GET fetches time out (25s unless the caller sets its own). |
+| Sheet CSV is HTML, empty, or the request fails | DataHub does not store it and does not replace a good IndexedDB copy. The same card offers **Retry**. |
+| Navigation while offline | Existing `offline.html` when that URL was never saved. |
+| Uncaught error or rejection | Dismissible bar, **Reload**. Rate-limited. `console.error` only. |
+| Service worker install fails | The current page stays up. Install does not reload in a loop. |
+| HTML route throws | Express serves `500.html` (**Retry**, **Home**). A Vercel function crash before a response is still the platform error; the static page covers errors this process catches. |
+
+`mzo_errors.js` is the first script in each page `<head>`. The service worker inserts it when a saved page does not have it yet. `404.html`, `500.html`, `403.html`, and `mzo_errors.js` are in `PRECACHE_ASSETS` and `isNetworkFirstPath`. Bump `CACHE_NAME` and `version.json` together when this ships to users.
+
 ## Adding a report page
 
 1. Create `feature.html` (or `feature/index.html`). Register it on the home hub in `index.html` with `data-dataset="CACHE_…"` when it uses DataHub.

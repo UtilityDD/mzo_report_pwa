@@ -198,6 +198,15 @@ async function main() {
     hub.endManualSync();
     assert.strictEqual(hub._manualSyncDepth, 0);
 
+    assert.strictEqual(hub._looksLikeHtml('<!DOCTYPE html><html><body>Sign in</body></html>'), true);
+    assert.strictEqual(hub._looksLikeHtml('<html><head></head><body></body></html>'), true);
+    assert.strictEqual(hub._looksLikeHtml('id,status\n1,OPEN\n'), false);
+    assert.strictEqual(hub._looksLikeHtml(''), false);
+    assert.strictEqual(hub._sheetProblem('<html></html>', { type: 'csv' }), 'html');
+    assert.strictEqual(hub._sheetProblem('   ', { type: 'csv' }), 'empty');
+    assert.strictEqual(hub._sheetProblem('id,status\n', { type: 'csv' }), '');
+    assert.strictEqual(hub._sheetProblem('', { type: 'json' }), 'empty');
+
     console.log('data hub fingerprint tests passed (' + elapsed + 'ms for 1MB)');
 }
 

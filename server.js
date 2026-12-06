@@ -26,6 +26,7 @@ const publicStatic = express.static(path.join(__dirname));
 // When the HTML gate is on, do not send pages before requireAuth. Assets
 // still go out here. On Vercel the gate is off, and HTML is not routed here.
 app.use((req, res, next) => {
+    if (isBlockedPublicPath(req.path)) return next();
     if (htmlAuthGateEnabled() && isHtmlDocumentPath(req.path)) return next();
     return publicStatic(req, res, next);
 });
@@ -657,6 +658,136 @@ function isHtmlDocumentPath(pathName) {
     return ext === '.html' || pathName === '/' || pathName === '';
 }
 
+function isBlockedPublicPath(pathName) {
+    const p = String(pathName || '').toLowerCase();
+    return (
+        p === '/server.js' ||
+        p.startsWith('/data/') ||
+        p.endsWith('/users.json') ||
+        p.includes('.env')
+    );
+}
+
+function publicFileExists(pathName) {
+    try {
+        let rel = String(pathName || '').split('?')[0];
+        rel = decodeURIComponent(rel);
+        if (!rel || rel.includes('\0')) return false;
+        if (rel === '/' || rel === '') rel = '/index.html';
+        if (!rel.startsWith('/') || rel.split('/').indexOf('..') !== -1) return false;
+        const root = path.resolve(__dirname);
+        const full = path.resolve(root, '.' + rel);
+        if (full !== root && !full.startsWith(root + path.sep)) return false;
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return true;
+        const indexFile = path.join(full, 'index.html');
+        return fs.existsSync(indexFile) && fs.statSync(indexFile).isFile();
+    } catch (e) {
+        return false;
+    }
+}
+
+function apiRouteMatches(req) {
+    try {
+        const stack = app._router && app._router.stack;
+        if (!stack) return true;
+        const method = String(req.method || 'GET').toLowerCase();
+        const pathName = req.path;
+        for (let i = 0; i < stack.length; i++) {
+            const layer = stack[i];
+            if (!layer || !layer.route) continue;
+            const methods = layer.route.methods || {};
+            const ok = methods[method] || (method === 'head' && methods.get);
+            if (!ok) continue;
+            if (typeof layer.match === 'function' && layer.match(pathName)) return true;
+        }
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+function safePublicMessage(message, fallback) {
+    const text = String(message == null ? '' : message).replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 180) return fallback;
+    if (/\/[A-Za-z0-9_.-]+\.js:\d+/.test(text)) return fallback;
+    if (/\bat\s+\S+\s+\(/.test(text)) return fallback;
+    if (/node_modules/.test(text)) return fallback;
+    return text;
+}
+
+function normalizeApiError(statusCode, body) {
+    const status = Number(statusCode) || 500;
+    const codes = {
+        400: 'bad_request',
+        401: 'unauthorized',
+        403: 'forbidden',
+        404: 'not_found',
+        429: 'rate_limited'
+    };
+    const defaults = {
+        400: 'Bad request',
+        401: 'Unauthorized',
+        403: 'Forbidden',
+        404: 'Not found',
+        429: 'Too many attempts. Try again later.',
+        500: 'Something went wrong'
+    };
+    const fallback = defaults[status] || (status >= 500 ? 'Something went wrong' : 'Bad request');
+    let message = '';
+    let code = codes[status] || (status >= 500 ? 'server_error' : 'bad_request');
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+        message = body.message != null ? body.message : (body.error != null ? body.error : '');
+        if (body.code && /^[a-z0-9_]+$/i.test(String(body.code))) code = String(body.code);
+    } else if (typeof body === 'string') {
+        message = body;
+    }
+    return {
+        status: 'error',
+        message: safePublicMessage(message, fallback),
+        code: code
+    };
+}
+
+function installApiErrorShape(req, res, next) {
+    if (!String(req.path || '').startsWith('/api/') || res.json.__mzoErrorShape) return next();
+    const orig = res.json.bind(res);
+    function shaped(body) {
+        if (res.statusCode >= 400) body = normalizeApiError(res.statusCode, body);
+        return orig(body);
+    }
+    shaped.__mzoErrorShape = true;
+    res.json = shaped;
+    next();
+}
+
+function sendNotFound(req, res) {
+    if (String(req.path || '').startsWith('/api/')) {
+        return res.status(404).json({ status: 'error', message: 'Not found', code: 'not_found' });
+    }
+    res.status(404);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(path.join(__dirname, '404.html'), (err) => {
+        if (err && !res.headersSent) {
+            res.status(404).type('html').send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Page not found</title></head><body><h1>Page not found</h1><a href="/index.html">Home</a></body></html>');
+        }
+    });
+}
+
+function sendServerError(req, res) {
+    if (String(req.path || '').startsWith('/api/') || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+        return res.status(500).json({ status: 'error', message: 'Something went wrong', code: 'server_error' });
+    }
+    res.status(500);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(path.join(__dirname, '500.html'), (err) => {
+        if (err && !res.headersSent) {
+            res.status(500).type('html').send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Something went wrong</title></head><body><h1>Something went wrong</h1><button type="button" onclick="location.reload()">Retry</button><a href="/index.html">Home</a></body></html>');
+        }
+    });
+}
+
 // Authentication middleware
 async function requireAuth(req, res, next) {
     const pathName = req.path;
@@ -669,6 +800,9 @@ async function requireAuth(req, res, next) {
         pathName === '/sw.js' ||
         pathName === '/manifest.json' ||
         pathName === '/offline.html' ||
+        pathName === '/404.html' ||
+        pathName === '/500.html' ||
+        pathName === '/403.html' ||
         pathName.startsWith('/icons/') || 
         pathName.startsWith('/assets/') || 
         pathName.endsWith('.css') || 
@@ -719,20 +853,25 @@ async function requireAuth(req, res, next) {
         }
     }
     
-    // Redirect / return 401 if unauthenticated
-    // API routes must never get an HTML login redirect (breaks CSV/JSON clients like Power Map)
+    // Unknown pages and assets get the 404 page. Unknown /api paths get
+    // JSON 404. A known /api path without a session stays 401 JSON.
+    if (pathName.startsWith('/api/')) {
+        if (process.env.MZO_TEST === '1' && pathName === '/api/test/error') return next();
+        if (!apiRouteMatches(req)) return next();
+        return res.status(401).json({ status: 'error', message: 'Unauthorized', code: 'unauthorized' });
+    }
+    if (!publicFileExists(pathName)) return next();
     if (!htmlAuthGateEnabled() && isHtmlDocumentPath(pathName)) {
         return next();
     }
-    if (pathName.startsWith('/api/')) {
-        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
-    }
     if (req.xhr || (req.headers.accept && req.headers.accept.includes('application/json'))) {
-        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        return res.status(401).json({ status: 'error', message: 'Unauthorized', code: 'unauthorized' });
     }
     return res.redirect('/login.html');
 }
 
+// Shape every /api error as {status, message, code} and drop stack traces.
+app.use(installApiErrorShape);
 // Enable authentication check before serving static files
 app.use(requireAuth);
 app.use((req, res, next) => {
@@ -749,7 +888,7 @@ app.use((req, res, next) => {
         p.endsWith('/users.json') ||
         p.includes('.env')
     ) {
-        return res.status(404).end();
+        return sendNotFound(req, res);
     }
     next();
 });
@@ -845,7 +984,7 @@ app.post('/api/structures/update', (req, res) => {
     const updatedStructures = req.body;
 
     if (!Array.isArray(updatedStructures)) {
-        return res.status(400).send('Invalid data format. Expected an array of structures.');
+        return res.status(400).json({ status: 'error', message: 'Invalid data format. Expected an array of structures.', code: 'bad_request' });
     }
 
     try {
@@ -2132,7 +2271,7 @@ app.get('/api/users-csv', async (req, res) => {
         res.send(csv);
     } catch (err) {
         console.error("[Users CSV] Error generating CSV:", err.message);
-        res.status(500).send('Error generating user CSV.');
+        res.status(500).json({ status: 'error', message: 'Something went wrong', code: 'server_error' });
     }
 });
 
@@ -5273,6 +5412,37 @@ app.get('/api/executive/briefing', async (req, res) => {
         console.error('[Executive Briefing Error]:', err);
         return res.status(500).json({ status: 'error', message: err.message });
     }
+});
+
+if (process.env.MZO_TEST === '1') {
+    app.get('/api/test/error', (req, res, next) => {
+        const err = new Error('boom-stack /server.js:999');
+        err.status = 500;
+        next(err);
+    });
+    app.get('/test/error-page', (req, res, next) => {
+        const err = new Error('html-boom /server.js:999');
+        err.status = 500;
+        next(err);
+    });
+}
+
+app.use((req, res) => {
+    sendNotFound(req, res);
+});
+
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = Number(err && (err.status || err.statusCode)) || 500;
+    const httpStatus = status >= 400 && status < 600 ? status : 500;
+    console.error('[Request error]', req.method, req.path, err && err.message);
+    if (String(req.path || '').startsWith('/api/') || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+        return res.status(httpStatus).json(normalizeApiError(httpStatus, {
+            message: httpStatus >= 500 ? '' : (err && err.message)
+        }));
+    }
+    if (httpStatus >= 500) return sendServerError(req, res);
+    return sendNotFound(req, res);
 });
 
 if ((process.env.NODE_ENV !== 'production' || !process.env.VERCEL) && require.main === module) {

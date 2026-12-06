@@ -3,6 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
+  <script src="/mzo_errors.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CMO Grievances</title>
   <!-- Google Fonts -->
@@ -1182,6 +1183,7 @@
             throw new Error(`HTTP error! status: ${res.status}`);
           }
           const csvText = await res.text();
+          if (window.MzoErrors && MzoErrors.sheetProblem(csvText)) throw new Error('bad sheet');
           updateLoadingMessage('Processing raw data...');
           const parsed = Papa.parse(csvText, {
             header: true,
@@ -1196,14 +1198,14 @@
             await new Promise(resolve => setTimeout(resolve, delay));
           } else {
             // Last attempt failed, show error message
-            const errorMessage = `
-          <div class="empty-state">
-            <i class="fas fa-exclamation-circle"></i>
-            <p>Failed to load data after multiple attempts. Please check your internet connection or the Google Sheet URL and its public access settings.</p>
-          </div>
-        `;
-            document.getElementById('district-summary-cards').innerHTML = errorMessage;
-            document.getElementById('pending-with-cards').innerHTML = errorMessage; // Update original error location
+            if (window.MzoErrors && MzoErrors.showErrorCard) {
+              MzoErrors.showErrorCard({
+                home: true,
+                onRetry: function () { window.location.reload(); }
+              });
+            }
+            document.getElementById('district-summary-cards').innerHTML = '';
+            document.getElementById('pending-with-cards').innerHTML = '';
             hideLoadingModal();
             return null; // Return null to indicate failure
           }

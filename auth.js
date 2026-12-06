@@ -34,22 +34,36 @@
                         }
                     });
                 } else {
-                    // Session is invalid on the server! Clear storage and redirect
+                    // Session is invalid on the server.
                     localStorage.removeItem('mzo_authenticated');
                     localStorage.removeItem('mzo_user_profile');
-                    window.location.href = '/login.html';
+                    if (window.MzoErrors && typeof window.MzoErrors.showSessionExpired === 'function') {
+                        window.MzoErrors.showSessionExpired();
+                    } else {
+                        var expiredNext = window.location.pathname + window.location.search + window.location.hash;
+                        window.location.href = '/login.html?next=' + encodeURIComponent(expiredNext);
+                    }
                 }
             })
             .catch(() => {
                 // Network error, fallback to offline check
                 if (localStorage.getItem('mzo_authenticated') !== 'true') {
-                    window.location.href = '/login.html';
+                    if (window.MzoErrors && typeof window.MzoErrors.redirectToLogin === 'function') {
+                        window.MzoErrors.redirectToLogin();
+                    } else {
+                        window.location.href = '/login.html';
+                    }
                 }
             });
     } else {
         // Offline: rely strictly on localStorage flags
         if (localStorage.getItem('mzo_authenticated') !== 'true') {
-            window.location.href = '/login.html';
+            if (window.MzoErrors && typeof window.MzoErrors.redirectToLogin === 'function') {
+                window.MzoErrors.redirectToLogin();
+            } else {
+                var offlineNext = window.location.pathname + window.location.search + window.location.hash;
+                window.location.href = '/login.html?next=' + encodeURIComponent(offlineNext);
+            }
         }
     }
 

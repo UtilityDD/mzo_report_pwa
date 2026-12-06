@@ -970,15 +970,82 @@
     }
   }
 
-  function parseCsv(url, options) {
-    return new Promise(function (resolve, reject) {
-      Papa.parse(url, Object.assign({
-        download: true,
-        header: true,
-        skipEmptyLines: true,
-        complete: function (results) { resolve(results); },
-        error: function (error) { reject(error); }
-      }, options));
+  function openAdvanceDb() {
+    return new Promise(function (resolve) {
+      if (!window.indexedDB) return resolve(null);
+      var req;
+      try { req = indexedDB.open('MZODashboardData', 1); }
+      catch (e) { return resolve(null); }
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (db && !db.objectStoreNames.contains('datasets')) db.createObjectStore('datasets');
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { resolve(null); };
+    });
+  }
+
+  function idbGet(key) {
+    return openAdvanceDb().then(function (db) {
+      if (!db || !db.objectStoreNames.contains('datasets')) return null;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('datasets', 'readonly');
+          var req = tx.objectStore('datasets').get(key);
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    });
+  }
+
+  function idbPut(key, text) {
+    try { localStorage.setItem('mzo_hub_fetched_' + key, new Date().toDateString()); } catch (e) {}
+    return openAdvanceDb().then(function (db) {
+      if (!db || !db.objectStoreNames.contains('datasets')) return text;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('datasets', 'readwrite');
+          tx.objectStore('datasets').put(text, key);
+          tx.oncomplete = function () { resolve(text); };
+          tx.onerror = function () { resolve(text); };
+        } catch (e) { resolve(text); }
+      });
+    });
+  }
+
+  function parseText(text, options) {
+    return Papa.parse(text, Object.assign({
+      header: true,
+      skipEmptyLines: true
+    }, options || {}));
+  }
+
+  function readSheet(url, cacheKey, options) {
+    var loader = (window.MzoErrors && MzoErrors.fetchText)
+      ? MzoErrors.fetchText(url, { timeoutMs: 25000 })
+      : fetch(url, { cache: 'no-store' }).then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        });
+    return loader.then(function (text) {
+      return idbPut(cacheKey, text).then(function () { return parseText(text, options); });
+    }).catch(function (err) {
+      return idbGet(cacheKey).then(function (cached) {
+        var problem = window.MzoErrors && MzoErrors.sheetProblem
+          ? MzoErrors.sheetProblem(cached)
+          : (!cached || !String(cached).trim());
+        if (!cached || problem) throw err;
+        var saved = '';
+        try { saved = localStorage.getItem('mzo_hub_fetched_' + cacheKey) || ''; } catch (e) {}
+        if (window.MzoErrors && MzoErrors.showErrorCard) {
+          MzoErrors.showErrorCard({
+            savedOn: saved,
+            onRetry: function () { loadData(); }
+          });
+        }
+        return parseText(String(cached), options);
+      });
     });
   }
 
@@ -1025,7 +1092,7 @@
     showLoading();
     var chain = Promise.resolve();
     if (isBuniadpur()) {
-      chain = parseCsv(state.division.vendorUrl, {}).then(function (results) {
+      chain = readSheet(state.division.vendorUrl, 'ADVANCE_buniadpur_vendors', {}).then(function (results) {
         state.vendorNameMap = {};
         results.data.forEach(function (item) {
           if (item.VENDOR_NO && item.NAME) {
@@ -1036,13 +1103,18 @@
       });
     }
     chain.then(function () {
-      return parseCsv(state.division.url, { dynamicTyping: true, delimiter: ',' });
+      return readSheet(state.division.url, 'ADVANCE_' + state.division.id, { dynamicTyping: true, delimiter: ',' });
     }).then(function (results) {
       if (isBuniadpur()) showLoading();
       onData(results.data || []);
     }).catch(function (error) {
       console.error(error);
-      showError('Error loading data. Please try again.');
+      hideLoading();
+      if (window.MzoErrors && MzoErrors.showErrorCard) {
+        MzoErrors.showErrorCard({ onRetry: function () { loadData(); }, home: true });
+      } else {
+        showError('Something went wrong');
+      }
     });
   }
 
