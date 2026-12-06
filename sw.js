@@ -181,6 +181,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/puja.html' ||
     pathname === '/nsc.html' ||
     pathname === '/login.html' ||
+    pathname === '/offline.html' ||
     pathname.startsWith('/nsc/') ||
     pathname === '/dtr/load.html' ||
     pathname === '/dtr/load1.0.html' ||
@@ -330,6 +331,23 @@ function withPresentZoom(response, request, url) {
 // Install Event: cache static shell assets.
 // cache.addAll rejects the whole install when any URL 404s, which blocked
 // PWA install. Fetch each asset and keep going if one is missing.
+// scripts/check_precache.js rejects a PRECACHE_ASSETS path that is missing
+// or that vercel.json would not serve.
+function offlineDocument() {
+  return caches.match('offline.html').then((page) => {
+    if (page) return page;
+    return new Response(
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Offline</title></head><body><p>You are offline. Reconnect, then try again.</p></body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+    );
+  });
+}
+
+self.addEventListener('message', (event) => {
+  const data = event && event.data;
+  if (data && data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 function precacheShell(cache) {
   return Promise.all(PRECACHE_ASSETS.map((asset) => {
     return fetch(new Request(asset, { cache: 'reload' })).then((response) => {
@@ -414,7 +432,7 @@ self.addEventListener('fetch', (event) => {
         }
         return readAppCache(request).then((cached) => {
           if (cached) return withPresentZoom(cached, request, url);
-          if (request.mode === 'navigate') return caches.match('offline.html');
+          if (request.mode === 'navigate') return offlineDocument();
           return Response.error();
         });
       })
@@ -453,7 +471,7 @@ self.addEventListener('fetch', (event) => {
           return withPresentZoom(networkResponse, request, url);
         }).catch((err) => {
           console.log('[Service Worker] Fetch failed; returning cached version or fallback page', err);
-          if (request.mode === 'navigate') return caches.match('offline.html');
+          if (request.mode === 'navigate') return offlineDocument();
           throw err;
         });
 
