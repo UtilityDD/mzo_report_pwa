@@ -335,6 +335,43 @@ class DataHub {
         return peeked != null && peeked !== '';
     }
 
+    _looksLikeHtml(value) {
+        if (typeof value !== 'string') return false;
+        const sample = value.replace(/^\uFEFF/, '').trim().slice(0, 500).toLowerCase();
+        if (!sample) return false;
+        if (sample.startsWith('<!doctype') || sample.startsWith('<html') || sample.startsWith('<head') || sample.startsWith('<body')) return true;
+        if (sample.startsWith('<') && /<html[\s>]/.test(sample)) return true;
+        return false;
+    }
+
+    // empty: blank body. html: a page came back instead of a sheet.
+    _sheetProblem(data, dataset) {
+        const type = dataset && dataset.type;
+        if (type === 'json') {
+            if (data == null || data === '') return 'empty';
+            if (typeof data === 'string' && this._looksLikeHtml(data)) return 'html';
+            return '';
+        }
+        if (typeof data !== 'string') return '';
+        if (!data.trim()) return 'empty';
+        if (this._looksLikeHtml(data)) return 'html';
+        return '';
+    }
+
+    _reportDataFailure(key, info) {
+        const detail = {
+            key: key,
+            cached: !!(info && info.cached),
+            fetched: info && info.fetched ? String(info.fetched) : ''
+        };
+        this.lastDataError = detail;
+        try {
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                window.dispatchEvent(new CustomEvent('mzo-data-error', { detail: detail }));
+            }
+        } catch (e) {}
+    }
+
     _lengthFromVersion(ver) {
         const s = String(ver || '');
         let m = /^f:n(\d+)/.exec(s);
@@ -461,10 +498,17 @@ class DataHub {
         return '';
     }
 
-    // IndexedDB read that must not wait on the in-flight retry (avoids deadlock)
+    // IndexedDB read that must not wait on the in-flight retry (avoids deadlock).
+    // HTML that was stored by mistake is hidden so a page cannot paint it.
     async _peek(key) {
         if (!this._suppressPageNote) this.notePageDataset(key, 'peek');
         await this.initPromise;
+        const value = await this._peekRaw(key);
+        if (this._looksLikeHtml(value)) return undefined;
+        return value;
+    }
+
+    async _peekRaw(key) {
         if (this.useMemoryFallback) {
             return this.memoryCache[key];
         }
@@ -819,6 +863,7 @@ class DataHub {
                     } catch (fetchErr) {
                         if (skipVercelBody && hasBody) {
                             this.syncStatus[key] = 'done';
+                            this._reportDataFailure(key, { cached: true, fetched: this._readFetchedDay(key) });
                             return 'unchanged';
                         }
                         throw fetchErr;
@@ -841,14 +886,25 @@ class DataHub {
                 if (!response || !response.ok) {
                     if (skipVercelBody && hasBody) {
                         this.syncStatus[key] = 'done';
+                        this._reportDataFailure(key, { cached: true, fetched: this._readFetchedDay(key) });
                         return 'unchanged';
                     }
                     throw new Error(`HTTP ${response ? response.status : 0}`);
                 }
 
+                const contentType = String(response.headers.get('content-type') || '').toLowerCase();
                 let data;
-                if (dataset.type === 'json') data = await response.json();
-                else data = await response.text();
+                if (dataset.type === 'json') {
+                    if (contentType.indexOf('text/html') !== -1 || contentType.indexOf('application/xhtml') !== -1) {
+                        throw new Error('Sheet returned a page');
+                    }
+                    data = await response.json();
+                } else {
+                    data = await response.text();
+                }
+                if (this._sheetProblem(data, dataset) || (dataset.type !== 'json' && (contentType.indexOf('text/html') !== -1 || contentType.indexOf('application/xhtml') !== -1))) {
+                    throw new Error(this._sheetProblem(data, dataset) === 'empty' ? 'Sheet was empty' : 'Sheet returned a page');
+                }
                 const headerVer = this._usableVersion(this._versionFromHeaders(response));
                 const decision = await this._decideCachedBody({
                     force,
@@ -916,12 +972,15 @@ class DataHub {
             } catch (err) {
                 console.warn(`[DataHub] Fetch optional dataset failed for ${key}:`, err.message || err);
                 let cached = false;
+                let fetched = '';
                 try {
                     const depth = this._suppressPageNote || 0;
                     this._suppressPageNote = depth + 1;
                     try { cached = this._hasBody(await this._peek(key)); }
                     finally { this._suppressPageNote = depth; }
                 } catch (e) {}
+                fetched = this._readFetchedDay(key);
+                this._reportDataFailure(key, { cached: cached, fetched: fetched });
                 if (skipVercelBody && cached) {
                     this.syncStatus[key] = 'done';
                     return 'unchanged';

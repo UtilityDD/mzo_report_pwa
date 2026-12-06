@@ -2,7 +2,8 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
+  <meta charset="UTF-8">
+  <script src="/mzo_errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Performance Parameters: Malda Zone</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -1532,8 +1533,14 @@
                         if (mainText) {
                             console.log("Successfully fetched Loss Report from DataHub.");
                             Papa.parse(mainText, config);
+                        } else if (window.MzoErrors && MzoErrors.fetchText) {
+                            MzoErrors.fetchText(csvUrl, { timeoutMs: 60000 }).then(function (text) {
+                                Papa.parse(text, config);
+                            }).catch(function (err) {
+                                console.error(err);
+                                config.complete({ data: [] });
+                            });
                         } else {
-                            console.log("Downloading Loss Report data from network...");
                             Papa.parse(csvUrl, { ...config, download: true });
                         }
                     }),
@@ -1559,8 +1566,14 @@
                         if (targetCsvData) {
                             console.log("Successfully fetched Loss Targets from DataHub.");
                             Papa.parse(targetCsvData, config);
+                        } else if (window.MzoErrors && MzoErrors.fetchText) {
+                            MzoErrors.fetchText(targetCsvUrl, { timeoutMs: 60000 }).then(function (text) {
+                                Papa.parse(text, config);
+                            }).catch(function (err) {
+                                console.error(err);
+                                config.complete({ data: [] });
+                            });
                         } else {
-                            console.log("Downloading Loss Targets data from network...");
                             Papa.parse(targetCsvUrl, { ...config, download: true });
                         }
                     })
@@ -1578,10 +1591,13 @@
                 hideLoader(); // Hide loader after all initial data and UI is rendered
             } catch (error) {
                 console.error("Error fetching CSV data:", error);
-                hideLoader(); // Hide loader even on error
-                // Optionally display an error message to the user
-                document.getElementById("chartMessage").style.display = 'flex';
-                document.getElementById("chartMessage").innerHTML = "Failed to load data. Please check the console for errors.";
+                hideLoader();
+                if (window.MzoErrors && MzoErrors.showErrorCard) {
+                    MzoErrors.showErrorCard({
+                        home: true,
+                        onRetry: function () { location.reload(); }
+                    });
+                }
             }
         }
 

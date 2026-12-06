@@ -122,7 +122,7 @@ Bump the **cache key** (`CACHE_FOO_v2`) if the stored row shape changes. Large d
 
 ## Service worker
 
-`CACHE_NAME` in `sw.js` is currently `mzo-reports-cache-v316` (`version.json` **2.70.1**). **Increment both together** whenever HTML/CSS/JS that users already cached must update. `scripts/check_cache_version.js` fails a pull request when `sw.js` or `version.json` changes and those two cache strings differ, or when one value changes without the other. Do not bump only one of them. Precache URLs live in `PRECACHE_ASSETS`. `scripts/check_precache.js` fails if any path is missing from the repo or would not be served by a `@vercel/static` build in `vercel.json` (root `./` is `index.html`). Root `desktop-bg.webp`, `grid-action-light.webp`, and `grid-twilight-dark.webp` are not in the static builds (the copies under `icons/` are) and were 404s that failed `cache.addAll`. Install still caches each shell file on its own and activates if one URL is missing.
+`CACHE_NAME` in `sw.js` is currently `mzo-reports-cache-v317` (`version.json` **2.70.2**). **Increment both together** whenever HTML/CSS/JS that users already cached must update. `scripts/check_cache_version.js` fails a pull request when `sw.js` or `version.json` changes and those two cache strings differ, or when one value changes without the other. Do not bump only one of them. Precache URLs live in `PRECACHE_ASSETS`. `scripts/check_precache.js` fails if any path is missing from the repo or would not be served by a `@vercel/static` build in `vercel.json` (root `./` is `index.html`). Root `desktop-bg.webp`, `grid-action-light.webp`, and `grid-twilight-dark.webp` are not in the static builds (the copies under `icons/` are) and were 404s that failed `cache.addAll`. Install still caches each shell file on its own and activates if one URL is missing.
 
 `version.json` `message` is the note in the update prompt. The prompt says **New version available** with a **Reload** button. It shows only in the top window, so a report inside the home frame does not open a second notice. `mzo_app_update.js` fetches that file network-first. **Reload** stores the version and loads the new shell. `force_update: true` keeps the prompt up until Reload (no timed or silent reload). `force_update: false` also offers **Later** for the rest of that tab session. Do not add an install-app modal. The prompt is separate from dump `REPORT_AS_ON`. Do not intercept `*.supabase.co` in `sw.js` (same as Google Sheet CSVs). Network-first already includes `/index.html`, `/sheet_links.html`, `/sheet_open.html`, `/admin_users.html`, `/stock/upload.html`, `/mzo_data_hub.js`, `/mzo_present.js`, `/offline.html`, and `/version.json`. A network-first page is saved on a successful load (query string ignored). Offline navigation uses that saved page. `offline.html` is only for a page that was never saved. It says the user is offline and lists DataHub copies already in IndexedDB (`MZODashboardData`, store `datasets`), with the saved version from `mzo_hub_ver_*` and a link when that report page is in the Cache Storage. `/api/` stays a JSON 503 and is not cached.
 
@@ -194,6 +194,25 @@ The portal supports a 3-state theme toggle: **Puja** (default: `body.puja-theme`
   - Universal `[hidden]` and `.search-results-dropdown[hidden]`, `:empty` rules enforce `display: none !important; border: none !important;` so no empty bordered capsule appears below the search input when idle.
 
 ---
+
+## Errors
+
+Short screens, one or two actions, no explanation. Titles: **Page not found**, **Session expired**, **No access**, **Something went wrong**, **Offline**.
+
+| Case | What the user sees |
+|------|--------------------|
+| Unknown page or asset | `404.html` (Express `sendFile`, and on Vercel a filesystem miss serves it with status 404). This is not a redirect. |
+| `/api` 400 / 401 / 403 / 404 / 429 / 500 | JSON `{ status, message, code }`. Unknown `/api` paths are 404. A known `/api` path without a session stays 401. The error middleware never sends a stack. |
+| 401 or an expired `mzo_session` | `mzo_errors.js` shows **Session expired** and **Login** goes to `/login.html?next=<path>`. `next` is a same-origin path only. Login opens that path. The background `GET /api/hub/versions` poll does not cover the report. |
+| 403 / no role | `MzoErrors.showNoAccess()` or `403.html`. **Home** only. Call it when a role check fails. |
+| 5xx, timeout, or a failed fetch | Inline card, **Retry**. Cached DataHub rows stay on the page, with the saved date when there is one. GET fetches time out (25s unless the caller sets its own). |
+| Sheet CSV is HTML, empty, or the request fails | DataHub does not store it and does not replace a good IndexedDB copy. The same card offers **Retry**. |
+| Navigation while offline | Existing `offline.html` when that URL was never saved. |
+| Uncaught error or rejection | Dismissible bar, **Reload**. Rate-limited. `console.error` only. |
+| Service worker install fails | The current page stays up. Install does not reload in a loop. |
+| HTML route throws | Express serves `500.html` (**Retry**, **Home**). A Vercel function crash before a response is still the platform error; the static page covers errors this process catches. |
+
+`mzo_errors.js` is the first script in each page `<head>`. The service worker inserts it when a saved page does not have it yet. `404.html`, `500.html`, `403.html`, and `mzo_errors.js` are in `PRECACHE_ASSETS` and `isNetworkFirstPath`. This shipped as `mzo-reports-cache-v317` / **2.70.2**.
 
 ## Adding a report page
 
