@@ -312,7 +312,7 @@ Page: `advance_division.html?div=malda` (also `chanchal`, `gazole`, `islampur`, 
 
 Malda, Chanchal, Gazole, Islampur, Raiganj, and Balurghat keep the shared sheet shape: ageing slider, collapsible Unit / Vendor / Material / Details cards, and the same net-balance totals. The slider leaves out a row whose ageing is not a number (Chanchal’s repeated header). Buniadpur keeps its own sheet: cost-centre names, the vendor-code tab, age checkboxes, sortable tabs, and pagination. With no age box ticked, every Buniadpur row is included.
 
-**Net balance by report date** is shown only when the filtered rows have two or more `Reporting Date` values. Each figure is the sum of `Net Balance Value` on that date. Rows are not matched from one date to the next. A single report date — including the same day written two ways — is a note, not a chart. `Issued Date` is the day the material was issued, not a history of the balance.
+**Net balance by report date** is a date and net-balance table, shown only when the filtered rows have two or more `Reporting Date` values. One report date hides that section. Each figure is the sum of `Net Balance Value` on that date. The page does not add notes about how the figures are calculated.
 
 **Export:** one Excel file (`Advance_<Division>_<date>.xlsx`) with Unit, Vendor, Material, and Details for the current filter. Each table’s Excel icon still downloads that table.
 

@@ -727,7 +727,7 @@
   }
 
   function updateTables() {
-    if (isBuniadpur()) showLoading('Creating visualizations...');
+    if (isBuniadpur()) showLoading();
     prepareRows();
     updateUnitTable();
     updateVendorTable();
@@ -774,57 +774,32 @@
     panel.innerHTML = '';
     var dotted = isBuniadpur();
     var buckets = {};
-    var datedSum = 0;
-    var datedRows = 0;
     state.filteredData.forEach(function (item) {
       var date = sheetDate(item['Reporting Date'], dotted);
       if (!date) return;
       var key = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
       if (!buckets[key]) buckets[key] = { key: key, date: date, rows: 0, value: 0 };
       var value = item['Net Balance Value'] || 0;
-      if (typeof value === 'number' && isFinite(value)) {
-        buckets[key].value += value;
-        datedSum += value;
-      }
+      if (typeof value === 'number' && isFinite(value)) buckets[key].value += value;
       buckets[key].rows += 1;
-      datedRows += 1;
     });
     var dates = Object.keys(buckets).sort().map(function (key) { return buckets[key]; });
     state.trendDates = dates.map(function (bucket) {
       return { date: formatDMY(bucket.date), rows: bucket.rows, value: bucket.value };
     });
+    if (dates.length < 2) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
     var title = document.createElement('h2');
     title.textContent = 'Net balance by report date';
     panel.appendChild(title);
-    var note = document.createElement('p');
-    note.className = 'trend-note';
-    if (dates.length < 2) {
-      if (dates.length === 1) {
-        note.textContent = 'Net balance trend is not available. This sheet has a single report date (' + formatDMY(dates[0].date) + '). Issued Date is the day the material was issued, not a history of the balance.';
-      } else {
-        note.textContent = 'Net balance trend is not available. No Reporting Date values could be read. Issued Date is not a history of the balance.';
-      }
-      panel.appendChild(note);
-      return;
-    }
-    note.textContent = 'Each figure is the sum of Net Balance Value on that Reporting Date in the current filter. Rows are not matched from one date to the next.';
-    panel.appendChild(note);
-    var undated = state.filteredData.length - datedRows;
-    if (undated > 0) {
-      var extra = document.createElement('p');
-      extra.className = 'trend-note';
-      extra.textContent = undated + ' filtered rows have no report date and stay in the total only.';
-      panel.appendChild(extra);
-    }
-    var maxValue = 0;
-    dates.forEach(function (bucket) {
-      if (bucket.value > maxValue) maxValue = bucket.value;
-    });
     var table = document.createElement('table');
     table.id = 'trendTable';
     var thead = document.createElement('thead');
     var headRow = document.createElement('tr');
-    ['Report date', 'Rows', 'Net balance (Rs.)', '% of dated'].forEach(function (label) {
+    ['Report date', 'Net balance (Rs.)'].forEach(function (label) {
       var th = document.createElement('th');
       th.textContent = label;
       headRow.appendChild(th);
@@ -834,20 +809,11 @@
     var tbody = document.createElement('tbody');
     dates.forEach(function (bucket) {
       var row = document.createElement('tr');
-      var share = datedSum ? (bucket.value / datedSum * 100).toFixed(2) : '0.00';
-      var width = maxValue > 0 ? Math.max(0, bucket.value / maxValue * 100) : 0;
-      [formatDMY(bucket.date), String(bucket.rows), formatCurrency(bucket.value)].forEach(function (text) {
+      [formatDMY(bucket.date), formatCurrency(bucket.value)].forEach(function (text) {
         var td = document.createElement('td');
         td.textContent = text;
         row.appendChild(td);
       });
-      var shareCell = document.createElement('td');
-      shareCell.appendChild(document.createTextNode(share + '%'));
-      var bar = document.createElement('div');
-      bar.className = 'percentage-bar';
-      bar.style.width = width.toFixed(2) + '%';
-      shareCell.appendChild(bar);
-      row.appendChild(shareCell);
       tbody.appendChild(row);
     });
     table.appendChild(tbody);
@@ -1056,7 +1022,7 @@
   }
 
   function loadData() {
-    showLoading(isBuniadpur() ? 'Downloading data...' : '');
+    showLoading();
     var chain = Promise.resolve();
     if (isBuniadpur()) {
       chain = parseCsv(state.division.vendorUrl, {}).then(function (results) {
@@ -1066,13 +1032,13 @@
             state.vendorNameMap[String(item.VENDOR_NO).trim()] = String(item.NAME).trim();
           }
         });
-        showLoading('Downloading main data...');
+        showLoading();
       });
     }
     chain.then(function () {
       return parseCsv(state.division.url, { dynamicTyping: true, delimiter: ',' });
     }).then(function (results) {
-      if (isBuniadpur()) showLoading('Analyzing data...');
+      if (isBuniadpur()) showLoading();
       onData(results.data || []);
     }).catch(function (error) {
       console.error(error);
@@ -1139,7 +1105,7 @@
     var division = divisionFromQuery();
     var requested = (new URLSearchParams(location.search).get('div') || '').trim();
     if (!division) {
-      fillPicker(requested ? 'That division is not on this page.' : '');
+      fillPicker('');
       return;
     }
     state.division = division;
