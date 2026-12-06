@@ -623,7 +623,6 @@ async function requireAuth(req, res, next) {
         pathName === '/login.html' || 
         pathName === '/api/login' || 
         pathName === '/api/news' || 
-        pathName === '/api/executive/briefing' || 
         pathName === '/sw.js' ||
         pathName === '/manifest.json' ||
         pathName === '/offline.html' ||
