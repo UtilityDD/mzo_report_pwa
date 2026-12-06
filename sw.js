@@ -76,7 +76,8 @@
 // v313: peak load and simplified NSC check a PIN on the server
 // v314: home lists reports whose update date is today
 // v315: update prompt, offline page, faster data sync, security fixes
-const CACHE_NAME = 'mzo-reports-cache-v315';
+// v316: one Advance page for all divisions
+const CACHE_NAME = 'mzo-reports-cache-v316';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -108,7 +109,9 @@ const PRECACHE_ASSETS = [
   'auth.js',
   'home-button.js',
   'mzo_present.js',
-  'mzo_app_update.js'
+  'mzo_app_update.js',
+  'advance_division.html',
+  'advance_division.js'
 ];
 
 // Third-party CDN URLs to match for Cache-First strategy
@@ -218,6 +221,15 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
     pathname === '/advance_divsion.html' ||
+    pathname === '/advance_division.html' ||
+    pathname === '/advance_division.js' ||
+    pathname === '/adv_malda.html' ||
+    pathname === '/adv_chanchal.html' ||
+    pathname === '/adv_gazole.html' ||
+    pathname === '/adv_islampur.html' ||
+    pathname === '/adv_raiganj.html' ||
+    pathname === '/adv_balurghat.html' ||
+    pathname === '/adv_buniadpur.html' ||
     pathname === '/Upkeeping/analytics.html' ||
     pathname === '/stock/index.html' ||
     pathname === '/stock/script.js' ||
