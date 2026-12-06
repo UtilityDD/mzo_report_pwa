@@ -47,6 +47,8 @@ Unauthenticated HTML requests redirect to `/login.html`. Use a real portal user 
 
 **Server:** `requireAuth` in `server.js`. Session cookie `mzo_session` (HMAC, 24h). Login reads **Supabase** `mzo_insight.portal_users` (not a live Google Sheet).
 
+`JWT_SECRET` is set on the Smart Lineman Vercel project for the **production** target. Its value was not readable from this workspace, and preview deployments do not get that variable. `server.js` still falls back to the built-in secret when `JWT_SECRET` is missing, and it logs a warning in that case. Do not delete the fallback until preview has the same variable and a login on that preview has been checked. The warning does not print the secret.
+
 Production stays on the **old** Supabase project (`unsmtschmcvftfqwabaq`) for login until `INSIGHT_LIVE=1`. Power Map always uses that old project. Stock dump + authorized upload use the new project when `STOCK_USE_STORAGE=1` and `INSIGHT_SUPABASE_URL` / `INSIGHT_SUPABASE_KEY` are set. Then DataHub `CACHE_STOCK` uses Storage `csvUrl`; users with **Stock Raw Upload** (or admin) `PUT` the cleaned CSV with a signed URL that **upserts** `stock/snapshot.csv` (bytes do not go through Vercel). The signed path Supabase returns is `/object/upload/sign/...`; prefix it with `/storage/v1` or the browser PUT 404s. If a publish still posts CSV to `/api/stock/publish`, the server also overwrites that Storage object so the dashboard date cannot lag the upload meta. Do not set `INSIGHT_LIVE` until `npm run copy:insight` has copied `portal_users` and you are ready to switch login. Copy from `scripts/supabase_config.example.json` into gitignored `data/supabase_config.json`. Never put the service_role key in HTML or git.
 
 Companion: `scripts/README_STOCK_SUPABASE.md`.

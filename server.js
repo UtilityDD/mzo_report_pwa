@@ -25,7 +25,11 @@ app.use((req, res, next) => {
 app.use(express.static(path.join(__dirname)));
 
 // --- Authentication Session Storage & Helpers ---
-const JWT_SECRET = process.env.JWT_SECRET || 'mzo-portal-super-secret-key-123456';
+const JWT_SECRET_FALLBACK = 'mzo-portal-super-secret-key-123456';
+const JWT_SECRET = process.env.JWT_SECRET || JWT_SECRET_FALLBACK;
+if (!process.env.JWT_SECRET) {
+    console.warn('[Auth] JWT_SECRET is not set. Sessions use the built-in fallback. Set JWT_SECRET before removing that fallback.');
+}
 const POWER_MAP_SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT8hYE6YBbfVQDJhgB3cIWqrrGrjMQAQ22mcmCJTOa995gCH-xBAfsAPpBvNYS1KlYIFMRHM59iGB7K/pub?output=csv';
 // Distinct table names (do not use generic "substations" — may clash with other projects/tables)
 const POWER_MAP_TABLE = 'mzo_power_substations';
