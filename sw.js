@@ -71,7 +71,8 @@
 // v200: feeder outage sheet-links date is the latest report month
 // v208: Enable widget=true for Puja sheets so all sheet tabs are displayed
 // v209: Mobile masthead clean layout and logo sizing across all themes
-const CACHE_NAME = 'mzo-reports-cache-v310';
+// v311: precache skips missing shell files so one 404 cannot fail install
+const CACHE_NAME = 'mzo-reports-cache-v311';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -84,11 +85,8 @@ const PRECACHE_ASSETS = [
   'puja.html',
   'puja-newspaper.css',
   'icons/desktop-bg.webp',
-  'desktop-bg.webp',
   'icons/grid-action-light.webp',
-  'grid-action-light.webp',
   'icons/grid-twilight-dark.webp',
-  'grid-twilight-dark.webp',
   'offline.html',
   'loss.html',
   'performance_index.html',
@@ -322,13 +320,29 @@ function withPresentZoom(response, request, url) {
   }
 }
 
-// Install Event: cache static shell assets
+// Install Event: cache static shell assets.
+// cache.addAll rejects the whole install when any URL 404s, which blocked
+// PWA install. Fetch each asset and keep going if one is missing.
+function precacheShell(cache) {
+  return Promise.all(PRECACHE_ASSETS.map((asset) => {
+    return fetch(new Request(asset, { cache: 'reload' })).then((response) => {
+      if (!response || !response.ok) {
+        console.warn('[Service Worker] Precache skipped:', asset, response && response.status);
+        return;
+      }
+      return cache.put(asset, response);
+    }).catch((err) => {
+      console.warn('[Service Worker] Precache skipped:', asset, err && err.message);
+    });
+  }));
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => {
-        console.log('[Service Worker] Pre-caching application shell v33');
-        return cache.addAll(PRECACHE_ASSETS);
+        console.log('[Service Worker] Pre-caching application shell', CACHE_NAME);
+        return precacheShell(cache);
       })
       .then(() => self.skipWaiting())
   );
