@@ -19,6 +19,8 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
+**SheetJS and Express.** Keep Express on 4.22.x (`^4.22.3` in `package.json` and in `estimate-generator/`). `xlsx` is the SheetJS Community Edition tarball `vendor/xlsx-0.20.3.tgz` from https://cdn.sheetjs.com (`file:vendor/xlsx-0.20.3.tgz`). `require('xlsx')` stays the same. NSC and stock upload pages load `https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js`. The copy on the public npm registry is still 0.18.5; install the vendored tarball when refreshing dependencies.
+
 Unauthenticated HTML requests redirect to `/login.html` when Express handles them (`npm run dev`). The static middleware lets those pages through to `requireAuth` only while the gate is on. On Vercel, HTML is still a static file, so that redirect does not run in production. `MZO_HTML_AUTH_GATE` defaults off whenever `VERCEL` is set, and `vercel.json` does not send HTML through `server.js`. Set the variable to `1` only after that route exists and login (including any Google sign-in used by an embedded tool) has been tried on a preview. `0` turns the redirect off locally as well. API routes stay on the 401 JSON path either way. Use a real portal user to exercise report pages.
 
 ---
