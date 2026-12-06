@@ -151,6 +151,8 @@ Vercel project: [smart-linemans-projects/mzo-reports](https://vercel.com/smart-l
 
 There is no webpack/vite build. Local run is `npm run dev`. Production is **only** https://mzo-reports.vercel.app
 
+Pull requests run `.github/workflows/pr-checks.yml`: `node --check` plus a small lint (`scripts/pr_js_check.js`) on `server.js`, `lib/`, and `api/`, then `npm test` (`scripts/test_phase1_security.js`). The scheduled data-refresh workflows are unchanged.
+
 1. Leave one-off `scripts/analyze_*` / `scripts/patch_*` and dataset dumps untracked. Do not commit `.env`, `consumer/*.csv`, or root CSVs such as `bharatnet.csv`.
 2. Bump `CACHE_NAME` in `sw.js` and `version` + `message` in `version.json` when users must receive HTML/JS changes.
 3. Commit product files, then push **both** remotes so GitHub stays in sync:
