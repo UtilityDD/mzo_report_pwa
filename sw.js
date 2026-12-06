@@ -74,7 +74,8 @@
 // v311: precache skips missing shell files so one 404 cannot fail install
 // v312: home and division links no longer point at missing pages
 // v313: peak load and simplified NSC check a PIN on the server
-const CACHE_NAME = 'mzo-reports-cache-v313';
+// v314: home lists reports whose update date is today
+const CACHE_NAME = 'mzo-reports-cache-v314';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
