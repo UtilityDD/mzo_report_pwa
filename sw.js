@@ -75,7 +75,8 @@
 // v312: home and division links no longer point at missing pages
 // v313: peak load and simplified NSC check a PIN on the server
 // v314: home lists reports whose update date is today
-const CACHE_NAME = 'mzo-reports-cache-v314';
+// v315: update prompt, offline page, faster data sync, security fixes
+const CACHE_NAME = 'mzo-reports-cache-v315';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -106,7 +107,8 @@ const PRECACHE_ASSETS = [
   'tailwind_dist.css',
   'auth.js',
   'home-button.js',
-  'mzo_present.js'
+  'mzo_present.js',
+  'mzo_app_update.js'
 ];
 
 // Third-party CDN URLs to match for Cache-First strategy
