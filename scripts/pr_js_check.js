@@ -30,6 +30,13 @@ function filesToCheck() {
     walk(path.join(root, 'api'), files);
     files.push(path.join(root, 'scripts', 'pr_js_check.js'));
     files.push(path.join(root, 'scripts', 'test_phase1_security.js'));
+    files.push(path.join(root, 'scripts', 'check_precache.js'));
+    files.push(path.join(root, 'scripts', 'check_cache_version.js'));
+    files.push(path.join(root, 'scripts', 'smoke_pages.js'));
+    files.push(path.join(root, 'scripts', 'test_workbook_parse.js'));
+    files.push(path.join(root, 'scripts', 'test_data_hub_fingerprint.js'));
+    files.push(path.join(root, 'sw.js'));
+    files.push(path.join(root, 'mzo_app_update.js'));
     return files.filter((file) => fs.existsSync(file));
 }
 
