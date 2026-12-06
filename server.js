@@ -11,6 +11,17 @@ const https = require('https');
 // Middleware to parse JSON bodies (raised for NSC/stock publish payloads on Vercel)
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+// Clickjacking and sniffing headers. frame-ancestors is the only CSP
+// directive: script-src / connect-src would break Google Fonts, the CDNs,
+// Supabase, Google Sheets, and maps. vercel.json sets the same headers for
+// files that Vercel serves without this process.
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    next();
+});
 app.use(express.static(path.join(__dirname)));
 
 // --- Authentication Session Storage & Helpers ---
