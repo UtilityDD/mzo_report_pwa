@@ -80,6 +80,21 @@ class DataHub {
         this.syncStatus = {}; // Tracks: 'idle', 'syncing', 'done', 'error'
         this.syncPromises = {}; // Tracks active fetch promises for individual datasets
         this.lastSyncStats = { checked: 0, updated: 0, failed: 0, total: 0 };
+        this._manualSyncDepth = 0;
+        this._suppressPageNote = 0;
+        this.pageDatasets = Object.create(null);
+        this._knownDatasetKeys = Object.create(null);
+        DATASETS.forEach((d) => { this._knownDatasetKeys[d.key] = true; });
+        // Office-hours refresh. 12 minutes sits inside the 10–15 minute window.
+        this.autoSyncIntervalMs = 12 * 60 * 1000;
+        this.autoSyncJitterMs = 90 * 1000;
+        this.officeOpenMin = 9 * 60;
+        this.officeCloseMin = 20 * 60;
+        this._lastAutoSyncAt = 0;
+        this._autoSyncRunning = false;
+        this._autoSyncStarted = false;
+        this._pendingViewRefresh = false;
+        this._pendingKeys = [];
     }
 
     resetVersionChecks() {
@@ -224,20 +239,92 @@ class DataHub {
         return '';
     }
 
-    _fingerprint(data) {
-        const s = typeof data === 'string' ? data : JSON.stringify(data == null ? '' : data);
-        let h = 5381;
-        const step = Math.max(1, Math.floor(s.length / 4096));
-        for (let i = 0; i < s.length; i += step) {
-            h = ((h << 5) + h) + s.charCodeAt(i);
+    _bodyText(data) {
+        if (typeof data === 'string') return data;
+        try {
+            return JSON.stringify(data == null ? '' : data);
+        } catch (e) {
+            return String(data == null ? '' : data);
         }
-        let rows = 0;
+    }
+
+    _bodyRows(data, text) {
         if (typeof data === 'string') {
-            rows = Math.max(0, s.split(/\r?\n/).filter((l) => l.trim().length).length - 1);
-        } else if (Array.isArray(data)) {
-            rows = data.length;
+            return Math.max(0, text.split(/\r?\n/).filter((l) => l.trim().length).length - 1);
         }
-        return 'f:n' + s.length + '|r' + rows + '|h' + ((h >>> 0).toString(16));
+        if (Array.isArray(data)) return data.length;
+        return 0;
+    }
+
+    _hexBytes(bytes) {
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) {
+            hex += bytes[i].toString(16).padStart(2, '0');
+        }
+        return hex;
+    }
+
+    // Full-body checksum. SHA-256 runs off the main thread via SubtleCrypto.
+    // Older browsers fall back to a checksum of every character (not a sample).
+    async _strongChecksum(text) {
+        const subtle = (typeof crypto !== 'undefined' && crypto.subtle) ? crypto.subtle : null;
+        if (subtle && typeof TextEncoder === 'function') {
+            try {
+                const buf = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+                return { kind: 's', hex: this._hexBytes(new Uint8Array(buf)) };
+            } catch (e) {}
+        }
+        return { kind: 'c', hex: await this._fullChecksumHex(text) };
+    }
+
+    async _fullChecksumHex(text) {
+        let h1 = 0x811c9dc5;
+        let h2 = 0x811c9dc5 ^ 0x01000193;
+        const n = text.length;
+        for (let i = 0; i < n; i++) {
+            const c = text.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 0x01000193);
+            h2 ^= c;
+            h2 = Math.imul(h2, 0x85ebca6b);
+            if ((i & 0x3ffff) === 0x3ffff) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+        }
+        return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+    }
+
+    // f:n<chars>|r<rows>|s<sha256>  (legacy sampled hashes used |h)
+    async _fingerprint(data) {
+        const text = this._bodyText(data);
+        const rows = this._bodyRows(data, text);
+        const sum = await this._strongChecksum(text);
+        return 'f:n' + text.length + '|r' + rows + '|' + sum.kind + sum.hex;
+    }
+
+    _fingerprintParts(ver) {
+        const m = /^f:n\d+\|r\d+\|([hsc])([0-9a-f]+)$/i.exec(String(ver || '').trim());
+        if (!m) return null;
+        return { kind: m[1].toLowerCase(), hex: m[2].toLowerCase() };
+    }
+
+    _isWeakFingerprint(ver) {
+        const parts = this._fingerprintParts(ver);
+        return !!(parts && parts.kind === 'h');
+    }
+
+    _isLengthOnlyVersion(ver) {
+        return /^l:\d+$/.test(String(ver || '').trim());
+    }
+
+    // A stored token we are willing to keep. Length-only and the old sampled
+    // fingerprint are not content identity.
+    _isStorableVersion(ver) {
+        const usable = this._usableVersion(ver);
+        if (!usable) return false;
+        if (this._isLengthOnlyVersion(usable)) return false;
+        if (this._isWeakFingerprint(usable)) return false;
+        return true;
     }
 
     _isVercelApiUrl(url) {
@@ -264,11 +351,42 @@ class DataHub {
         const b = this._usableVersion(remote);
         if (!a || !b) return false;
         if (a === b) return true;
+        const aFinger = a.charAt(0) === 'f' && a.charAt(1) === ':';
+        const bFinger = b.charAt(0) === 'f' && b.charAt(1) === ':';
+        // Two body fingerprints match only when the checksum matches.
+        // Same character count is not a match: a status edit often keeps the length.
+        if (aFinger && bFinger) {
+            const ha = this._fingerprintParts(a);
+            const hb = this._fingerprintParts(b);
+            if (!ha || !hb || ha.kind !== hb.kind) return false;
+            return ha.hex === hb.hex;
+        }
         const strip = (s) => String(s).replace(/^[evmf]:/, '');
         if (strip(a) === strip(b)) return true;
+        // A length probe (l: or m:date|len) may still match a stored body so an
+        // unchanged Content-Length does not force every cached sheet to download.
         const ll = this._lengthFromVersion(a);
         const rl = this._lengthFromVersion(b);
         return !!(ll && rl && ll === rl);
+    }
+
+    // After a download, the bytes decide. A matching Content-Length is not proof
+    // the text is the same. Returns whether the cached body can stay, and which
+    // version token to store (never a sampled hash or a bare length).
+    async _decideCachedBody(opts) {
+        const force = !!(opts && opts.force);
+        const hasBody = !!(opts && opts.hasBody);
+        const data = opts ? opts.data : '';
+        const peeked = opts ? opts.peeked : undefined;
+        const fpData = await this._fingerprint(data);
+        let same = false;
+        if (!force && hasBody) {
+            if (peeked === data) same = true;
+            else same = (await this._fingerprint(peeked)) === fpData;
+        }
+        const token = this._usableVersion(opts && opts.remoteVer) || this._usableVersion(opts && opts.headerVer) || '';
+        const storeVer = this._isStorableVersion(token) ? this._usableVersion(token) : fpData;
+        return { same, storeVer, fpData };
     }
 
     async _cancelBody(res) {
@@ -345,6 +463,7 @@ class DataHub {
 
     // IndexedDB read that must not wait on the in-flight retry (avoids deadlock)
     async _peek(key) {
+        if (!this._suppressPageNote) this.notePageDataset(key, 'peek');
         await this.initPromise;
         if (this.useMemoryFallback) {
             return this.memoryCache[key];
@@ -397,6 +516,7 @@ class DataHub {
 
     // Get data from cache, revalidating via version when this tab has not already confirmed it
     async get(key) {
+        this.notePageDataset(key, 'load');
         await this.initPromise;
         if (this.syncPromises[key]) {
             await this.syncPromises[key];
@@ -482,8 +602,12 @@ class DataHub {
     }
 
     async waitForDataset(key, opts) {
+        if (!(opts && opts.homeSync)) this.notePageDataset(key, 'load');
         const forceCheck = !!(opts && opts.forceCheck);
-        if (!forceCheck && this.syncStatus[key] === 'done') return true;
+        if (!forceCheck && this.syncStatus[key] === 'done') {
+            this.stampUpdated();
+            return true;
+        }
         if (!forceCheck && this.syncPromises[key]) {
             return this.syncPromises[key];
         }
@@ -499,20 +623,51 @@ class DataHub {
         };
     }
 
+    // A loaded sheet with no version API must be checksummed. A catalog date
+    // (home row labels) is not proof the cells are unchanged. versionUrl
+    // datasets (NSC, stock, …) keep the catalog token and skip the download.
+    autoSyncCatalogVersion(dataset, rawCatalog, loaded) {
+        const raw = String(rawCatalog || '').trim();
+        if (loaded && !(dataset && dataset.versionUrl)) return '';
+        return raw;
+    }
+
+    // 'load' = this page displays the dataset (waitForDataset / get).
+    // 'peek' = a cache read only (home date labels). A peek must not
+    // full-download a lazy sheet on the office-hours timer.
+    notePageDataset(key, how) {
+        if (!key || this._suppressPageNote) return;
+        if (!this._knownDatasetKeys || !this._knownDatasetKeys[key]) return;
+        if (!this.pageDatasets) this.pageDatasets = Object.create(null);
+        const next = how === 'peek' ? 'peek' : 'load';
+        if (this.pageDatasets[key] === 'load') return;
+        this.pageDatasets[key] = next;
+    }
+
     async retryDataset(key, opts) {
         const force = !!(opts && opts.force);
         const forceCheck = !!(opts && (opts.forceCheck || opts.force));
         const skipVercelBody = !!(opts && opts.skipVercelBody);
+        const homeSync = !!(opts && opts.homeSync);
+        const contentCheck = !!(opts && opts.contentCheck);
+        const allowLazyBody = !!(opts && opts.allowLazyBody);
         const dataset = DATASETS.find(d => d.key === key);
         if (!dataset) return false;
+        if (!homeSync) this.notePageDataset(key, 'load');
         if (this.syncPromises[key]) {
             const prior = await this.syncPromises[key];
             if (!force && !forceCheck) {
-                if (this.syncStatus[key] === 'done') return prior || 'unchanged';
+                if (this.syncStatus[key] === 'done') {
+                    if (!homeSync) this.stampUpdated();
+                    return prior || 'unchanged';
+                }
                 if (this.syncStatus[key] === 'error') return false;
             }
         }
-        if (!force && !forceCheck && this.syncStatus[key] === 'done') return 'unchanged';
+        if (!force && !forceCheck && this.syncStatus[key] === 'done') {
+            if (!homeSync) this.stampUpdated();
+            return 'unchanged';
+        }
 
         this.syncStatus[key] = 'syncing';
         this.syncPromises[key] = (async () => {
@@ -520,9 +675,25 @@ class DataHub {
                 let remoteVer = '';
                 let fetchUrl = dataset.url;
                 let metaJson = null;
-                const peeked = await this._peek(key);
+                const noteDepth = this._suppressPageNote || 0;
+                this._suppressPageNote = noteDepth + 1;
+                let peeked;
+                try {
+                    peeked = await this._peek(key);
+                } finally {
+                    this._suppressPageNote = noteDepth;
+                }
                 const hasBody = this._hasBody(peeked);
-                const localVer = this._usableVersion(this._readStoredVersion(key));
+                let localVer = this._usableVersion(this._readStoredVersion(key));
+                // Rewrite a sampled fingerprint from the bytes already on disk.
+                // This does not download, and it does not mark the dataset updated.
+                if (hasBody && this._isWeakFingerprint(localVer)) {
+                    const upgraded = this._usableVersion(await this._fingerprint(peeked));
+                    if (upgraded) {
+                        this._writeStoredVersion(key, upgraded);
+                        localVer = upgraded;
+                    }
+                }
                 const catalogVer = String((opts && opts.catalogVer) || '').trim();
                 const catalogCsv = String((opts && opts.catalogCsvUrl) || '').trim();
                 if (catalogCsv) fetchUrl = catalogCsv;
@@ -572,8 +743,12 @@ class DataHub {
                 }
                 const rowLooksComplete = !expectedRows || cachedRows >= expectedRows * 0.95;
 
-                if (!force && hasBody && remoteVer && localVer && this._versionsMatch(localVer, remoteVer) && rowLooksComplete) {
-                    if (localVer !== remoteVer) this._writeStoredVersion(key, remoteVer);
+                const lengthOnlyRemote = this._isLengthOnlyVersion(remoteVer);
+                const trustRemote = !!(remoteVer && !(contentCheck && lengthOnlyRemote));
+                if (!force && hasBody && trustRemote && localVer && this._versionsMatch(localVer, remoteVer) && rowLooksComplete) {
+                    if (localVer !== remoteVer && this._isStorableVersion(remoteVer)) {
+                        this._writeStoredVersion(key, remoteVer);
+                    }
                     this._writeFetchedDay(key);
                     this.syncStatus[key] = 'done';
                     return 'unchanged';
@@ -583,7 +758,7 @@ class DataHub {
                 // Homepage Sync still skips them via skipVercelBody below.
                 // A report that passes forceCheck (PM Surya Ghar, Pending Master
                 // Card) downloads when Google sends no ETag, Last-Modified, or
-                // length, then compares the body fingerprint. Clerk sheets (Loss, Collection, …):
+                // length, then compares a full-body checksum. Clerk sheets (Loss, Collection, …):
                 // same-day skip on page open; header Sync / a new day still downloads.
                 if (!force && hasBody && !remoteVer) {
                     if (dataset.lazySync && !forceCheck) {
@@ -607,7 +782,7 @@ class DataHub {
                 // Homepage Sync: do not download multi-MB lazy dumps just to fingerprint
                 // them. Google published CSVs usually have no ETag, so a "version check"
                 // would otherwise GET the whole sheet and can hang the overlay.
-                if (skipVercelBody && dataset.lazySync && !force) {
+                if (skipVercelBody && dataset.lazySync && !force && !allowLazyBody) {
                     if (hasBody && remoteVer && localVer && this._versionsMatch(localVer, remoteVer) && rowLooksComplete) {
                         this.syncStatus[key] = 'done';
                         return 'unchanged';
@@ -651,9 +826,11 @@ class DataHub {
                     if (response.status !== 304) break;
                     const cached = await this._peek(key);
                     if (this._hasBody(cached)) {
-                        const keep = this._usableVersion(remoteVer)
-                            || this._usableVersion(this._versionFromHeaders(response))
-                            || this._usableVersion(stored);
+                        const headerKeep = this._usableVersion(this._versionFromHeaders(response));
+                        let keep = '';
+                        if (this._isStorableVersion(remoteVer)) keep = this._usableVersion(remoteVer);
+                        else if (this._isStorableVersion(headerKeep)) keep = headerKeep;
+                        else if (this._isStorableVersion(stored)) keep = this._usableVersion(stored);
                         if (keep) this._writeStoredVersion(key, keep);
                         this._writeFetchedDay(key);
                         this.syncStatus[key] = 'done';
@@ -673,20 +850,20 @@ class DataHub {
                 if (dataset.type === 'json') data = await response.json();
                 else data = await response.text();
                 const headerVer = this._usableVersion(this._versionFromHeaders(response));
-                const nextVer = this._usableVersion(remoteVer) || headerVer || this._fingerprint(data);
-                if (!force && hasBody && localVer && this._versionsMatch(localVer, nextVer)) {
-                    this._writeStoredVersion(key, nextVer);
+                const decision = await this._decideCachedBody({
+                    force,
+                    hasBody,
+                    peeked,
+                    data,
+                    remoteVer,
+                    headerVer
+                });
+                if (decision.same) {
+                    if (decision.storeVer) this._writeStoredVersion(key, decision.storeVer);
                     this._writeFetchedDay(key);
                     this.syncStatus[key] = 'done';
                     return 'unchanged';
                 }
-                if (!force && hasBody && this._fingerprint(peeked) === this._fingerprint(data)) {
-                    this._writeStoredVersion(key, nextVer);
-                    this._writeFetchedDay(key);
-                    this.syncStatus[key] = 'done';
-                    return 'unchanged';
-                }
-                this._writeStoredVersion(key, nextVer);
 
                 // NSC / Withheld: refuse to cache a truncated CSV (stale sheet / partial response)
                 if (dataset.key.startsWith('CACHE_NSC') && typeof data === 'string') {
@@ -732,13 +909,19 @@ class DataHub {
 
                 await this.set(dataset.key, data);
                 await this._invalidateCompanions(dataset.key);
+                if (decision.storeVer) this._writeStoredVersion(key, decision.storeVer);
                 this._writeFetchedDay(key);
                 this.syncStatus[key] = 'done';
                 return 'updated';
             } catch (err) {
                 console.warn(`[DataHub] Fetch optional dataset failed for ${key}:`, err.message || err);
                 let cached = false;
-                try { cached = this._hasBody(await this._peek(key)); } catch (e) {}
+                try {
+                    const depth = this._suppressPageNote || 0;
+                    this._suppressPageNote = depth + 1;
+                    try { cached = this._hasBody(await this._peek(key)); }
+                    finally { this._suppressPageNote = depth; }
+                } catch (e) {}
                 if (skipVercelBody && cached) {
                     this.syncStatus[key] = 'done';
                     return 'unchanged';
@@ -750,7 +933,338 @@ class DataHub {
             }
         })();
 
-        return this.syncPromises[key];
+        const pending = this.syncPromises[key];
+        let result;
+        try {
+            result = await pending;
+        } catch (e) {
+            result = false;
+        }
+        if (!homeSync && (result === 'updated' || result === 'unchanged')) this.stampUpdated();
+        return result;
+    }
+
+    beginManualSync() {
+        this._manualSyncDepth = (this._manualSyncDepth || 0) + 1;
+    }
+
+    endManualSync() {
+        this._manualSyncDepth = Math.max(0, (this._manualSyncDepth || 0) - 1);
+        if (this._manualSyncDepth === 0 && this._autoSyncStarted) this._armAutoSync();
+    }
+
+    _istParts(date) {
+        const d = date || new Date();
+        let hour = 0;
+        let minute = 0;
+        let year = d.getUTCFullYear();
+        let month = d.getUTCMonth() + 1;
+        let day = d.getUTCDate();
+        try {
+            const fmt = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                hourCycle: 'h23'
+            });
+            const map = {};
+            fmt.formatToParts(d).forEach((part) => { map[part.type] = part.value; });
+            hour = Number(map.hour);
+            minute = Number(map.minute);
+            year = Number(map.year);
+            month = Number(map.month);
+            day = Number(map.day);
+        } catch (e) {
+            const shifted = new Date(d.getTime() + (330 + d.getTimezoneOffset()) * 60000);
+            hour = shifted.getUTCHours();
+            minute = shifted.getUTCMinutes();
+            year = shifted.getUTCFullYear();
+            month = shifted.getUTCMonth() + 1;
+            day = shifted.getUTCDate();
+        }
+        if (hour === 24) hour = 0;
+        return { year, month, day, hour, minute };
+    }
+
+    // 09:00 inclusive through 19:59 IST. 20:00 is the close.
+    isOfficeHours(date) {
+        const c = this._istParts(date || new Date());
+        const mins = c.hour * 60 + c.minute;
+        return mins >= this.officeOpenMin && mins < this.officeCloseMin;
+    }
+
+    formatUpdatedHm(date) {
+        const c = this._istParts(date || new Date());
+        return String(c.hour).padStart(2, '0') + ':' + String(c.minute).padStart(2, '0');
+    }
+
+    msUntilOfficeOpen(date) {
+        const d = date || new Date();
+        const c = this._istParts(d);
+        const mins = c.hour * 60 + c.minute;
+        const addDays = mins >= this.officeCloseMin ? 1 : 0;
+        const targetUtc = Date.UTC(c.year, c.month - 1, c.day + addDays, 9, 0, 0) - (5.5 * 60 * 60 * 1000);
+        const wait = targetUtc - d.getTime();
+        return wait > 0 ? wait : 60 * 1000;
+    }
+
+    // null = paused (hidden or offline), no timer. 0 = poll now.
+    nextPollDelayMs(state) {
+        const s = state || {};
+        if (s.hidden || s.onLine === false) return null;
+        if (s.manual || s.busy) return 20000;
+        const now = s.now || new Date();
+        if (!this.isOfficeHours(now)) return this.msUntilOfficeOpen(now);
+        const last = s.lastAt || 0;
+        if (!last) return 0;
+        const elapsed = now.getTime() - last;
+        if (elapsed >= this.autoSyncIntervalMs) return 0;
+        return this.autoSyncIntervalMs - elapsed;
+    }
+
+    shouldAutoPoll(state) {
+        return this.nextPollDelayMs(state) === 0;
+    }
+
+    _autoSyncState() {
+        return {
+            now: new Date(),
+            hidden: typeof document !== 'undefined' && !!document.hidden,
+            onLine: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+            manual: (this._manualSyncDepth || 0) > 0,
+            busy: !!this._autoSyncRunning,
+            lastAt: this._lastAutoSyncAt || 0
+        };
+    }
+
+    stampUpdated(when) {
+        const t = when instanceof Date ? when : new Date();
+        this._updatedAt = t;
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem('mzo_autosync_at', String(t.getTime()));
+            }
+        } catch (e) {}
+        this._renderUpdatedBadge(t);
+    }
+
+    _renderStoredBadge() {
+        let raw = '';
+        try { raw = localStorage.getItem('mzo_autosync_at') || ''; } catch (e) {}
+        const n = Number(raw);
+        if (!n) return;
+        this._renderUpdatedBadge(new Date(n));
+    }
+
+    _renderUpdatedBadge(when) {
+        if (typeof document === 'undefined' || !document.getElementById || !document.body) return;
+        let el = document.getElementById('mzo-autosync-badge');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'mzo-autosync-badge';
+            el.setAttribute('aria-live', 'polite');
+            el.style.cssText = [
+                'position:fixed',
+                'left:50%',
+                'bottom:calc(14px + env(safe-area-inset-bottom, 0px))',
+                'transform:translateX(-50%)',
+                'z-index:40',
+                'pointer-events:none',
+                'font:600 11px/1.2 system-ui,sans-serif',
+                'letter-spacing:0.01em',
+                'color:#f8fafc',
+                'background:rgba(15,23,42,0.78)',
+                'border:1px solid rgba(255,255,255,0.16)',
+                'border-radius:999px',
+                'padding:4px 10px',
+                'box-shadow:0 1px 2px rgba(0,0,0,0.18)'
+            ].join(';');
+            document.body.appendChild(el);
+        }
+        const label = 'Updated ' + this.formatUpdatedHm(when);
+        el.textContent = label;
+        el.setAttribute('aria-label', label);
+    }
+
+    _userIsEditing() {
+        if (typeof document === 'undefined') return false;
+        const el = document.activeElement;
+        if (!el || el === document.body || el === document.documentElement) return false;
+        const tag = el.tagName;
+        if (tag === 'TEXTAREA' || el.isContentEditable) {
+            return String(el.value || el.textContent || '').trim().length > 0;
+        }
+        if (tag === 'INPUT') {
+            const type = String(el.type || 'text').toLowerCase();
+            if (/^(button|submit|reset|checkbox|radio|file|hidden|image)$/.test(type)) return false;
+            return String(el.value || '').trim().length > 0;
+        }
+        return false;
+    }
+
+    _canReloadNow() {
+        if (typeof document === 'undefined') return false;
+        const detail = document.getElementById && document.getElementById('detailPage');
+        if (detail && detail.classList && detail.classList.contains('active')) return false;
+        return !this._userIsEditing();
+    }
+
+    _reloadForUpdates(keys) {
+        if (typeof window === 'undefined' || !window.location) return;
+        const list = keys || [];
+        const versions = list.map((k) => k + '=' + this._readStoredVersion(k)).join('&');
+        try {
+            if (typeof sessionStorage !== 'undefined') {
+                if (sessionStorage.getItem('mzo_autosync_reload') === versions) return;
+                sessionStorage.setItem('mzo_autosync_reload', versions);
+            }
+        } catch (e) {}
+        this._pendingViewRefresh = false;
+        window.location.reload();
+    }
+
+    _refreshOpenPage(keys) {
+        if (typeof window === 'undefined' || typeof document === 'undefined') return;
+        const list = (keys || []).slice();
+        let prevented = false;
+        try {
+            const ev = new CustomEvent('mzo-hub-updated', { cancelable: true, detail: { keys: list } });
+            window.dispatchEvent(ev);
+            prevented = ev.defaultPrevented;
+        } catch (e) {}
+        if (prevented) return;
+        this._pendingKeys = list;
+        this._pendingViewRefresh = true;
+        if (!this._canReloadNow()) return;
+        this._reloadForUpdates(list);
+    }
+
+    _watchShell() {
+        if (this._shellWatch || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+        const detail = document.getElementById && document.getElementById('detailPage');
+        if (!detail) return;
+        this._shellWatch = new MutationObserver(() => {
+            if (this._pendingViewRefresh && this._canReloadNow()) {
+                this._reloadForUpdates(this._pendingKeys || []);
+            }
+        });
+        this._shellWatch.observe(detail, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    async runAutoSync() {
+        if (this._autoSyncRunning) return;
+        if ((this._manualSyncDepth || 0) > 0) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (!this.isOfficeHours(new Date())) return;
+        const keys = Object.keys(this.pageDatasets || {});
+        if (!keys.length) return;
+        this._autoSyncRunning = true;
+        const updated = [];
+        try {
+            let versions = {};
+            let csvUrls = {};
+            let catalogOk = false;
+            try {
+                const catRes = await this._fetchWithTimeout(
+                    HUB_VERSIONS_URL,
+                    { credentials: 'same-origin', cache: 'no-store' },
+                    12000
+                );
+                if (catRes && catRes.status === 401) return;
+                if (catRes && catRes.ok) {
+                    const cat = await catRes.json();
+                    versions = (cat && cat.versions) || {};
+                    csvUrls = (cat && cat.csvUrls) || {};
+                    catalogOk = true;
+                }
+            } catch (e) {}
+            if (!catalogOk && typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            for (let i = 0; i < keys.length; i++) {
+                if ((this._manualSyncDepth || 0) > 0) break;
+                if (typeof document !== 'undefined' && document.hidden) break;
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+                const key = keys[i];
+                if (!this._knownDatasetKeys[key]) continue;
+                const dataset = DATASETS.find((d) => d.key === key);
+                const rawCat = String(versions[key] || '').trim();
+                const loaded = this.pageDatasets[key] === 'load';
+                // A home-page date peek has no body to refresh unless the catalog
+                // version actually changed. A loaded report with no version API
+                // (Pending Master Card, Loss, …) still downloads and checksums.
+                if (!loaded && !rawCat) continue;
+                if (!loaded && rawCat) {
+                    const remote = this._usableVersion(rawCat.indexOf(':') === 1 ? rawCat : 'v:' + rawCat);
+                    const local = this._usableVersion(this._readStoredVersion(key));
+                    if (remote && local && this._versionsMatch(local, remote)) continue;
+                }
+                const catVer = this.autoSyncCatalogVersion(dataset, rawCat, loaded);
+                try {
+                    const result = await this.retryDataset(key, {
+                        forceCheck: true,
+                        skipVercelBody: true,
+                        allowLazyBody: loaded,
+                        contentCheck: loaded,
+                        homeSync: false,
+                        catalogVer: catVer,
+                        catalogCsvUrl: String(csvUrls[key] || '').trim()
+                    });
+                    if (result === 'updated') updated.push(key);
+                } catch (e) {}
+            }
+            this.stampUpdated();
+            if (updated.length) this._refreshOpenPage(updated);
+            else if (this._pendingViewRefresh && this._canReloadNow()) {
+                this._reloadForUpdates(this._pendingKeys || []);
+            }
+        } finally {
+            this._autoSyncRunning = false;
+        }
+    }
+
+    _armAutoSync() {
+        if (this._autoTimer) clearTimeout(this._autoTimer);
+        this._autoTimer = null;
+        if (typeof document === 'undefined' || document.hidden) return;
+        const delay = this.nextPollDelayMs(this._autoSyncState());
+        if (delay == null) return;
+        let wait = delay;
+        if (delay === 0) wait = 1000 + Math.floor(Math.random() * 3000);
+        else if (delay >= 60 * 1000 && delay <= this.autoSyncIntervalMs) {
+            wait = delay + Math.floor(Math.random() * this.autoSyncJitterMs);
+        }
+        this._autoTimer = setTimeout(() => { this._onAutoSyncTimer(); }, Math.max(0, wait));
+    }
+
+    async _onAutoSyncTimer() {
+        this._autoTimer = null;
+        try {
+            if (this.shouldAutoPoll(this._autoSyncState())) {
+                this._lastAutoSyncAt = Date.now();
+                await this.runAutoSync();
+            }
+        } catch (e) {}
+        this._armAutoSync();
+    }
+
+    startAutoSync() {
+        if (this._autoSyncStarted) return;
+        if (typeof document === 'undefined') return;
+        this._autoSyncStarted = true;
+        this._lastAutoSyncAt = Date.now();
+        const boot = () => {
+            this._renderStoredBadge();
+            this._watchShell();
+            this._armAutoSync();
+            document.addEventListener('visibilitychange', () => this._armAutoSync());
+            window.addEventListener('online', () => this._armAutoSync());
+            window.addEventListener('offline', () => this._armAutoSync());
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+        else boot();
     }
 }
 
@@ -760,6 +1274,8 @@ window.mzoDataHub = mzoDataHub;
 // Main function to sync all datasets
 // Main function to sync all datasets in parallel batches
 async function syncAllData(progressCallback, opts) {
+    if (mzoDataHub && typeof mzoDataHub.beginManualSync === 'function') mzoDataHub.beginManualSync();
+    try {
     opts = opts || {};
     const forceCheck = !!opts.forceCheck;
     const includeLazy = !!opts.includeLazy;
@@ -835,6 +1351,7 @@ async function syncAllData(progressCallback, opts) {
                     result = await mzoDataHub.retryDataset(dataset.key, {
                         forceCheck,
                         skipVercelBody: true,
+                        homeSync: true,
                         catalogVer: catalogVersions[dataset.key] || '',
                         catalogCsvUrl: catalogCsvUrls[dataset.key] || ''
                     });
@@ -881,6 +1398,7 @@ async function syncAllData(progressCallback, opts) {
             localStorage.setItem('mzoDataSynced', 'true');
         } catch (e) {}
 
+        if (typeof mzoDataHub.stampUpdated === 'function') mzoDataHub.stampUpdated();
         return true;
 
     } catch (error) {
@@ -889,6 +1407,9 @@ async function syncAllData(progressCallback, opts) {
             progressCallback(checked, total, "Sync encountered a critical error.");
         }
         return false;
+    }
+    } finally {
+        if (mzoDataHub && typeof mzoDataHub.endManualSync === 'function') mzoDataHub.endManualSync();
     }
 }
 
@@ -904,3 +1425,7 @@ function isSyncNeeded() {
 window.syncAllData = syncAllData;
 window.isSyncNeeded = isSyncNeeded;
 window.MZO_DATASETS = DATASETS;
+
+if (typeof document !== 'undefined') {
+    mzoDataHub.startAutoSync();
+}
