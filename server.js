@@ -1998,33 +1998,131 @@ app.post('/api/admin/delete-connection', requireAdmin, async (req, res) => {
     }
 });
 
+function isSecretUserField(name) {
+    const key = String(name || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+    if (!key) return false;
+    return (
+        key === 'pin' ||
+        key === 'password' ||
+        key === 'passwd' ||
+        key === 'pwd' ||
+        key === 'secret' ||
+        key === 'token' ||
+        key.endsWith('password') ||
+        key.endsWith('passwd') ||
+        key.endsWith('pin')
+    );
+}
+
+/** Drop PIN and other password-like columns before a row leaves the server. */
+function userRowForClient(user, includeSecrets) {
+    const source = user || {};
+    if (includeSecrets) return source;
+    const out = {};
+    Object.keys(source).forEach((key) => {
+        if (!isSecretUserField(key)) out[key] = source[key];
+    });
+    return out;
+}
+
+function csvEscapeCell(value) {
+    const val = String(value == null ? '' : value);
+    if (val.includes(',') || val.includes('"') || val.includes('\n')) {
+        return `"${val.replace(/"/g, '""')}"`;
+    }
+    return val;
+}
+
+function buildUsersCsv(users, includeSecrets) {
+    const rows = (users || []).map((user) => userRowForClient(user, includeSecrets));
+    if (!rows.length) return '';
+    const headers = [];
+    rows.forEach((row) => {
+        Object.keys(row).forEach((key) => {
+            if (headers.indexOf(key) === -1) headers.push(key);
+        });
+    });
+    const lines = [headers.join(',')];
+    rows.forEach((row) => {
+        lines.push(headers.map((header) => csvEscapeCell(row[header])).join(','));
+    });
+    return lines.join('\n');
+}
+
+/**
+ * Login always uses getLoginCredentials. Tests may stub this loader only when
+ * MZO_TEST=1 so the CSV and PIN-grant routes can be checked without Supabase.
+ */
+async function usersForDirectory() {
+    if (process.env.MZO_TEST === '1' && typeof global.__mzoTestUsers === 'function') {
+        return global.__mzoTestUsers();
+    }
+    return getLoginCredentials();
+}
+
+const pinGrantFailures = new Map();
+
+function pinGrantLimited(key) {
+    const now = Date.now();
+    const recent = (pinGrantFailures.get(key) || []).filter((at) => now - at < 15 * 60 * 1000);
+    pinGrantFailures.set(key, recent);
+    return recent.length >= 8;
+}
+
+function notePinGrantFailure(key) {
+    const recent = pinGrantFailures.get(key) || [];
+    recent.push(Date.now());
+    pinGrantFailures.set(key, recent);
+}
+
 // 7. GET local users list formatted as CSV (mirroring Google Sheets format for backwards compatibility)
+// Non-admins do not receive PIN or other password-like columns. Admins keep the full row.
 app.get('/api/users-csv', async (req, res) => {
     try {
-        const users = await getLoginCredentials();
-        if (users.length === 0) {
-            return res.send('');
-        }
-        
-        const headers = Object.keys(users[0]);
-        const csvLines = [headers.join(',')];
-        
-        users.forEach(u => {
-            const row = headers.map(header => {
-                const val = String(u[header] || '');
-                if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-                    return `"${val.replace(/"/g, '""')}"`;
-                }
-                return val;
-            });
-            csvLines.push(row.join(','));
-        });
-        
+        const users = await usersForDirectory();
+        const includeSecrets = isPortalAdmin_(req.user);
+        const csv = buildUsersCsv(users, includeSecrets);
         res.setHeader('Content-Type', 'text/csv');
-        res.send(csvLines.join('\n'));
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.send(csv);
     } catch (err) {
         console.error("[Users CSV] Error generating CSV:", err.message);
         res.status(500).send('Error generating user CSV.');
+    }
+});
+
+/**
+ * Check one PIN on the server and return that user's grants without the PIN.
+ * Peak Load and the simplified NSC page used to download every PIN from
+ * /api/users-csv and compare in the browser. Hashed PINs cannot be compared
+ * that way. The caller must already have a portal session.
+ */
+app.post('/api/auth/pin-grant', async (req, res) => {
+    if (!req.user) {
+        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    const pin = req.body && req.body.pin != null ? String(req.body.pin).trim() : '';
+    if (!pin) {
+        return res.status(400).json({ status: 'error', message: 'PIN is required.' });
+    }
+    const who = String((req.user && (req.user.Username || req.user.username)) || '').trim().toLowerCase();
+    const ip = String((req.headers['x-forwarded-for'] || req.ip || '')).split(',')[0].trim();
+    const rateKey = who + '|' + ip;
+    if (pinGrantLimited(rateKey)) {
+        return res.status(429).json({ status: 'error', message: 'Too many attempts. Try again later.' });
+    }
+    try {
+        const users = await usersForDirectory();
+        const matched = (users || []).find((user) => user && verifyPin(pin, user.PIN));
+        if (!matched) {
+            notePinGrantFailure(rateKey);
+            return res.status(401).json({ status: 'error', message: 'Invalid PIN.' });
+        }
+        pinGrantFailures.delete(rateKey);
+        return res.json({ status: 'success', user: userRowForClient(matched, false) });
+    } catch (err) {
+        console.error('[pin-grant] lookup failed:', err.message);
+        return res.status(500).json({ status: 'error', message: 'Could not check PIN.' });
     }
 });
 

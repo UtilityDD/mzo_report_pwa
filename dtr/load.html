@@ -961,7 +961,6 @@ table.dataTable.dtr-inline.collapsed>tbody>tr.parent>th.dtr-control:before {
 
 <script>
 const scriptUrl = "https://script.google.com/macros/s/AKfycbwzaD7imXDsD3gWhxRXf9kx01NHKrzyXZGsBg2-azotO26PjybS-3R07Vyuh7Wscy1UIw/exec";
-const pinSheetUrl = "/api/users-csv";
 const updateDataSheetUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRZPPnIF-T7wgii6J35a-3Wz7RC86Zq-eMSQud795CVJV-92Vy9oJjO6TDpjpgiLNAVPcVn6X_keILV/pub?gid=1835924766&single=true&output=csv";
 
 
@@ -1032,7 +1031,7 @@ function hideButtonLoading(buttonElement) {
 }
 
 /**
- * Validates the entered PIN against the Google Sheet, checking both PIN and dtr-autho columns.
+ * Validates the entered PIN on the server and reads dtr-autho from the matched user.
  */
 async function validatePin() {
     const pinInput = document.getElementById("pinInput");
@@ -1052,17 +1051,19 @@ async function validatePin() {
     showButtonLoading(submitPinBtn, '🔑 Submit PIN'); // Show loading on button
 
     try {
-        const response = await fetch(pinSheetUrl);
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+        const response = await fetch('/api/auth/pin-grant', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ pin: enteredPin })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+            pinErrorDiv.textContent = "Too many attempts. Try again later.";
+            pinErrorDiv.style.display = "block";
+            return;
         }
-        const csvText = await response.text();
-        const pinData = parseCSV(csvText);
-        console.log("PIN Data fetched:", pinData); // Log PIN data
-
-        // Find the row where the PIN matches
-        const foundUser = pinData.find(row => row.PIN === enteredPin);
-        console.log("Found User for PIN:", foundUser); // Log found user
+        const foundUser = response.ok ? (data.user || null) : null;
 
     if (foundUser && foundUser['dtr-autho']) { // Check if both PIN and dtr-autho exist
       window.isAuthenticated = true;
@@ -1078,7 +1079,7 @@ async function validatePin() {
         // Fallback to single prefix string wrapped as array
         window.userAuthorizedDTRPrefix = [String(foundUser['dtr-autho']).trim().toUpperCase()];
       }
-      console.log("Authentication successful. Authorized DTR Prefixes:", window.userAuthorizedDTRPrefix); // Log authorized prefixes
+      console.log("Authentication successful.");
             document.getElementById("pinModal").style.display = "none";
             document.getElementById("mainContentWrapper").style.display = "block"; // Show main content
             pinInput.value = ""; // Clear PIN input

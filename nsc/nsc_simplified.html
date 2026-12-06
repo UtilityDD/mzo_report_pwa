@@ -477,7 +477,6 @@
     <script>
         // --- DATA AND HIERARCHY SETUP ---
         const csvUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRsUU2viBvYhSgR0RFwmZ1H8LkYCats9roQVCKvQeoU7dzg6ryR6IWZex9FT9tksp_DEM23ZgQ28Iyo/pub?gid=794942572&single=true&output=csv';
-        const authUrl = "/api/users-csv";
         let authorizedCCCs = "All";
 
         const cccHierarchyOriginal = {
@@ -1247,15 +1246,36 @@ function getUniqueDelayRanges(data) {
         // Initialize the application
         async function init() {
             try {
-                // Load authorization data
-                const authResp = await fetch(authUrl);
-                const authCSV = await authResp.text();
-                const authData = parseCSV(authCSV);
-
-                // Handle login button
-                document.getElementById("login-btn").addEventListener("click", () => {
+                // PIN is checked on the server. The browser never receives the user list.
+                document.getElementById("login-btn").addEventListener("click", async () => {
                     const pin = document.getElementById("pin-input").value.trim();
-                    const user = authData.find(u => u.PIN === pin);
+                    const errorEl = document.getElementById("login-error");
+                    errorEl.classList.add("hidden");
+                    if (!pin) {
+                        errorEl.textContent = "Enter a PIN.";
+                        errorEl.classList.remove("hidden");
+                        return;
+                    }
+                    let user = null;
+                    try {
+                        const authResp = await fetch("/api/auth/pin-grant", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            credentials: "same-origin",
+                            body: JSON.stringify({ pin: pin })
+                        });
+                        const data = await authResp.json().catch(() => ({}));
+                        if (authResp.status === 429) {
+                            errorEl.textContent = "Too many attempts. Try again later.";
+                            errorEl.classList.remove("hidden");
+                            return;
+                        }
+                        if (authResp.ok && data.user) user = data.user;
+                    } catch (err) {
+                        errorEl.textContent = "Could not check PIN. Try again.";
+                        errorEl.classList.remove("hidden");
+                        return;
+                    }
 
                     if (user) {
                         if (user["nsc-autho"] && user["nsc-autho"].trim() !== "") {
@@ -1301,7 +1321,8 @@ function getUniqueDelayRanges(data) {
                         document.getElementById("login-modal").style.display = "none";
                         loadDashboard();
                     } else {
-                        document.getElementById("login-error").classList.remove("hidden");
+                        errorEl.textContent = "Invalid PIN. Try again.";
+                        errorEl.classList.remove("hidden");
                     }
                 });
 

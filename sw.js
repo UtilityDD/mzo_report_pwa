@@ -73,7 +73,8 @@
 // v209: Mobile masthead clean layout and logo sizing across all themes
 // v311: precache skips missing shell files so one 404 cannot fail install
 // v312: home and division links no longer point at missing pages
-const CACHE_NAME = 'mzo-reports-cache-v312';
+// v313: peak load and simplified NSC check a PIN on the server
+const CACHE_NAME = 'mzo-reports-cache-v313';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -180,6 +181,8 @@ function isNetworkFirstPath(pathname) {
     pathname === '/nsc.html' ||
     pathname === '/login.html' ||
     pathname.startsWith('/nsc/') ||
+    pathname === '/dtr/load.html' ||
+    pathname === '/dtr/load1.0.html' ||
     pathname === '/withheld.html' ||
     pathname === '/historical_nsc.html' ||
     pathname === '/pending_load_extension.html' ||
