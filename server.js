@@ -22,7 +22,13 @@ app.use((req, res, next) => {
     res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
     next();
 });
-app.use(express.static(path.join(__dirname)));
+const publicStatic = express.static(path.join(__dirname));
+// When the HTML gate is on, do not send pages before requireAuth. Assets
+// still go out here. On Vercel the gate is off, and HTML is not routed here.
+app.use((req, res, next) => {
+    if (htmlAuthGateEnabled() && isHtmlDocumentPath(req.path)) return next();
+    return publicStatic(req, res, next);
+});
 
 // --- Authentication Session Storage & Helpers ---
 const JWT_SECRET_FALLBACK = 'mzo-portal-super-secret-key-123456';
