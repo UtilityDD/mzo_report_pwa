@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Advance to Vendor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/noUiSlider/14.7.0/nouislider.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/noUiSlider/14.7.0/nouislider.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+  <style>
+    :root {
+      --primary-color: #2c3e50;
+      --secondary-color: #3498db;
+      --accent-color: #e74c3c;
+      --light-bg: #f8f9fa;
+      --dark-bg: #343a40;
+      --text-color: #333;
+      --light-text: #f8f9fa;
+      --border-color: #dee2e6;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { background: var(--light-bg); color: var(--text-color); line-height: 1.4; padding: 10px; max-width: 1400px; margin: 0 auto; }
+    .header { background: var(--primary-color); color: var(--light-text); padding: 0.75rem; text-align: center; border-radius: 8px; margin-bottom: 1rem; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+    .header h1 { font-weight: 600; font-size: 1.5rem; }
+    .header-tools { display: flex; justify-content: center; align-items: center; gap: 0.75rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    .header-tools label { font-size: 0.85rem; }
+    .header-tools select { margin-left: 0.35rem; min-width: 9rem; }
+    .filters-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.3rem; margin-bottom: 1rem; background: white; padding: 1rem; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    .filter-group { display: flex; flex-direction: column; }
+    select { padding: 0.4rem; border: 1px solid var(--border-color); border-radius: 4px; background: white; font-size: 0.85rem; }
+    .slider-container, .age-filter-container, .trend-panel { padding: 0.75rem 1rem; margin-bottom: 1rem; background: white; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    .slider-label, .age-filter-label { display: flex; justify-content: space-between; margin-bottom: 0.75rem; font-weight: 500; color: var(--primary-color); font-size: 0.85rem; }
+    .slider-values { color: var(--secondary-color); font-weight: 500; }
+    .age-checkbox-group { display: flex; flex-wrap: wrap; gap: 10px; }
+    .age-checkbox-group label { display: flex; align-items: center; font-size: 0.85rem; cursor: pointer; font-weight: 400; color: var(--text-color); }
+    .age-checkbox-group input { margin-right: 5px; }
+    .cards-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+    .card { background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 0.5rem; }
+    .card-header { background: var(--primary-color); color: var(--light-text); padding: 0.6rem 1rem; font-weight: 500; font-size: 0.95rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+    .card-header .toggle-icon { transition: transform 0.3s ease; }
+    .card-header.collapsed .toggle-icon { transform: rotate(-90deg); }
+    .card-body { padding: 0.75rem; overflow-x: auto; max-height: 400px; transition: max-height 0.3s ease; }
+    .card-body.collapsed { max-height: 0; padding: 0; overflow: hidden; }
+    .details-card-body { max-height: calc(100vh - 200px); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { padding: 0.1rem 0.2rem; text-align: left; border-bottom: 1px solid var(--border-color); }
+    th { background: var(--light-bg); font-weight: 600; color: var(--primary-color); position: sticky; top: 0; z-index: 10; }
+    tr:nth-child(even) { background: rgba(0,0,0,0.02); }
+    tr:hover { background: rgba(52,152,219,0.05); }
+    .total-row { font-weight: 600; background: var(--light-bg); }
+    .percentage-bar { height: 3px; background: var(--secondary-color); margin-top: 3px; border-radius: 1px; }
+    .loading { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0.75rem; height: 100vh; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.8); z-index: 1000; }
+    .spinner { width: 50px; height: 50px; border: 5px solid var(--light-bg); border-top: 5px solid var(--secondary-color); border-radius: 50%; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hidden { display: none; }
+    .no-data { padding: 1rem; text-align: center; color: var(--dark-bg); font-style: italic; font-size: 0.85rem; }
+    button { padding: 0.4rem; background: var(--accent-color); border: none; color: white; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
+    button:hover { background: #c0392b; }
+    .export-btn { background: #1e7e34; padding: 0.4rem 0.75rem; }
+    .export-btn:hover { background: #166128; }
+    td.right-align, th.right-align { text-align: right; }
+    .noUi-connect { background: var(--secondary-color); }
+    .noUi-horizontal { height: 8px !important; }
+    .noUi-horizontal .noUi-handle { width: 20px !important; height: 20px !important; right: -17px; top: -10px !important; }
+    .download-icon { color: #28a745; font-size: 1rem; cursor: pointer; }
+    .download-icon:hover { color: #1e7e34; }
+    .trend-panel h2 { font-size: 1rem; color: var(--primary-color); margin-bottom: 0.35rem; }
+    .pagination-controls { display: flex; justify-content: center; align-items: center; padding: 10px 0; background: white; border-top: 1px solid var(--border-color); }
+    .pagination-controls button { background: var(--secondary-color); color: white; padding: 8px 12px; margin: 0 5px; }
+    .pagination-controls button:hover:not(:disabled) { background: #2980b9; }
+    .pagination-controls button:disabled { background: #cccccc; cursor: not-allowed; }
+    .tab-container { background: white; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 1rem; }
+    .tab-buttons { display: flex; border-bottom: 1px solid var(--border-color); padding: 0 1rem; flex-wrap: wrap; }
+    .tab-button { background: transparent; border: none; padding: 10px 15px; cursor: pointer; font-size: 0.9rem; font-weight: 500; color: var(--primary-color); border-bottom: 3px solid transparent; flex-grow: 1; text-align: center; }
+    .tab-button:hover { background: var(--light-bg); }
+    .tab-button.active { color: var(--secondary-color); border-bottom-color: var(--secondary-color); background: var(--light-bg); }
+    .tab-content { padding: 1rem; overflow-x: auto; max-height: 500px; }
+    .tab-content.hidden { display: none; }
+    #bDetailsSearchBox.hidden { display: none; }
+    th[data-sort-key] { cursor: pointer; }
+    .load-error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; padding: 12px; border-radius: 6px; margin-bottom: 1rem; }
+    .picker { max-width: 440px; margin: 1.5rem auto; }
+    .picker p { text-align: center; margin-bottom: 0.75rem; color: #495057; }
+    .picker a { display: block; margin: 0.55rem 0; padding: 0.9rem 1rem; background: white; color: var(--primary-color); text-decoration: none; border-radius: 8px; font-weight: 700; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.08); }
+    .picker a:hover { color: var(--secondary-color); }
+    @media (max-width: 768px) {
+      .cards-container, .filters-container { grid-template-columns: 1fr; }
+      .header h1 { font-size: 1.25rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="loading hidden" id="loadingSpinner">
+    <div class="spinner"></div>
+    <div id="loadingText"></div>
+  </div>
+
+  <div id="picker" class="picker" hidden>
+    <div class="header"><h1>Advance to Vendor</h1></div>
+    <p id="pickerNote"></p>
+    <div id="pickerLinks"></div>
+  </div>
+
+  <div id="report" hidden>
+    <div class="header">
+      <h1 id="pageTitle">Advance to Vendor</h1>
+      <p id="reportDate" style="font-size: 0.85rem; margin-top: 4px;"></p>
+      <div class="header-tools">
+        <label>Division
+          <select id="divisionSelect" aria-label="Division"></select>
+        </label>
+        <button type="button" id="exportAll" class="export-btn">Export Excel</button>
+      </div>
+    </div>
+
+    <div id="loadError" class="load-error" hidden></div>
+
+    <div id="totalCapexCard" style="width: 100%; background: #fff3cd; color: #856404; border: 1px solid #ffeeba; border-radius: 6px; padding: 0.75rem 1rem; font-weight: 600; font-size: 1rem; margin-bottom: 1rem; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+      Total Capex Advance: ₹ <span id="capexTotal">0.00</span> (<span id="capexTotalCr">0.00</span> Cr)
+    </div>
+
+    <div id="trendPanel" class="trend-panel" hidden></div>
+
+    <div class="filters-container">
+      <div class="filter-group">
+        <select id="unitFilter" aria-label="Unit"><option value="all">All Units</option></select>
+      </div>
+      <div class="filter-group">
+        <select id="vendorFilter" aria-label="Vendor"><option value="all">All Vendors</option></select>
+      </div>
+      <div class="filter-group">
+        <select id="materialFilter" aria-label="Material"><option value="all">All Materials</option></select>
+      </div>
+      <div class="filter-group">
+        <button type="button" id="resetFilters">Reset All Filters</button>
+      </div>
+    </div>
+
+    <div class="slider-container" id="ageSliderBlock">
+      <div class="slider-label">
+        <label>Ageing in Days:</label>
+        <span class="slider-values" id="sliderValues"></span>
+      </div>
+      <div id="ageSlider"></div>
+    </div>
+
+    <div class="age-filter-container" id="ageCheckBlock" hidden>
+      <div class="age-filter-label">Ageing in Days:</div>
+      <div class="age-checkbox-group">
+        <label><input type="checkbox" name="ageFilter" value="0-180"> Within 6 Months</label>
+        <label><input type="checkbox" name="ageFilter" value="181-365"> 6 Months to 1 Year</label>
+        <label><input type="checkbox" name="ageFilter" value="366-730"> 1 Year to 2 Years</label>
+        <label><input type="checkbox" name="ageFilter" value="731-1095"> 2 Years to 3 Years</label>
+        <label><input type="checkbox" name="ageFilter" value="1096-1460"> 3 Years to 4 Years</label>
+        <label><input type="checkbox" name="ageFilter" value="1461-1825"> 4 Years to 5 Years</label>
+        <label><input type="checkbox" name="ageFilter" value="1826-max"> 5 Years and Above</label>
+      </div>
+    </div>
+
+    <div id="standardView">
+      <div class="cards-container">
+        <div class="card">
+          <div class="card-header collapsed" data-target="unitTableContainer">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span>Unit Wise Net Balance Value</span>
+              <i class="fas fa-file-excel download-icon" data-table="unit"></i>
+            </div>
+            <span class="toggle-icon"><i class="fas fa-chevron-down"></i></span>
+          </div>
+          <div class="card-body collapsed" id="unitTableContainer">
+            <table id="unitTable">
+              <thead><tr><th>Unit</th><th>Value (Rs.)</th><th>%</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header collapsed" data-target="vendorTableContainer">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span>Vendor Wise Net Balance Value</span>
+              <i class="fas fa-file-excel download-icon" data-table="vendor"></i>
+            </div>
+            <span class="toggle-icon"><i class="fas fa-chevron-down"></i></span>
+          </div>
+          <div class="card-body collapsed" id="vendorTableContainer">
+            <table id="vendorTable">
+              <thead><tr><th>Vendor Name</th><th>Value (Rs.)</th><th>%</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header collapsed" data-target="materialTableContainer">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span>Material Wise Net Balance</span>
+              <i class="fas fa-file-excel download-icon" data-table="material"></i>
+            </div>
+            <span class="toggle-icon"><i class="fas fa-chevron-down"></i></span>
+          </div>
+          <div class="card-body collapsed" id="materialTableContainer">
+            <table id="materialTable">
+              <thead><tr><th>Material Description</th><th>Qty</th><th>Value (Rs.)</th><th>%</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header collapsed" data-target="detailsTableContainer">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span>Details</span>
+            <i class="fas fa-file-excel download-icon" data-table="details"></i>
+          </div>
+          <span class="toggle-icon"><i class="fas fa-chevron-down"></i></span>
+        </div>
+        <div id="detailsSearchBox" style="padding: 0.5rem 1rem; display: none;">
+          <input type="text" id="detailsSearchInput" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #ccc; font-size: 0.85rem;">
+        </div>
+        <div class="card-body collapsed details-card-body" id="detailsTableContainer">
+          <table id="detailsTable">
+            <thead>
+              <tr>
+                <th>Project ID</th><th>Network</th><th>Material Code</th><th>Material description</th><th>Vendor Name</th><th>Issued Document</th>
+                <th class="right-align">Qty</th><th class="right-align">Value (Rs.)</th><th class="right-align">Age in Days</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="buniadpurView" hidden>
+      <div class="tab-container">
+        <div class="tab-buttons">
+          <button type="button" class="tab-button active" data-tab-target="unitTab">Unit Wise</button>
+          <button type="button" class="tab-button" data-tab-target="vendorTab">Vendor Wise</button>
+          <button type="button" class="tab-button" data-tab-target="materialTab">Material Wise</button>
+          <button type="button" class="tab-button" data-tab-target="detailsTab">Details</button>
+        </div>
+        <div id="unitTab" class="tab-content">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3>Unit Wise Net Balance Value</h3>
+            <i class="fas fa-file-excel download-icon" data-table="unit"></i>
+          </div>
+          <table id="bUnitTable">
+            <thead>
+              <tr>
+                <th data-sort-key="unit">Unit <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="netBalanceValue">Value (Rs.) <span class="sort-icon fas fa-sort"></span></th>
+                <th>%</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div class="pagination-controls" id="bUnitPagination">
+            <button type="button" id="bUnitPrevPage">Previous</button>
+            <span id="bUnitPageInfo">Page 1 of 1</span>
+            <button type="button" id="bUnitNextPage">Next</button>
+          </div>
+        </div>
+        <div id="vendorTab" class="tab-content hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3>Vendor Wise Net Balance Value</h3>
+            <i class="fas fa-file-excel download-icon" data-table="vendor"></i>
+          </div>
+          <table id="bVendorTable">
+            <thead>
+              <tr>
+                <th data-sort-key="vendor">Vendor Name <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="netBalanceValue">Value (Rs.) <span class="sort-icon fas fa-sort"></span></th>
+                <th>%</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div class="pagination-controls" id="bVendorPagination">
+            <button type="button" id="bVendorPrevPage">Previous</button>
+            <span id="bVendorPageInfo">Page 1 of 1</span>
+            <button type="button" id="bVendorNextPage">Next</button>
+          </div>
+        </div>
+        <div id="materialTab" class="tab-content hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3>Material Wise Net Balance</h3>
+            <i class="fas fa-file-excel download-icon" data-table="material"></i>
+          </div>
+          <table id="bMaterialTable">
+            <thead>
+              <tr>
+                <th data-sort-key="material">Material Description <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="netBalanceQty">Qty <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="netBalanceValue">Value (Rs.) <span class="sort-icon fas fa-sort"></span></th>
+                <th>%</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div class="pagination-controls" id="bMaterialPagination">
+            <button type="button" id="bMaterialPrevPage">Previous</button>
+            <span id="bMaterialPageInfo">Page 1 of 1</span>
+            <button type="button" id="bMaterialNextPage">Next</button>
+          </div>
+        </div>
+        <div id="detailsTab" class="tab-content hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3>Details</h3>
+            <i class="fas fa-file-excel download-icon" data-table="details"></i>
+          </div>
+          <div id="bDetailsSearchBox" style="padding-bottom: 10px;">
+            <input type="text" id="bDetailsSearchInput" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #ccc; font-size: 0.85rem;">
+          </div>
+          <table id="bDetailsTable">
+            <thead>
+              <tr>
+                <th data-sort-key="Project ID">Project ID <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="Network">Network <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="Material Code">Material Code <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="Material description">Material description <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="Vendor">Vendor Name <span class="sort-icon fas fa-sort"></span></th>
+                <th data-sort-key="Issued Document">Issued Document <span class="sort-icon fas fa-sort"></span></th>
+                <th class="right-align" data-sort-key="Net Balance Qty">Qty <span class="sort-icon fas fa-sort"></span></th>
+                <th class="right-align" data-sort-key="Net Balance Value">Value (Rs.) <span class="sort-icon fas fa-sort"></span></th>
+                <th class="right-align" data-sort-key="Ageing in Days">Age in Days <span class="sort-icon fas fa-sort"></span></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div class="pagination-controls" id="bDetailsPagination">
+            <button type="button" id="bDetailsPrevPage">Previous</button>
+            <span id="bDetailsPageInfo">Page 1 of 1</span>
+            <button type="button" id="bDetailsNextPage">Next</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="advance_division.js"></script>
+</body>
+</html>
