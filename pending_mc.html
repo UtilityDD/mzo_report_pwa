@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <script src="/mzo_errors.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Meter Installation Dashboard</title>
+  <title>Pending Master Card</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
   <style>
@@ -92,9 +92,11 @@
     .mc-hdr-left {
       display: flex;
       align-items: baseline;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 4px 10px;
       min-width: 0;
     }
+    .sheet-note { flex-basis: 100%; }
     .dashboard-header h2 {
       font-size: 1.05rem;
       font-weight: 700;
@@ -102,7 +104,7 @@
       color: var(--text-primary);
       white-space: nowrap;
     }
-    #updateDate {
+    #updateDate, .sheet-note {
       font-size: 0.72rem;
       opacity: 1;
       margin: 0;
@@ -112,6 +114,15 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .sheet-note:empty { display: none; }
+    .mc-lead {
+      margin: 2px 0 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .mc-lead strong { color: var(--text-primary); font-weight: 700; }
+    .delay-hot { color: #b45309; font-weight: 700; }
     .mc-filter-toggle,
     .mc-filter-done {
       display: none;
@@ -834,8 +845,9 @@
   <header class="dashboard-header">
     <div class="container-fluid mc-hdr-inner">
       <div class="mc-hdr-left">
-        <h2>Pending MCs</h2>
+        <h2>Pending Master Card</h2>
         <p id="updateDate">As on: …</p>
+        <p id="sheetNote" class="sheet-note"></p>
       </div>
       <div class="d-flex align-items-center gap-2">
         <button type="button" class="mc-filter-toggle" id="mcFilterToggle" aria-expanded="false" aria-controls="mcFilterPanel" title="Filters">
@@ -883,6 +895,7 @@
 
       <!-- Dashboard Content -->
       <div id="dashboardContent" style="display: none;">
+        <p class="mc-lead" id="mcLead"></p>
         <!-- Stats Cards -->
         <div class="row g-2 mc-kpi-row" id="cardsContainer"></div>
 
@@ -903,10 +916,10 @@
         </div>
 
         <!-- Multi-Board Tabbed Summaries -->
-        <div class="mt-5">
+        <div class="mt-3">
           <div class="section-title mb-2">
             <i class='bx bx-data'></i>
-            <span>Summaries</span>
+            <span>Where they sit</span>
           </div>
 
           <ul class="nav nav-tabs nav-tabs-custom" id="summaryTabs" role="tablist">
@@ -1195,12 +1208,19 @@
 
       const industrial = data.filter(row => String(row.CLASS).toUpperCase() === 'I').length;
 
+      const share = (n) => total ? Math.round((n / total) * 100) : 0;
       const cards = [
-        { label: 'Total', val: total, id: 'Total', icon: 'bx-layer', trend: 'All in Zone', color: 'total-card' },
-        { label: 'Ind', val: industrial, id: 'Industrial', icon: 'bx-factory', trend: 'Pending MC', color: 'delayed-card', style: 'background: #eff6ff; border-color: #dbeafe; color: #1e40af;' },
-        { label: '≤30d', val: withinMonth, id: 'WithinMonth', icon: 'bx-calendar-check', trend: `${((withinMonth/total)*100 || 0).toFixed(0)}%`, color: 'month-card' },
-        { label: '≥90d', val: delayed, id: 'Delayed', icon: 'bx-error-alt', trend: `${((delayed/total)*100 || 0).toFixed(0)}%`, color: 'delayed-card' }
+        { label: 'Pending', val: total, id: 'Total', icon: 'bx-layer', trend: 'In this filter', color: 'total-card' },
+        { label: 'Within 30 days', val: withinMonth, id: 'WithinMonth', icon: 'bx-calendar-check', trend: share(withinMonth) + '% of pending', color: 'month-card' },
+        { label: 'Over 90 days', val: delayed, id: 'Delayed', icon: 'bx-error-alt', trend: share(delayed) + '% of pending', color: 'delayed-card' },
+        { label: 'Industrial', val: industrial, id: 'Industrial', icon: 'bx-factory', trend: share(industrial) + '% of pending', color: 'delayed-card', style: 'background: #eff6ff; border-color: #dbeafe; color: #1e40af;' }
       ];
+      const lead = document.getElementById('mcLead');
+      if (lead) {
+        lead.innerHTML = total
+          ? `<strong>${delayed.toLocaleString()}</strong> over 90 days · <strong>${withinMonth.toLocaleString()}</strong> within 30 days · <strong>${industrial.toLocaleString()}</strong> industrial`
+          : 'No pending master cards in this filter.';
+      }
 
       document.getElementById('cardsContainer').innerHTML = cards.map(c => `
         <div class="col-6 col-lg-3">
@@ -1350,35 +1370,53 @@
       window.currentConsumerData = sortedByDate;
     }
 
+    function mcDelayDays(row) {
+      const report = parseDate(row['Report Date']);
+      const installed = parseDate(row['Meter Installation Date']);
+      if (!report || !installed) return null;
+      return getDaysDifference(report, installed);
+    }
+
     function renderSummaryTable(data, containerId, key, label) {
       const summary = {};
       data.forEach(row => {
         const val = row[key] || 'Unknown';
-        summary[val] = (summary[val] || 0) + 1;
+        if (!summary[val]) summary[val] = { count: 0, within: 0, delayed: 0, industrial: 0 };
+        const bucket = summary[val];
+        bucket.count++;
+        const days = mcDelayDays(row);
+        if (days != null && days <= 30) bucket.within++;
+        if (days != null && days >= 90) bucket.delayed++;
+        if (String(row.CLASS || '').toUpperCase() === 'I') bucket.industrial++;
       });
 
-      const sorted = Object.entries(summary).sort((a, b) => b[1] - a[1]);
+      const sorted = Object.values(summary).length
+        ? Object.entries(summary).sort((a, b) => b[1].count - a[1].count)
+        : [];
       const total = data.length || 1;
+      const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-      // Summary Table Header with Download
       const container = document.getElementById(containerId);
       container.innerHTML = `
         <div class="d-flex justify-content-between align-items-center p-3 border-bottom bg-light">
-          <span class="fw-bold small text-secondary">${label.toUpperCase()}</span>
+          <span class="fw-bold small text-secondary">${label}</span>
           <button class="btn-download" onclick="exportSummary('${label}')">
             <i class='bx bx-download'></i> CSV
           </button>
         </div>
         <table class="custom-table">
           <thead>
-            <tr><th>${label}</th><th>Count</th><th>%</th></tr>
+            <tr><th>${label}</th><th>Pending</th><th>≤30d</th><th>≥90d</th><th>Industrial</th><th>%</th></tr>
           </thead>
           <tbody>
-            ${sorted.map(([val, count]) => `
-              <tr class="drill-row" onclick="showConsumerListModal('${label}: ${val.replace(/'/g, "\\'")}', rawData.filter(r => r['${key}'] === '${val.replace(/'/g, "\\'")}'))">
+            ${sorted.map(([val, bucket]) => `
+              <tr class="drill-row" onclick="showConsumerListModal('${label}: ${esc(val)}', getFilteredData(false).filter(r => (r['${key}'] || 'Unknown') === '${esc(val)}'))">
                 <td><span class="fw-bold" style="font-size: 13px;">${val}</span></td>
-                <td>${count.toLocaleString()}</td>
-                <td><span class="text-secondary small">${(count/total*100).toFixed(1)}%</span></td>
+                <td>${bucket.count.toLocaleString()}</td>
+                <td>${bucket.within.toLocaleString()}</td>
+                <td class="${bucket.delayed ? 'delay-hot' : ''}">${bucket.delayed.toLocaleString()}</td>
+                <td>${bucket.industrial.toLocaleString()}</td>
+                <td><span class="text-secondary small">${(bucket.count / total * 100).toFixed(1)}%</span></td>
               </tr>
             `).join('')}
           </tbody>
@@ -1404,14 +1442,14 @@
     }
 
     function exportSummary(label) {
-      // Find the summary data currently displayed
-      const table = Array.from(document.querySelectorAll('.section-title')).find(t => t.innerText.includes(label)) 
-                  ? document.getElementById(label.toLowerCase() + 'Table') 
-                  : document.querySelector('.tab-pane.active .custom-table');
-      
-      const rows = Array.from(table.querySelectorAll('tbody tr')).map(tr => {
-        const td = tr.querySelectorAll('td');
-        return { Category: td[0].innerText, Count: td[1].innerText, Share: td[2].innerText };
+      const table = document.querySelector('.tab-pane.active .custom-table');
+      if (!table) return;
+      const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.innerText.trim());
+      const rows = Array.from(table.querySelectorAll('tbody tr')).map((tr) => {
+        const cells = Array.from(tr.querySelectorAll('td')).map((td) => td.innerText.trim());
+        const row = {};
+        heads.forEach((head, i) => { row[head] = cells[i] || ''; });
+        return row;
       });
       downloadCSV(rows, `pending_mc_${label.toLowerCase()}_summary.csv`);
     }
@@ -1552,7 +1590,10 @@
           }
         }
 
-        const result = await mzoDataHub.waitForDataset(MC_CACHE_KEY, { forceCheck: true });
+        const note = document.getElementById('sheetNote');
+        if (note) note.textContent = 'Checking the live sheet…';
+        const result = await mzoDataHub.waitForDataset(MC_CACHE_KEY, { forceCheck: true, contentCheck: true });
+        if (note && result !== 'updated') note.textContent = '';
         const updated = result === 'updated';
         if (shown && updated) {
           const stamp = mcStoredVersion();
@@ -1579,7 +1620,11 @@
         }
       } catch (e) {
         console.error(e);
-        document.getElementById('updateDate').textContent = 'As on: failed to load';
+        const note = document.getElementById('sheetNote');
+        if (note) note.textContent = 'Showing the saved copy. The live sheet could not be checked.';
+        if (!document.getElementById('dashboardContent') || document.getElementById('dashboardContent').style.display === 'none') {
+          document.getElementById('updateDate').textContent = 'As on: failed to load';
+        }
       }
     }
 
