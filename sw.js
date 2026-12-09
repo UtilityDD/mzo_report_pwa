@@ -78,7 +78,7 @@
 // v315: update prompt, offline page, faster data sync, security fixes
 // v316: one Advance page for all divisions
 // v317: error pages for all failure cases
-const CACHE_NAME = 'mzo-reports-cache-v317';
+const CACHE_NAME = 'mzo-reports-cache-v318';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
