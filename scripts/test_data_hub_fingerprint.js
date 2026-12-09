@@ -87,6 +87,14 @@ async function main() {
     assert.strictEqual(hub._versionsMatch('v:2026-12-06', 'v:2026-12-06'), true);
     assert.strictEqual(hub._versionsMatch('v:2026-12-06', 'v:2026-12-07'), false);
 
+    const published = { key: 'CACHE_PENDING_MC', lazySync: true };
+    const versioned = { key: 'CACHE_NSC_v5', versionUrl: '/api/nsc/meta' };
+    assert.strictEqual(hub._trustProbeVersion(published, { forceCheck: true }, 'l:8192'), false);
+    assert.strictEqual(hub._trustProbeVersion(published, { forceCheck: true }, 'm:Wed, 01 Jan 2020 00:00:00 GMT'), false);
+    assert.strictEqual(hub._trustProbeVersion(published, { contentCheck: true }, 'l:8192'), false);
+    assert.strictEqual(hub._trustProbeVersion(versioned, { forceCheck: true }, 'v:42'), true);
+    assert.strictEqual(hub._trustProbeVersion(published, {}, 'l:8192'), true);
+
     const migrated = await hub._decideCachedBody({
         hasBody: true,
         peeked: base,

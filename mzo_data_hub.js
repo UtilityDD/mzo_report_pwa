@@ -317,6 +317,19 @@ class DataHub {
         return /^l:\d+$/.test(String(ver || '').trim());
     }
 
+    // A published Google CSV often keeps the same Content-Length and Last-Modified
+    // when a cell changes. forceCheck on a sheet with no version API must download
+    // the body and compare the checksum. Length-only probes are also ignored when
+    // the caller sets contentCheck.
+    _trustProbeVersion(dataset, opts, remoteVer) {
+        if (!remoteVer) return false;
+        const forceCheck = !!(opts && opts.forceCheck);
+        const contentCheck = !!(opts && opts.contentCheck);
+        if (contentCheck && this._isLengthOnlyVersion(remoteVer)) return false;
+        if (forceCheck && !(dataset && dataset.versionUrl)) return false;
+        return true;
+    }
+
     // A stored token we are willing to keep. Length-only and the old sampled
     // fingerprint are not content identity.
     _isStorableVersion(ver) {
@@ -422,7 +435,9 @@ class DataHub {
             else same = (await this._fingerprint(peeked)) === fpData;
         }
         const token = this._usableVersion(opts && opts.remoteVer) || this._usableVersion(opts && opts.headerVer) || '';
-        const storeVer = this._isStorableVersion(token) ? this._usableVersion(token) : fpData;
+        const storeVer = (opts && opts.preferBody) || !this._isStorableVersion(token)
+            ? fpData
+            : this._usableVersion(token);
         return { same, storeVer, fpData };
     }
 
@@ -787,8 +802,7 @@ class DataHub {
                 }
                 const rowLooksComplete = !expectedRows || cachedRows >= expectedRows * 0.95;
 
-                const lengthOnlyRemote = this._isLengthOnlyVersion(remoteVer);
-                const trustRemote = !!(remoteVer && !(contentCheck && lengthOnlyRemote));
+                const trustRemote = this._trustProbeVersion(dataset, { forceCheck, contentCheck }, remoteVer);
                 if (!force && hasBody && trustRemote && localVer && this._versionsMatch(localVer, remoteVer) && rowLooksComplete) {
                     if (localVer !== remoteVer && this._isStorableVersion(remoteVer)) {
                         this._writeStoredVersion(key, remoteVer);
@@ -912,7 +926,8 @@ class DataHub {
                     peeked,
                     data,
                     remoteVer,
-                    headerVer
+                    headerVer,
+                    preferBody: forceCheck && !dataset.versionUrl
                 });
                 if (decision.same) {
                     if (decision.storeVer) this._writeStoredVersion(key, decision.storeVer);
