@@ -74,6 +74,17 @@ function extractBaseDates(headerRow) {
   return { domCom, ind };
 }
 
+function writeLocalMeta(file, meta) {
+  try {
+    fs.writeFileSync(file, JSON.stringify(meta, null, 2), 'utf8');
+    return 'written';
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'EROFS' || code === 'EPERM' || code === 'EACCES') return 'skipped';
+    throw err;
+  }
+}
+
 async function run() {
   console.log('[Disconnection Sync] Fetching CSV from Google Sheets...');
   const t0 = Date.now();
@@ -239,7 +250,8 @@ async function run() {
       console.log('[Disconnection Sync] Upload to Supabase Storage SUCCESS!');
       publicCsvUrl = `${SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${STORAGE_BUCKET}/${STORAGE_OBJECT}?v=${version}`;
     } else {
-      console.warn('[Disconnection Sync] Supabase Storage upload failed:', upRes.status, await upRes.text());
+      const detail = await upRes.text();
+      throw new Error(`Supabase Storage upload failed (HTTP ${upRes.status})${detail ? ': ' + detail.slice(0, 180) : ''}`);
     }
   }
 
@@ -253,35 +265,39 @@ async function run() {
     source: publicCsvUrl ? 'supabase_storage' : 'google_sheet'
   };
 
-  fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2), 'utf8');
-  console.log(`[Disconnection Sync] Metadata saved to ${META_FILE}`);
+  // Vercel’s function filesystem is read-only. The sheet is already in Storage;
+  // a failed local write must not turn that success into a 500.
+  const localMeta = writeLocalMeta(META_FILE, meta);
+  if (localMeta === 'written') {
+    console.log(`[Disconnection Sync] Metadata saved to ${META_FILE}`);
+  } else {
+    console.warn('[Disconnection Sync] Local metadata file is not writable. Cloud meta will still be updated.');
+  }
 
   if (SUPABASE_URL && SUPABASE_KEY) {
     const metaUploadUrl = `${SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${STORAGE_BUCKET}/disconnection/meta.json`;
-    try {
-      const mUp = await fetch(metaUploadUrl, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: 'Bearer ' + SUPABASE_KEY,
-          'Content-Type': 'application/json',
-          'x-upsert': 'true'
-        },
-        body: JSON.stringify(meta, null, 2)
-      });
-      if (mUp.ok) {
-        console.log('[Disconnection Sync] Uploaded disconnection/meta.json to Supabase Storage!');
-      }
-    } catch (e) {
-      console.warn('[Disconnection Sync] meta.json upload error:', e.message);
+    const mUp = await fetch(metaUploadUrl, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: 'Bearer ' + SUPABASE_KEY,
+        'Content-Type': 'application/json',
+        'x-upsert': 'true'
+      },
+      body: JSON.stringify(meta)
+    });
+    if (!mUp.ok) {
+      const detail = await mUp.text();
+      throw new Error(`Cloud meta update failed (HTTP ${mUp.status})${detail ? ': ' + detail.slice(0, 180) : ''}`);
     }
+    console.log('[Disconnection Sync] Uploaded disconnection/meta.json to Supabase Storage!');
   }
 
   console.log('[Disconnection Sync] ALL DONE in', Date.now() - t0, 'ms');
   return meta;
 }
 
-module.exports = { syncDisconnectionToSupabase: run };
+module.exports = { syncDisconnectionToSupabase: run, writeLocalMeta };
 
 if (require.main === module) {
   run().catch(err => {
