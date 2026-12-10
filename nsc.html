@@ -186,6 +186,20 @@
 
     .nsc-filter-toggle { display: none; }
     #nscFilterPanel { display: contents; }
+    .nsc-source-picker {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      margin: -2px 0 8px;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+    .nsc-source-picker select { width: auto; min-width: 190px; max-width: 70vw; }
+    @media (max-width: 767px) {
+      .nsc-source-picker { justify-content: flex-start; }
+      .nsc-source-picker select { min-width: 0; flex: 1; }
+    }
 
     @media (min-width: 768px) {
       .dashboard-header {
@@ -1632,6 +1646,15 @@
       </div>
     </div>
 
+    <div id="nscSourcePicker" class="nsc-source-picker d-none">
+      <label for="nscDataSource" class="mb-0">Data source</label>
+      <select id="nscDataSource" class="form-select form-select-sm" aria-label="Pending NSC data source">
+        <option value="sheet">Current Google Sheet pipeline</option>
+        <option value="synced_folder">Disha synced data folder (Malda Zone only)</option>
+      </select>
+      <span id="nscSourceInfo" aria-live="polite"></span>
+    </div>
+
     <div id="nscUpdateBanner" class="nsc-update-banner d-none" role="status">
       <div class="nsc-update-banner__text">
         <i class="fas fa-bell"></i>
@@ -2350,8 +2373,48 @@
       note: 'Duplicate application numbers in the same dump are counted once (Chanchal, Balurghat, …).'
     };
     const NSC_CACHE_KEY = 'CACHE_NSC_v5';
-    const NSC_PARSED_CACHE_KEY = 'CACHE_NSC_PARSED_v7';
+    const NSC_PARSED_CACHE_KEY = 'CACHE_NSC_PARSED_v8';
     const NSC_RELEASE_SEEN_KEY = 'mzo_nsc_seen_release';
+    const NSC_SOURCE_KEY = 'mzo_nsc_data_source';
+    let nscDataSource = 'sheet';
+    try {
+      nscDataSource = localStorage.getItem(NSC_SOURCE_KEY) === 'synced_folder' ? 'synced_folder' : 'sheet';
+    } catch (_) {}
+    let dataUrl = nscDataSource === 'synced_folder' ? '/api/nsc/synced/dataset' : '/api/nsc/dataset';
+
+    async function initializeNscDataSource() {
+      const wrap = document.getElementById('nscSourcePicker');
+      const select = document.getElementById('nscDataSource');
+      const info = document.getElementById('nscSourceInfo');
+      try {
+        const res = await fetch('/api/nsc/synced/meta', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) throw new Error('Synced source metadata unavailable');
+        const data = await res.json();
+        if (!data || data.available !== true) {
+          nscDataSource = 'sheet';
+          dataUrl = '/api/nsc/dataset';
+          try { localStorage.removeItem(NSC_SOURCE_KEY); } catch (_) {}
+          return;
+        }
+        if (wrap) wrap.classList.remove('d-none');
+        if (select) {
+          select.value = nscDataSource;
+          select.addEventListener('change', () => {
+            const next = select.value === 'synced_folder' ? 'synced_folder' : 'sheet';
+            try { localStorage.setItem(NSC_SOURCE_KEY, next); } catch (_) {}
+            window.location.reload();
+          });
+        }
+        if (info && data.meta && data.meta.updatedAt) {
+          const date = new Date(data.meta.updatedAt);
+          info.textContent = `Updated ${isNaN(date.getTime()) ? '' : date.toLocaleString()}`;
+        }
+      } catch (_) {
+        nscDataSource = 'sheet';
+        dataUrl = '/api/nsc/dataset';
+        try { localStorage.removeItem(NSC_SOURCE_KEY); } catch (_) {}
+      }
+    }
 
     function getRawDataStats(rawData) {
       if (!rawData || !rawData.length) {
@@ -2412,8 +2475,7 @@
       window.__nscReleaseToastTimer = setTimeout(hideReleaseToast, 6500);
     }
 
-    // Prefers uploaded local dataset via API (fallback to Google Sheet inside API)
-    const dataUrl = "/api/nsc/dataset";
+    // The existing Google Sheet pipeline stays default; the synced folder is opt-in.
     let rawData = [], filteredData = [];
     let kpiSlice = '';
     let analysisTab = '';
@@ -2439,6 +2501,7 @@
         showLoading(true);
 
         try {
+          if (nscDataSource !== 'synced_folder') {
           if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.delete === 'function') {
             let cleaned = '';
             try { cleaned = localStorage.getItem('mzo_nsc_legacy_cleared') || ''; } catch (_) {}
@@ -2454,16 +2517,19 @@
               try { localStorage.setItem('mzo_nsc_legacy_cleared', 'v5'); } catch (_) {}
             }
           }
+          }
         } catch (_) {}
 
         let loadedFromParsedCache = false;
         let incomingApplCount = 0;
         let rawVersion = '';
         try {
+          if (nscDataSource !== 'synced_folder') {
           rawVersion = localStorage.getItem('mzo_hub_ver_' + NSC_CACHE_KEY) || '';
+          }
         } catch (_) {}
 
-        if (typeof mzoDataHub !== 'undefined') {
+        if (nscDataSource !== 'synced_folder' && typeof mzoDataHub !== 'undefined') {
           let parsedVersion = '';
           try {
             parsedVersion = localStorage.getItem('mzo_hub_ver_' + NSC_PARSED_CACHE_KEY) || '';
@@ -2482,11 +2548,15 @@
 
         if (!loadedFromParsedCache) {
           let data;
-          if (typeof mzoDataHub !== 'undefined') {
+          if (nscDataSource === 'synced_folder') {
+            const response = await fetch(dataUrl, { credentials: 'same-origin', cache: 'no-store' });
+            if (!response.ok) throw new Error('Could not load NSC data from the Disha synced folder.');
+            data = await response.text();
+          } else if (typeof mzoDataHub !== 'undefined') {
             data = await mzoDataHub._peek(NSC_CACHE_KEY);
           }
 
-          if (!data) {
+          if (!data && nscDataSource !== 'synced_folder') {
             console.log("Downloading NSC Data from network...");
             if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.retryDataset === 'function') {
               await mzoDataHub.waitForDataset(NSC_CACHE_KEY);
@@ -2521,7 +2591,7 @@
             ? data.filter(function (d) { return String((d && d.APPL_NO) || '').trim(); }).length
             : rawData.length;
           
-          if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.set === 'function' && rawData && rawData.length > 0) {
+          if (nscDataSource !== 'synced_folder' && typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.set === 'function' && rawData && rawData.length > 0) {
             try {
               const curVer = localStorage.getItem('mzo_hub_ver_' + NSC_CACHE_KEY) || 'v1';
               await mzoDataHub.set(NSC_PARSED_CACHE_KEY, rawData);
@@ -2534,10 +2604,11 @@
 
         const loadedRowCount = rawData.length;
         if (window.MzoScope) rawData = window.MzoScope.filterRows(rawData);
+        if (nscDataSource === 'synced_folder') rawData = rawData.filter(isMaldaZoneNscRow);
         filteredData = rawData.slice();
 
         function reconcileNscRowCountInBackground(fullCount) {
-          if (!fullCount || typeof mzoDataHub === 'undefined') return;
+          if (nscDataSource === 'synced_folder' || !fullCount || typeof mzoDataHub === 'undefined') return;
           let reconcileTried = false;
           try { reconcileTried = sessionStorage.getItem('mzo_nsc_reconcile_tried') === '1'; } catch (_) {}
           if (window.__nscRowReconcileTried || reconcileTried) return;
@@ -2622,7 +2693,7 @@
         scheduleUrgentModal(rawData);
         maybeShowReleaseToast();
 
-        if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.waitForDataset === 'function') {
+        if (nscDataSource !== 'synced_folder' && typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.waitForDataset === 'function') {
           mzoDataHub.waitForDataset(NSC_CACHE_KEY).then(function () {
             let newVer = '';
             try { newVer = localStorage.getItem('mzo_hub_ver_' + NSC_CACHE_KEY) || ''; } catch (_) {}
@@ -2898,6 +2969,35 @@
       return out;
     }
 
+    function nscFieldValue(row, names) {
+      if (!row || typeof row !== 'object') return '';
+      for (let i = 0; i < names.length; i++) {
+        const value = row[names[i]];
+        if (value != null && String(value).trim() !== '') return String(value).trim();
+      }
+      const wanted = new Set(names.map((name) => String(name).toLowerCase().replace(/[^a-z0-9]/g, '')));
+      for (const key of Object.keys(row)) {
+        if (!wanted.has(String(key).toLowerCase().replace(/[^a-z0-9]/g, ''))) continue;
+        const value = row[key];
+        if (value != null && String(value).trim() !== '') return String(value).trim();
+      }
+      return '';
+    }
+
+    function regionFromNscDivision(division) {
+      if (!division || !window.MzoScope || typeof window.MzoScope.listRegions !== 'function' ||
+          typeof window.MzoScope.listDivisions !== 'function') return '';
+      const key = String(division).toLowerCase().replace(/[^a-z0-9]/g, '');
+      const regions = window.MzoScope.listRegions();
+      for (let i = 0; i < regions.length; i++) {
+        const divisions = window.MzoScope.listDivisions(regions[i]) || [];
+        if (divisions.some((name) => String(name).toLowerCase().replace(/[^a-z0-9]/g, '') === key)) {
+          return regions[i];
+        }
+      }
+      return '';
+    }
+
     /** One-time row normalize so filter passes avoid DOM lookups + string work per cell */
     function normalizeNscRows(rows) {
       const byAppl = new Map();
@@ -2908,15 +3008,18 @@
         const d = rows[i] || {};
         const appl = String(d.APPL_NO || '').trim().toLowerCase();
         if (!appl) continue;
-        const rawRegion = String(d.REGION || d.region || d.REG || d.reg || '').trim();
-        const region = (window.MzoScope && typeof window.MzoScope.regionNameOf === 'function')
-          ? (window.MzoScope.regionNameOf(rawRegion) || rawRegion)
-          : (rawRegion ? rawRegion.replace(/\s*REGION\s*$/i, '').trim() : '');
+        const rawRegion = nscFieldValue(d, ['REGION', 'REG', 'Region Name', 'REGION_NAME', 'REGION_NORM', 'Region Code', 'REGION_CODE']);
 
-        const rawDivn = String(d.DIVN_NAME || d.divn_name || d.DIVN || d.Division || '').trim();
+        const rawDivn = nscFieldValue(d, ['DIVN_NAME', 'DIVN', 'DIVISION', 'Division Name', 'DIVISION_NAME', 'DIVISION_CODE']);
         const divn = (window.MzoScope && typeof window.MzoScope.divisionNameOf === 'function')
           ? (window.MzoScope.divisionNameOf(rawDivn) || rawDivn)
           : (rawDivn ? rawDivn.replace(/\s*DIVISION\s*$/i, '').replace(/\(D\)/i, '').trim() : '');
+
+        const namedRegion = (window.MzoScope && typeof window.MzoScope.regionNameOf === 'function')
+          ? window.MzoScope.regionNameOf(rawRegion)
+          : '';
+        const region = namedRegion || regionFromNscDivision(divn) ||
+          (rawRegion && !/^\d+$/.test(rawRegion) ? rawRegion.replace(/\s*REGION\s*$/i, '').trim() : '');
 
         const rawSupp = String(d.SUPP_OFF || d.supp_off || d.CCC || d.ccc || '').trim();
         const supp = (window.MzoScope && typeof window.MzoScope.cccNameOf === 'function')
@@ -3316,8 +3419,31 @@
     function regionOf(d) {
       if (!d) return '';
       if (d._region != null && d._region !== '') return d._region;
-      const r = rowField(d, ['REGION', 'region', 'REG']);
-      return (window.MzoScope && typeof window.MzoScope.regionNameOf === 'function') ? (window.MzoScope.regionNameOf(r) || r) : r;
+      const r = nscFieldValue(d, ['REGION', 'REG', 'Region Name', 'REGION_NAME', 'REGION_NORM', 'Region Code', 'REGION_CODE']);
+      const named = (window.MzoScope && typeof window.MzoScope.regionNameOf === 'function')
+        ? window.MzoScope.regionNameOf(r)
+        : '';
+      const rawDivn = nscFieldValue(d, ['DIVN_NAME', 'DIVN', 'DIVISION', 'Division Name', 'DIVISION_NAME', 'DIVISION_CODE']);
+      const divn = (window.MzoScope && typeof window.MzoScope.divisionNameOf === 'function')
+        ? (window.MzoScope.divisionNameOf(rawDivn) || rawDivn)
+        : rawDivn;
+      return named || regionFromNscDivision(divn) || (r && !/^\d+$/.test(r) ? r : '');
+    }
+    function isMaldaZoneNscRow(d) {
+      if (!d || typeof d !== 'object') return false;
+      const region = regionOf(d);
+      if (region) {
+        const canonical = (window.MzoScope && typeof window.MzoScope.regionNameOf === 'function')
+          ? (window.MzoScope.regionNameOf(region) || region)
+          : region;
+        return String(canonical).trim().toLowerCase().replace(/\s+zone$/i, '').replace(/\s+region$/i, '') === 'malda';
+      }
+      if (!window.MzoScope || typeof window.MzoScope.cccNameOf !== 'function' ||
+          typeof window.MzoScope.parentOfCcc !== 'function') return false;
+      const rawCcc = nscFieldValue(d, ['SUPP_OFF', 'CCC', 'CCC_CODE', 'COST CENTER']);
+      const ccc = window.MzoScope.cccNameOf(rawCcc);
+      const parent = window.MzoScope.parentOfCcc(ccc);
+      return !!parent && String(parent.region || '').trim() === 'Malda';
     }
     function divnOf(d) {
       if (!d) return '';
@@ -4527,7 +4653,7 @@
 
 
     // Initialize the dashboard
-    fetchData();
+    initializeNscDataSource().then(fetchData).catch(fetchData);
 
     function copyTableToWhatsApp(iconElement) {
       setTimeout(() => {
@@ -5424,6 +5550,10 @@ REASON: ${c.SCN_WITHELD_REASON || 'None'}
           refreshBtn.classList.add('is-spinning');
         }
         if (updateBtn) updateBtn.disabled = true;
+        if (nscDataSource === 'synced_folder') {
+          window.location.reload();
+          return;
+        }
         try {
           // Mark current server version as seen BEFORE reload so the banner
           // does not reappear after a successful refresh.
@@ -5460,6 +5590,7 @@ REASON: ${c.SCN_WITHELD_REASON || 'None'}
       }
 
       async function checkForNscUpdate() {
+        if (nscDataSource === 'synced_folder') return;
         try {
           const data = await fetchNscMeta();
           if (!data || !data.version || !data.meta) return;

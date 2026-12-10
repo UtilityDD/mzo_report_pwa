@@ -614,6 +614,23 @@ function matchLoginUser(users, username, pin) {
     }) || null;
 }
 
+const LOCAL_DEV_PROFILE = Object.freeze({
+    Username: 'local-dev',
+    Name: 'Local Developer',
+    role: 'developer',
+    region_code: 'Malda',
+    dev_mode: true
+});
+
+function isLocalDevAuthBypass_(req) {
+    if (String(process.env.MZO_DEV_AUTH_BYPASS || '').trim() !== '1') return false;
+    const hostname = String(req.hostname || '').toLowerCase();
+    const remote = String(req.socket && req.socket.remoteAddress || '').toLowerCase();
+    const isLoopbackHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+    const isLoopbackClient = remote === '::1' || remote === '127.0.0.1' || /^::ffff:127(?:\.\d{1,3}){3}$/.test(remote);
+    return isLoopbackHost && isLoopbackClient;
+}
+
 // Authentication middleware
 async function requireAuth(req, res, next) {
     const pathName = req.path;
@@ -635,6 +652,11 @@ async function requireAuth(req, res, next) {
         pathName.endsWith('.json') ||
         pathName.endsWith('.ico')
     ) {
+        return next();
+    }
+
+    if (isLocalDevAuthBypass_(req)) {
+        req.user = { ...LOCAL_DEV_PROFILE };
         return next();
     }
     
@@ -885,6 +907,9 @@ app.post('/api/login', async (req, res) => {
 app.get('/api/session-check', async (req, res) => {
     if (!req.user || !req.user.Username) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    if (req.user.dev_mode === true) {
+        return res.status(200).json({ status: 'success', profile: req.user });
     }
     try {
         const users = await getLoginCredentials({ forceRefresh: true });
@@ -2994,6 +3019,9 @@ const NSC_DATA_DIR = path.join(__dirname, 'data');
 const NSC_CSV_FILE = path.join(NSC_DATA_DIR, 'nsc.csv');
 const NSC_WITHHELD_CSV_FILE = path.join(NSC_DATA_DIR, 'withheld.csv');
 const NSC_META_FILE = path.join(NSC_DATA_DIR, 'nsc_meta.json');
+const NSC_SYNC_DATA_DIR = String(process.env.MZO_NSC_SYNC_DATA_DIR || '').trim();
+const NSC_SYNC_WORKING_FILE = NSC_SYNC_DATA_DIR ? path.join(NSC_SYNC_DATA_DIR, 'nsc_working.csv') : '';
+const NSC_SYNC_META_FILE = NSC_SYNC_DATA_DIR ? path.join(NSC_SYNC_DATA_DIR, 'nsc_meta.json') : '';
 const NSC_WORKING_SPREADSHEET_ID = '1QnmPKSAtwmW-m1-gn4qmZBWanx9_Vwbk63XhwyQBiKU';
 const NSC_WITHHELD_SPREADSHEET_ID = '12nS8GAQ1weIMWoEIeydcdKTKd-XwHNu9W07DKudGuOg';
 const NSC_SHEET_FALLBACK_URL =
@@ -3065,6 +3093,26 @@ function readLocalNscMeta_() {
         if (!fs.existsSync(NSC_META_FILE)) return null;
         return JSON.parse(fs.readFileSync(NSC_META_FILE, 'utf8'));
     } catch (e) {
+        return null;
+    }
+}
+
+function readSyncedNscMeta_() {
+    try {
+        if (!NSC_SYNC_WORKING_FILE || !fs.existsSync(NSC_SYNC_WORKING_FILE)) return null;
+        const stat = fs.statSync(NSC_SYNC_WORKING_FILE);
+        let sourceMeta = {};
+        if (NSC_SYNC_META_FILE && fs.existsSync(NSC_SYNC_META_FILE)) {
+            try { sourceMeta = JSON.parse(fs.readFileSync(NSC_SYNC_META_FILE, 'utf8')) || {}; } catch (_) {}
+        }
+        return {
+            version: `${String(sourceMeta.version || '')}|${stat.size}|${Math.trunc(stat.mtimeMs)}`,
+            reportDate: String(sourceMeta.reportDate || sourceMeta.reportDateKey || ''),
+            workingRows: Number(sourceMeta.workingRows) || 0,
+            updatedAt: stat.mtime.toISOString()
+        };
+    } catch (e) {
+        console.warn('[NSC synced folder] Metadata read failed:', e.message);
         return null;
     }
 }
@@ -3245,6 +3293,39 @@ async function requireNscUploader_(req, res) {
     }
     return uploadUser;
 }
+
+app.get('/api/nsc/synced/meta', (req, res) => {
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const meta = readSyncedNscMeta_();
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
+        status: 'success',
+        available: !!meta,
+        source: meta ? 'synced_folder' : '',
+        version: meta ? meta.version : null,
+        meta: meta ? {
+            reportDate: meta.reportDate,
+            workingRows: meta.workingRows,
+            updatedAt: meta.updatedAt
+        } : null
+    });
+});
+
+app.get('/api/nsc/synced/dataset', (req, res) => {
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const meta = readSyncedNscMeta_();
+    if (!meta) return res.status(404).json({ status: 'error', message: 'Synced NSC dataset is unavailable.' });
+    try {
+        const csv = fs.readFileSync(NSC_SYNC_WORKING_FILE, 'utf8');
+        return sendDatasetCsv_(req, res, csv, {
+            etag: datasetEtag_(meta.version),
+            headers: { 'X-NSC-Source': 'synced-folder' }
+        });
+    } catch (e) {
+        console.error('[NSC synced folder] Dataset read failed:', e.message);
+        return res.status(503).json({ status: 'error', message: 'Synced NSC dataset is unavailable.' });
+    }
+});
 
 app.get('/api/nsc/meta', async (req, res) => {
     if (!req.user) {

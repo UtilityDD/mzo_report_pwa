@@ -21,6 +21,10 @@ npm run dev          # http://localhost:3000
 
 Unauthenticated HTML requests redirect to `/login.html`. Use a real portal user to exercise report pages.
 
+For local UI work without Supabase login, start the server with `MZO_DEV_AUTH_BYPASS=1`. The bypass only accepts loopback requests, creates a non-admin `Local Developer` profile scoped to Malda Region, and is off unless explicitly enabled. It is not a substitute for production authentication; the local app can still read live report sources, and browser-side write actions must not be used.
+
+To expose Pending NSC's optional **Disha synced data folder** source locally, set `MZO_NSC_SYNC_DATA_DIR` to the directory containing `nsc_working.csv` and `nsc_meta.json` before starting the server (for example, `E:\Codes\Disha\data`). The option is hidden when the variable or working CSV is unavailable. It reads only `nsc_working.csv`, filters the rows to Malda Zone, then applies the signed-in user's normal office scope. Leave this variable unset on Vercel.
+
 ---
 
 ## Layout
