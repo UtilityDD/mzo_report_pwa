@@ -840,17 +840,26 @@ function handleResults(data) {
 }
 
 function fetchFromNetwork() {
-    Papa.parse(DATA_URL, {
-        download: true,
-        header: true,
-        complete: function (results) {
-            handleResults(results.data);
-        },
-        error: function (error) {
-            console.error('Error loading data from network:', error);
-            // Hide loader and show error if needed
-            document.querySelector('.loader-cell').innerHTML = '<div class="no-data-message">Failed to load data from network.</div>';
+    var loader = (window.MzoErrors && MzoErrors.fetchText)
+        ? MzoErrors.fetchText(DATA_URL, { timeoutMs: 60000 })
+        : fetch(DATA_URL).then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.text();
+        });
+    loader.then(function (text) {
+        if (window.MzoErrors && MzoErrors.sheetProblem(text)) throw new Error('bad sheet');
+        var results = Papa.parse(text, { header: true });
+        handleResults(results.data);
+    }).catch(function (error) {
+        console.error('Error loading data from network:', error);
+        if (window.MzoErrors && MzoErrors.showErrorCard) {
+            MzoErrors.showErrorCard({
+                home: true,
+                onRetry: function () { fetchFromNetwork(); }
+            });
         }
+        var cell = document.querySelector('.loader-cell');
+        if (cell) cell.textContent = '';
     });
 }
 

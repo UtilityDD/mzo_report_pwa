@@ -3,6 +3,7 @@
 
 <head>
   <meta charset="utf-8" />
+  <script src="/mzo_errors.js"></script>
   <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport" />
   <script src="/mzo_present.js" defer></script>
   <title>MZO Reports</title>
@@ -4219,6 +4220,49 @@
     body.light-theme #mainPage .row-when.age-now,
     body.dark-theme #mainPage .row-when.age-now { color: #3ecf8e; }
 
+    #mainPage .today-changes {
+      margin: 0 0 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(62, 207, 142, 0.08);
+      border: 1px solid rgba(62, 207, 142, 0.35);
+    }
+    #mainPage .today-changes[hidden] { display: none !important; }
+    #mainPage .today-changes-title {
+      margin: 0 0 6px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    #mainPage .today-changes ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    #mainPage .today-changes li {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 13px;
+    }
+    #mainPage .today-changes button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+    }
+    #mainPage .today-changes time {
+      font-size: 11px;
+      opacity: 0.75;
+    }
+
     #mainPage .fav-btn {
       position: static !important;
       top: auto;
@@ -4521,6 +4565,11 @@
               <button id="clearSearchBtn" type="button" style="display: none;" title="Clear search" aria-label="Clear search"><i class="fas fa-times-circle"></i></button>
               <div id="searchResultsDropdown" class="search-results-dropdown" hidden style="display: none !important;"></div>
             </div>
+
+            <section id="todayChanges" class="today-changes" hidden aria-live="polite">
+              <h2 class="today-changes-title">Today's changes</h2>
+              <ul id="todayChangesList"></ul>
+            </section>
 
             <div class="report-grid" style="grid-template-columns: 1fr;">
               <!-- Executive Loss Chart Card (Desktop only) -->
@@ -4844,12 +4893,6 @@
                   <a class="sub-option" data-page="dtr/load.html" href="#">
                     <div class="app-icon maintenance"><i class="fas fa-chart-area"></i></div>
                     <span class="app-label">Peak Load Measurements</span>
-                  </a>
-
-                  <!-- Health Check-up -->
-                  <a class="sub-option" data-page="health_checkup.html" href="#">
-                    <div class="app-icon maintenance"><i class="fas fa-heartbeat"></i></div>
-                    <span class="app-label">Health Check-up</span>
                   </a>
 
                   <!-- Stock Section -->
@@ -6039,6 +6082,45 @@
             node.classList.remove('age-now');
             if (ageClass(full) === 'age-now') node.classList.add('age-now');
           });
+          paintToday();
+        }
+
+        function paintToday() {
+          const box = document.getElementById('todayChanges');
+          const list = document.getElementById('todayChangesList');
+          if (!box || !list) return;
+          const seen = {};
+          const items = [];
+          document.querySelectorAll('#mainPage .report-card:not(#favoritesCard) a.sub-option').forEach((el) => {
+            const when = el.querySelector('.row-when');
+            if (!when || !when.classList.contains('age-now')) return;
+            const label = ((el.querySelector('.app-label') || {}).textContent || '').trim();
+            const page = el.getAttribute('data-page') || '';
+            const key = label + '|' + page;
+            if (!label || seen[key]) return;
+            seen[key] = true;
+            items.push({ label: label, page: page, text: when.textContent.trim() });
+          });
+          list.textContent = '';
+          if (!items.length) {
+            box.hidden = true;
+            return;
+          }
+          items.forEach((item) => {
+            const li = document.createElement('li');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = item.label;
+            btn.addEventListener('click', () => {
+              if (item.page && typeof openPage === 'function') openPage(item.page, item.label);
+            });
+            const date = document.createElement('time');
+            date.textContent = item.text;
+            li.appendChild(btn);
+            li.appendChild(date);
+            list.appendChild(li);
+          });
+          box.hidden = false;
         }
         window.mzoPaintRowDates = paint;
 

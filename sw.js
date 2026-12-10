@@ -71,7 +71,15 @@
 // v200: feeder outage sheet-links date is the latest report month
 // v208: Enable widget=true for Puja sheets so all sheet tabs are displayed
 // v209: Mobile masthead clean layout and logo sizing across all themes
-const CACHE_NAME = 'mzo-reports-cache-v313';
+// v311: precache skips missing shell files so one 404 cannot fail install
+// v312: home and division links no longer point at missing pages
+// v313: peak load and simplified NSC check a PIN on the server
+// v314: home lists reports whose update date is today
+// v315: update prompt, offline page, faster data sync, security fixes
+// v316: one Advance page for all divisions
+// v317: error pages for all failure cases
+// v320: Pending NSC can read Malda Zone rows from the synced Disha data folder
+const CACHE_NAME = 'mzo-reports-cache-v320';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -84,12 +92,13 @@ const PRECACHE_ASSETS = [
   'puja.html',
   'puja-newspaper.css',
   'icons/desktop-bg.webp',
-  'desktop-bg.webp',
   'icons/grid-action-light.webp',
-  'grid-action-light.webp',
   'icons/grid-twilight-dark.webp',
-  'grid-twilight-dark.webp',
   'offline.html',
+  '404.html',
+  '500.html',
+  '403.html',
+  'mzo_errors.js',
   'loss.html',
   'performance_index.html',
   'wridd.html',
@@ -105,7 +114,10 @@ const PRECACHE_ASSETS = [
   'tailwind_dist.css',
   'auth.js',
   'home-button.js',
-  'mzo_present.js'
+  'mzo_present.js',
+  'mzo_app_update.js',
+  'advance_division.html',
+  'advance_division.js'
 ];
 
 // Third-party CDN URLs to match for Cache-First strategy
@@ -180,7 +192,15 @@ function isNetworkFirstPath(pathname) {
     pathname === '/puja.html' ||
     pathname === '/nsc.html' ||
     pathname === '/login.html' ||
+    pathname === '/offline.html' ||
+    pathname === '/404.html' ||
+    pathname === '/500.html' ||
+    pathname === '/403.html' ||
+    pathname === '/mzo_errors.js' ||
+    pathname === '/auth.js' ||
     pathname.startsWith('/nsc/') ||
+    pathname === '/dtr/load.html' ||
+    pathname === '/dtr/load1.0.html' ||
     pathname === '/withheld.html' ||
     pathname === '/historical_nsc.html' ||
     pathname === '/pending_load_extension.html' ||
@@ -211,6 +231,17 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/defective_meter_pipeline.js' ||
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
+    pathname === '/advance_divsion.html' ||
+    pathname === '/advance_division.html' ||
+    pathname === '/advance_division.js' ||
+    pathname === '/adv_malda.html' ||
+    pathname === '/adv_chanchal.html' ||
+    pathname === '/adv_gazole.html' ||
+    pathname === '/adv_islampur.html' ||
+    pathname === '/adv_raiganj.html' ||
+    pathname === '/adv_balurghat.html' ||
+    pathname === '/adv_buniadpur.html' ||
+    pathname === '/Upkeeping/analytics.html' ||
     pathname === '/stock/index.html' ||
     pathname === '/stock/script.js' ||
     pathname === '/stock/allotment.js' ||
@@ -238,7 +269,7 @@ function isNetworkFirstPath(pathname) {
 
 function skipPresentZoom(pathname) {
   const p = String(pathname || '');
-  if (p === '/login.html' || p === '/offline.html') return true;
+  if (p === '/login.html' || p === '/offline.html' || p === '/404.html' || p === '/500.html' || p === '/403.html') return true;
   if (p.startsWith('/power_map/') || p.startsWith('/sld/')) return true;
   if (p === '/accident/map.html') return true;
   return false;
@@ -256,8 +287,16 @@ function isAppHtmlRequest(request, url) {
 }
 
 const PRESENT_SNIPPET = '<script src="/mzo_present.js" defer></' + 'script>';
+const ERRORS_SNIPPET = '<script src="/mzo_errors.js"></' + 'script>';
 
-function injectPresentScript(response) {
+function isDocumentNavigation(request) {
+  if (!request) return false;
+  if (request.mode === 'navigate') return true;
+  const dest = request.destination || '';
+  return dest === 'document' || dest === 'iframe';
+}
+
+function injectHtmlSnippet(response, snippet, marker) {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = '';
@@ -274,8 +313,8 @@ function injectPresentScript(response) {
           const headEnd = pending.indexOf(match[0]) + match[0].length;
           if (pending.length < headEnd + 1200) return;
           const windowText = pending.slice(headEnd, headEnd + 1200);
-          if (windowText.indexOf('mzo_present.js') === -1) {
-            pending = pending.slice(0, headEnd) + PRESENT_SNIPPET + pending.slice(headEnd);
+          if (windowText.indexOf(marker) === -1) {
+            pending = pending.slice(0, headEnd) + snippet + pending.slice(headEnd);
           }
           decided = true;
         }
@@ -289,9 +328,9 @@ function injectPresentScript(response) {
       pending += decoder.decode();
       if (!decided) {
         const match = pending.match(/<head[^>]*>/i);
-        if (match && pending.indexOf('mzo_present.js') === -1) {
+        if (match && pending.indexOf(marker) === -1) {
           const headEnd = pending.indexOf(match[0]) + match[0].length;
-          pending = pending.slice(0, headEnd) + PRESENT_SNIPPET + pending.slice(headEnd);
+          pending = pending.slice(0, headEnd) + snippet + pending.slice(headEnd);
         }
       }
       if (pending) controller.enqueue(encoder.encode(pending));
@@ -311,26 +350,64 @@ function withPresentZoom(response, request, url) {
   try {
     if (!response || response.status !== 200 || !response.body) return response;
     if (!isAppHtmlRequest(request, url)) return response;
-    let finalPath = '';
-    try { finalPath = new URL(response.url).pathname; } catch (e) {}
-    if (skipPresentZoom(url.pathname) || skipPresentZoom(finalPath)) return response;
     const type = (response.headers.get('content-type') || '').toLowerCase();
     if (type && type.indexOf('text/html') === -1) return response;
-    return injectPresentScript(response);
+    let out = injectHtmlSnippet(response, ERRORS_SNIPPET, 'mzo_errors.js');
+    let finalPath = '';
+    try { finalPath = new URL(response.url).pathname; } catch (e) {}
+    if (skipPresentZoom(url.pathname) || skipPresentZoom(finalPath)) return out;
+    return injectHtmlSnippet(out, PRESENT_SNIPPET, 'mzo_present.js');
   } catch (e) {
     return response;
   }
 }
 
-// Install Event: cache static shell assets
+// Install Event: cache static shell assets.
+// cache.addAll rejects the whole install when any URL 404s, which blocked
+// PWA install. Fetch each asset and keep going if one is missing.
+// scripts/check_precache.js rejects a PRECACHE_ASSETS path that is missing
+// or that vercel.json would not serve.
+function offlineDocument() {
+  return caches.match('offline.html').then((page) => {
+    if (page) return page;
+    return new Response(
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Offline</title></head><body><p>You are offline. Reconnect, then try again.</p></body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+    );
+  });
+}
+
+self.addEventListener('message', (event) => {
+  const data = event && event.data;
+  if (data && data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+function precacheShell(cache) {
+  return Promise.all(PRECACHE_ASSETS.map((asset) => {
+    return fetch(new Request(asset, { cache: 'reload' })).then((response) => {
+      if (!response || !response.ok) {
+        console.warn('[Service Worker] Precache skipped:', asset, response && response.status);
+        return;
+      }
+      return cache.put(asset, response);
+    }).catch((err) => {
+      console.warn('[Service Worker] Precache skipped:', asset, err && err.message);
+    });
+  }));
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => {
-        console.log('[Service Worker] Pre-caching application shell v33');
-        return cache.addAll(PRECACHE_ASSETS);
+        console.log('[Service Worker] Pre-caching application shell', CACHE_NAME);
+        return precacheShell(cache);
       })
       .then(() => self.skipWaiting())
+      .catch((err) => {
+        console.warn('[Service Worker] Install failed; this page keeps working', err && err.message);
+        throw err;
+      })
   );
 });
 
@@ -393,7 +470,7 @@ self.addEventListener('fetch', (event) => {
         }
         return readAppCache(request).then((cached) => {
           if (cached) return withPresentZoom(cached, request, url);
-          if (request.mode === 'navigate') return caches.match('offline.html');
+          if (isDocumentNavigation(request)) return offlineDocument();
           return Response.error();
         });
       })
@@ -432,7 +509,7 @@ self.addEventListener('fetch', (event) => {
           return withPresentZoom(networkResponse, request, url);
         }).catch((err) => {
           console.log('[Service Worker] Fetch failed; returning cached version or fallback page', err);
-          if (request.mode === 'navigate') return caches.match('offline.html');
+          if (isDocumentNavigation(request)) return offlineDocument();
           throw err;
         });
 

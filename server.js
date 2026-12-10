@@ -11,10 +11,32 @@ const https = require('https');
 // Middleware to parse JSON bodies (raised for NSC/stock publish payloads on Vercel)
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
-app.use(express.static(path.join(__dirname)));
+// Clickjacking and sniffing headers. frame-ancestors is the only CSP
+// directive: script-src / connect-src would break Google Fonts, the CDNs,
+// Supabase, Google Sheets, and maps. vercel.json sets the same headers for
+// files that Vercel serves without this process.
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    next();
+});
+const publicStatic = express.static(path.join(__dirname));
+// When the HTML gate is on, do not send pages before requireAuth. Assets
+// still go out here. On Vercel the gate is off, and HTML is not routed here.
+app.use((req, res, next) => {
+    if (isBlockedPublicPath(req.path)) return next();
+    if (htmlAuthGateEnabled() && isHtmlDocumentPath(req.path)) return next();
+    return publicStatic(req, res, next);
+});
 
 // --- Authentication Session Storage & Helpers ---
-const JWT_SECRET = process.env.JWT_SECRET || 'mzo-portal-super-secret-key-123456';
+const JWT_SECRET_FALLBACK = 'mzo-portal-super-secret-key-123456';
+const JWT_SECRET = process.env.JWT_SECRET || JWT_SECRET_FALLBACK;
+if (!process.env.JWT_SECRET) {
+    console.warn('[Auth] JWT_SECRET is not set. Sessions use the built-in fallback. Set JWT_SECRET before removing that fallback.');
+}
 const POWER_MAP_SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT8hYE6YBbfVQDJhgB3cIWqrrGrjMQAQ22mcmCJTOa995gCH-xBAfsAPpBvNYS1KlYIFMRHM59iGB7K/pub?output=csv';
 // Distinct table names (do not use generic "substations" — may clash with other projects/tables)
 const POWER_MAP_TABLE = 'mzo_power_substations';
@@ -631,6 +653,158 @@ function isLocalDevAuthBypass_(req) {
     return isLoopbackHost && isLoopbackClient;
 }
 
+/**
+ * HTML login redirect.
+ * Local Express (npm run dev) keeps redirecting unsigned HTML to /login.html.
+ * On Vercel the flag defaults off: production HTML is served as static files
+ * and does not pass through this function. Set MZO_HTML_AUTH_GATE=1 only
+ * after HTML is routed through this server and login has been tested.
+ * MZO_HTML_AUTH_GATE=0 turns the redirect off everywhere.
+ */
+function htmlAuthGateEnabled() {
+    const flag = String(process.env.MZO_HTML_AUTH_GATE || '').trim().toLowerCase();
+    if (flag === '0' || flag === 'false' || flag === 'off') return false;
+    if (flag === '1' || flag === 'true' || flag === 'on') return true;
+    if (process.env.VERCEL) return false;
+    return true;
+}
+
+function isHtmlDocumentPath(pathName) {
+    if (!pathName || String(pathName).startsWith('/api/')) return false;
+    const ext = path.extname(pathName).toLowerCase();
+    return ext === '.html' || pathName === '/' || pathName === '';
+}
+
+function isBlockedPublicPath(pathName) {
+    const p = String(pathName || '').toLowerCase();
+    return (
+        p === '/server.js' ||
+        p.startsWith('/data/') ||
+        p.endsWith('/users.json') ||
+        p.includes('.env')
+    );
+}
+
+function publicFileExists(pathName) {
+    try {
+        let rel = String(pathName || '').split('?')[0];
+        rel = decodeURIComponent(rel);
+        if (!rel || rel.includes('\0')) return false;
+        if (rel === '/' || rel === '') rel = '/index.html';
+        if (!rel.startsWith('/') || rel.split('/').indexOf('..') !== -1) return false;
+        const root = path.resolve(__dirname);
+        const full = path.resolve(root, '.' + rel);
+        if (full !== root && !full.startsWith(root + path.sep)) return false;
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return true;
+        const indexFile = path.join(full, 'index.html');
+        return fs.existsSync(indexFile) && fs.statSync(indexFile).isFile();
+    } catch (e) {
+        return false;
+    }
+}
+
+function apiRouteMatches(req) {
+    try {
+        const stack = app._router && app._router.stack;
+        if (!stack) return true;
+        const method = String(req.method || 'GET').toLowerCase();
+        const pathName = req.path;
+        for (let i = 0; i < stack.length; i++) {
+            const layer = stack[i];
+            if (!layer || !layer.route) continue;
+            const methods = layer.route.methods || {};
+            const ok = methods[method] || (method === 'head' && methods.get);
+            if (!ok) continue;
+            if (typeof layer.match === 'function' && layer.match(pathName)) return true;
+        }
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+function safePublicMessage(message, fallback) {
+    const text = String(message == null ? '' : message).replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 180) return fallback;
+    if (/\/[A-Za-z0-9_.-]+\.js:\d+/.test(text)) return fallback;
+    if (/\bat\s+\S+\s+\(/.test(text)) return fallback;
+    if (/node_modules/.test(text)) return fallback;
+    return text;
+}
+
+function normalizeApiError(statusCode, body) {
+    const status = Number(statusCode) || 500;
+    const codes = {
+        400: 'bad_request',
+        401: 'unauthorized',
+        403: 'forbidden',
+        404: 'not_found',
+        429: 'rate_limited'
+    };
+    const defaults = {
+        400: 'Bad request',
+        401: 'Unauthorized',
+        403: 'Forbidden',
+        404: 'Not found',
+        429: 'Too many attempts. Try again later.',
+        500: 'Something went wrong'
+    };
+    const fallback = defaults[status] || (status >= 500 ? 'Something went wrong' : 'Bad request');
+    let message = '';
+    let code = codes[status] || (status >= 500 ? 'server_error' : 'bad_request');
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+        message = body.message != null ? body.message : (body.error != null ? body.error : '');
+        if (body.code && /^[a-z0-9_]+$/i.test(String(body.code))) code = String(body.code);
+    } else if (typeof body === 'string') {
+        message = body;
+    }
+    return {
+        status: 'error',
+        message: safePublicMessage(message, fallback),
+        code: code
+    };
+}
+
+function installApiErrorShape(req, res, next) {
+    if (!String(req.path || '').startsWith('/api/') || res.json.__mzoErrorShape) return next();
+    const orig = res.json.bind(res);
+    function shaped(body) {
+        if (res.statusCode >= 400) body = normalizeApiError(res.statusCode, body);
+        return orig(body);
+    }
+    shaped.__mzoErrorShape = true;
+    res.json = shaped;
+    next();
+}
+
+function sendNotFound(req, res) {
+    if (String(req.path || '').startsWith('/api/')) {
+        return res.status(404).json({ status: 'error', message: 'Not found', code: 'not_found' });
+    }
+    res.status(404);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(path.join(__dirname, '404.html'), (err) => {
+        if (err && !res.headersSent) {
+            res.status(404).type('html').send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Page not found</title></head><body><h1>Page not found</h1><a href="/index.html">Home</a></body></html>');
+        }
+    });
+}
+
+function sendServerError(req, res) {
+    if (String(req.path || '').startsWith('/api/') || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+        return res.status(500).json({ status: 'error', message: 'Something went wrong', code: 'server_error' });
+    }
+    res.status(500);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(path.join(__dirname, '500.html'), (err) => {
+        if (err && !res.headersSent) {
+            res.status(500).type('html').send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Something went wrong</title></head><body><h1>Something went wrong</h1><button type="button" onclick="location.reload()">Retry</button><a href="/index.html">Home</a></body></html>');
+        }
+    });
+}
+
 // Authentication middleware
 async function requireAuth(req, res, next) {
     const pathName = req.path;
@@ -640,10 +814,12 @@ async function requireAuth(req, res, next) {
         pathName === '/login.html' || 
         pathName === '/api/login' || 
         pathName === '/api/news' || 
-        pathName === '/api/executive/briefing' || 
         pathName === '/sw.js' ||
         pathName === '/manifest.json' ||
         pathName === '/offline.html' ||
+        pathName === '/404.html' ||
+        pathName === '/500.html' ||
+        pathName === '/403.html' ||
         pathName.startsWith('/icons/') || 
         pathName.startsWith('/assets/') || 
         pathName.endsWith('.css') || 
@@ -699,17 +875,25 @@ async function requireAuth(req, res, next) {
         }
     }
     
-    // Redirect / return 401 if unauthenticated
-    // API routes must never get an HTML login redirect (breaks CSV/JSON clients like Power Map)
+    // Unknown pages and assets get the 404 page. Unknown /api paths get
+    // JSON 404. A known /api path without a session stays 401 JSON.
     if (pathName.startsWith('/api/')) {
-        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        if (process.env.MZO_TEST === '1' && pathName === '/api/test/error') return next();
+        if (!apiRouteMatches(req)) return next();
+        return res.status(401).json({ status: 'error', message: 'Unauthorized', code: 'unauthorized' });
+    }
+    if (!publicFileExists(pathName)) return next();
+    if (!htmlAuthGateEnabled() && isHtmlDocumentPath(pathName)) {
+        return next();
     }
     if (req.xhr || (req.headers.accept && req.headers.accept.includes('application/json'))) {
-        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        return res.status(401).json({ status: 'error', message: 'Unauthorized', code: 'unauthorized' });
     }
     return res.redirect('/login.html');
 }
 
+// Shape every /api error as {status, message, code} and drop stack traces.
+app.use(installApiErrorShape);
 // Enable authentication check before serving static files
 app.use(requireAuth);
 app.use((req, res, next) => {
@@ -726,7 +910,7 @@ app.use((req, res, next) => {
         p.endsWith('/users.json') ||
         p.includes('.env')
     ) {
-        return res.status(404).end();
+        return sendNotFound(req, res);
     }
     next();
 });
@@ -822,7 +1006,7 @@ app.post('/api/structures/update', (req, res) => {
     const updatedStructures = req.body;
 
     if (!Array.isArray(updatedStructures)) {
-        return res.status(400).send('Invalid data format. Expected an array of structures.');
+        return res.status(400).json({ status: 'error', message: 'Invalid data format. Expected an array of structures.', code: 'bad_request' });
     }
 
     try {
@@ -2023,33 +2207,131 @@ app.post('/api/admin/delete-connection', requireAdmin, async (req, res) => {
     }
 });
 
+function isSecretUserField(name) {
+    const key = String(name || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+    if (!key) return false;
+    return (
+        key === 'pin' ||
+        key === 'password' ||
+        key === 'passwd' ||
+        key === 'pwd' ||
+        key === 'secret' ||
+        key === 'token' ||
+        key.endsWith('password') ||
+        key.endsWith('passwd') ||
+        key.endsWith('pin')
+    );
+}
+
+/** Drop PIN and other password-like columns before a row leaves the server. */
+function userRowForClient(user, includeSecrets) {
+    const source = user || {};
+    if (includeSecrets) return source;
+    const out = {};
+    Object.keys(source).forEach((key) => {
+        if (!isSecretUserField(key)) out[key] = source[key];
+    });
+    return out;
+}
+
+function csvEscapeCell(value) {
+    const val = String(value == null ? '' : value);
+    if (val.includes(',') || val.includes('"') || val.includes('\n')) {
+        return `"${val.replace(/"/g, '""')}"`;
+    }
+    return val;
+}
+
+function buildUsersCsv(users, includeSecrets) {
+    const rows = (users || []).map((user) => userRowForClient(user, includeSecrets));
+    if (!rows.length) return '';
+    const headers = [];
+    rows.forEach((row) => {
+        Object.keys(row).forEach((key) => {
+            if (headers.indexOf(key) === -1) headers.push(key);
+        });
+    });
+    const lines = [headers.join(',')];
+    rows.forEach((row) => {
+        lines.push(headers.map((header) => csvEscapeCell(row[header])).join(','));
+    });
+    return lines.join('\n');
+}
+
+/**
+ * Login always uses getLoginCredentials. Tests may stub this loader only when
+ * MZO_TEST=1 so the CSV and PIN-grant routes can be checked without Supabase.
+ */
+async function usersForDirectory() {
+    if (process.env.MZO_TEST === '1' && typeof global.__mzoTestUsers === 'function') {
+        return global.__mzoTestUsers();
+    }
+    return getLoginCredentials();
+}
+
+const pinGrantFailures = new Map();
+
+function pinGrantLimited(key) {
+    const now = Date.now();
+    const recent = (pinGrantFailures.get(key) || []).filter((at) => now - at < 15 * 60 * 1000);
+    pinGrantFailures.set(key, recent);
+    return recent.length >= 8;
+}
+
+function notePinGrantFailure(key) {
+    const recent = pinGrantFailures.get(key) || [];
+    recent.push(Date.now());
+    pinGrantFailures.set(key, recent);
+}
+
 // 7. GET local users list formatted as CSV (mirroring Google Sheets format for backwards compatibility)
+// Non-admins do not receive PIN or other password-like columns. Admins keep the full row.
 app.get('/api/users-csv', async (req, res) => {
     try {
-        const users = await getLoginCredentials();
-        if (users.length === 0) {
-            return res.send('');
-        }
-        
-        const headers = Object.keys(users[0]);
-        const csvLines = [headers.join(',')];
-        
-        users.forEach(u => {
-            const row = headers.map(header => {
-                const val = String(u[header] || '');
-                if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-                    return `"${val.replace(/"/g, '""')}"`;
-                }
-                return val;
-            });
-            csvLines.push(row.join(','));
-        });
-        
+        const users = await usersForDirectory();
+        const includeSecrets = isPortalAdmin_(req.user);
+        const csv = buildUsersCsv(users, includeSecrets);
         res.setHeader('Content-Type', 'text/csv');
-        res.send(csvLines.join('\n'));
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.send(csv);
     } catch (err) {
         console.error("[Users CSV] Error generating CSV:", err.message);
-        res.status(500).send('Error generating user CSV.');
+        res.status(500).json({ status: 'error', message: 'Something went wrong', code: 'server_error' });
+    }
+});
+
+/**
+ * Check one PIN on the server and return that user's grants without the PIN.
+ * Peak Load and the simplified NSC page used to download every PIN from
+ * /api/users-csv and compare in the browser. Hashed PINs cannot be compared
+ * that way. The caller must already have a portal session.
+ */
+app.post('/api/auth/pin-grant', async (req, res) => {
+    if (!req.user) {
+        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    const pin = req.body && req.body.pin != null ? String(req.body.pin).trim() : '';
+    if (!pin) {
+        return res.status(400).json({ status: 'error', message: 'PIN is required.' });
+    }
+    const who = String((req.user && (req.user.Username || req.user.username)) || '').trim().toLowerCase();
+    const ip = String((req.headers['x-forwarded-for'] || req.ip || '')).split(',')[0].trim();
+    const rateKey = who + '|' + ip;
+    if (pinGrantLimited(rateKey)) {
+        return res.status(429).json({ status: 'error', message: 'Too many attempts. Try again later.' });
+    }
+    try {
+        const users = await usersForDirectory();
+        const matched = (users || []).find((user) => user && verifyPin(pin, user.PIN));
+        if (!matched) {
+            notePinGrantFailure(rateKey);
+            return res.status(401).json({ status: 'error', message: 'Invalid PIN.' });
+        }
+        pinGrantFailures.delete(rateKey);
+        return res.json({ status: 'success', user: userRowForClient(matched, false) });
+    } catch (err) {
+        console.error('[pin-grant] lookup failed:', err.message);
+        return res.status(500).json({ status: 'error', message: 'Could not check PIN.' });
     }
 });
 
@@ -5211,6 +5493,37 @@ app.get('/api/executive/briefing', async (req, res) => {
         console.error('[Executive Briefing Error]:', err);
         return res.status(500).json({ status: 'error', message: err.message });
     }
+});
+
+if (process.env.MZO_TEST === '1') {
+    app.get('/api/test/error', (req, res, next) => {
+        const err = new Error('boom-stack /server.js:999');
+        err.status = 500;
+        next(err);
+    });
+    app.get('/test/error-page', (req, res, next) => {
+        const err = new Error('html-boom /server.js:999');
+        err.status = 500;
+        next(err);
+    });
+}
+
+app.use((req, res) => {
+    sendNotFound(req, res);
+});
+
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = Number(err && (err.status || err.statusCode)) || 500;
+    const httpStatus = status >= 400 && status < 600 ? status : 500;
+    console.error('[Request error]', req.method, req.path, err && err.message);
+    if (String(req.path || '').startsWith('/api/') || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+        return res.status(httpStatus).json(normalizeApiError(httpStatus, {
+            message: httpStatus >= 500 ? '' : (err && err.message)
+        }));
+    }
+    if (httpStatus >= 500) return sendServerError(req, res);
+    return sendNotFound(req, res);
 });
 
 if ((process.env.NODE_ENV !== 'production' || !process.env.VERCEL) && require.main === module) {

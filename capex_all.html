@@ -2,7 +2,8 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
+  <meta charset="UTF-8">
+  <script src="/mzo_errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Advance to Vendor</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -1414,8 +1415,11 @@
                     }
                 }
                 if (!rawData) {
-                    const mainResponse = await fetch('https://docs.google.com/spreadsheets/d/e/2PACX-1vQI2neSVbvMR4fF910Q0AWUcq02leP-sob8q4f9goT46hgLutCpxCjSL6y6X3s2vYBJRNN7WrFCjE0R/pub?gid=439685010&single=true&output=csv');
-                    const text = await mainResponse.text();
+                    const capexUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQI2neSVbvMR4fF910Q0AWUcq02leP-sob8q4f9goT46hgLutCpxCjSL6y6X3s2vYBJRNN7WrFCjE0R/pub?gid=439685010&single=true&output=csv';
+                    const text = (window.MzoErrors && MzoErrors.fetchText)
+                        ? await MzoErrors.fetchText(capexUrl, { timeoutMs: 60000 })
+                        : await (await fetch(capexUrl)).text();
+                    if (window.MzoErrors && MzoErrors.sheetProblem(text)) throw new Error('bad sheet');
                     rawData = Papa.parse(text.trim(), { header: true, skipEmptyLines: true }).data;
                 }
 
@@ -1455,18 +1459,13 @@
                 Object.keys(sortStates).forEach(tableId => updateSortIcons(tableId));
 
             } catch (errorMessage) {
-                const errorDiv = document.createElement('div');
-                errorDiv.style.cssText = `
-            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb;
-            padding: 15px; border-radius: 5px; z-index: 1001; text-align: center;
-            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-        `;
-                errorDiv.innerHTML = `
-            <strong>Error!</strong><br>${errorMessage}<br>
-            <button onclick="this.parentNode.remove()" style="margin-top: 10px; background-color: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer;">Close</button>
-        `;
-                document.body.appendChild(errorDiv);
+                console.error(errorMessage);
+                if (window.MzoErrors && MzoErrors.showErrorCard) {
+                    MzoErrors.showErrorCard({
+                        home: true,
+                        onRetry: function () { window.location.reload(); }
+                    });
+                }
             } finally {
                 hideLoading();
             }

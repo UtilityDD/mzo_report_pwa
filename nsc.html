@@ -3,6 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
+  <script src="/mzo_errors.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pending NSC: Malda Zone</title>
 
@@ -2567,7 +2568,9 @@
             }
             if (!data) {
               const res = await fetch(dataUrl, { credentials: 'same-origin' });
+              if (!res.ok) throw new Error('HTTP ' + res.status);
               const text = await res.text();
+              if (window.MzoErrors && MzoErrors.sheetProblem(text)) throw new Error('bad sheet');
               if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.set === 'function') {
                 await mzoDataHub.set(NSC_CACHE_KEY, text);
               }
@@ -2796,8 +2799,12 @@
         });
       } catch (error) {
         console.error("Data Load Error:", error);
-        document.getElementById('totalPending').innerText = "!";
-        alert("System error during load. Page might be unresponsive.");
+        if (window.MzoErrors && MzoErrors.showErrorCard) {
+          MzoErrors.showErrorCard({
+            home: true,
+            onRetry: function () { location.reload(); }
+          });
+        }
       } finally {
         showLoading(false);
       }

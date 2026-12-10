@@ -1,7 +1,10 @@
 /**
  * App version bump (desktop + installed PWA).
- * Reads /version.json. When the version changes, shows the bump message and reloads
- * so users pick up new HTML/JS without clearing cache by hand.
+ * Reads /version.json network-first. When the version changes, shows
+ * "New version available" and waits for Reload. force_update keeps the
+ * prompt up until Reload. It does not reload on a timer.
+ * Shows only in the top window, so a report inside the home frame does not
+ * open a second notice.
  */
 (function (root) {
   'use strict';
@@ -15,6 +18,8 @@
 
   var STORAGE_KEY = 'mzo_app_version';
   var RELOAD_KEY = 'mzo_app_reload_once';
+  var LATER_KEY = 'mzo_app_update_later';
+  var CONTROLLER_RELOAD_KEY = 'mzo_app_reload_on_controller';
 
   function fetchVersion() {
     return fetch('/version.json?t=' + Date.now(), {
@@ -26,29 +31,48 @@
     }).catch(function () { return null; });
   }
 
-  function showBanner(data, onReload) {
+  function showPrompt(data, onReload) {
     if (document.getElementById('mzo-app-update-overlay')) return;
+    var force = !!(data && data.force_update);
     var overlay = document.createElement('div');
     overlay.id = 'mzo-app-update-overlay';
     overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-modal', force ? 'true' : 'false');
+    overlay.setAttribute('aria-label', 'New version available');
     overlay.innerHTML =
       '<style>' +
-      '#mzo-app-update-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:#0f172a;padding:24px;font-family:system-ui,-apple-system,sans-serif}' +
-      '#mzo-app-update-card{width:100%;max-width:440px;color:#f8fafc}' +
-      '#mzo-app-update-card h3{margin:0 0 16px;font-size:28px;font-weight:700;letter-spacing:-0.03em}' +
-      '#mzo-app-update-card .mzo-update-note{margin:0 0 22px;padding:14px 16px;border-radius:12px;background:rgba(99,102,241,.2);border:1px solid rgba(129,140,248,.5);color:#e0e7ff;font-size:16px;line-height:1.5;font-weight:600;white-space:pre-line}' +
-      '#mzo-app-update-card button{width:100%;border:0;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:600;background:#4f46e5;color:#fff;cursor:pointer}' +
+      '#mzo-app-update-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,23,42,.45);padding:16px;font-family:system-ui,-apple-system,sans-serif}' +
+      '#mzo-app-update-card{width:100%;max-width:440px;margin-bottom:12px;padding:18px 18px 16px;border-radius:16px;background:#0f172a;color:#f8fafc;box-shadow:0 16px 40px rgba(0,0,0,.35)}' +
+      '#mzo-app-update-card h3{margin:0 0 8px;font-size:20px;font-weight:700;letter-spacing:-0.03em}' +
+      '#mzo-app-update-card .mzo-update-note{margin:0 0 14px;color:#e0e7ff;font-size:15px;line-height:1.45;white-space:pre-line}' +
+      '#mzo-app-update-card .mzo-update-actions{display:flex;gap:8px}' +
+      '#mzo-app-update-card button{flex:1;border:0;border-radius:12px;padding:12px 14px;font-size:16px;font-weight:600;cursor:pointer}' +
+      '#mzo-app-update-reload{background:#4f46e5;color:#fff}' +
+      '#mzo-app-update-later{background:rgba(255,255,255,.08);color:#e5e7eb}' +
       '</style>' +
       '<div id="mzo-app-update-card">' +
-      '<h3>App updated</h3>' +
+      '<h3>New version available</h3>' +
       '<div class="mzo-update-note"></div>' +
-      '<button type="button">Reload</button>' +
-      '</div>';
-    var msg = (data && data.message) ? String(data.message) : 'A new version is ready.';
+      '<div class="mzo-update-actions">' +
+      (force ? '' : '<button type="button" id="mzo-app-update-later">Later</button>') +
+      '<button type="button" id="mzo-app-update-reload">Reload</button>' +
+      '</div></div>';
+    var msg = (data && data.message) ? String(data.message) : 'Reload to use the latest reports.';
     overlay.querySelector('.mzo-update-note').textContent = msg;
-    overlay.querySelector('button').addEventListener('click', onReload);
-    document.body.appendChild(overlay);
+    overlay.querySelector('#mzo-app-update-reload').addEventListener('click', onReload);
+    var later = overlay.querySelector('#mzo-app-update-later');
+    if (later) {
+      later.addEventListener('click', function () {
+        var ver = data && data.version != null ? String(data.version) : '';
+        try { if (ver) sessionStorage.setItem(LATER_KEY, ver); } catch (e) {}
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      });
+    }
+    (document.body || document.documentElement).appendChild(overlay);
+  }
+
+  function reloadNow() {
+    try { location.reload(); } catch (e) {}
   }
 
   function applyUpdate(data) {
@@ -56,7 +80,20 @@
     if (!ver) return;
     try { sessionStorage.setItem(RELOAD_KEY, ver); } catch (e) {}
     try { localStorage.setItem(STORAGE_KEY, ver); } catch (e) {}
-    location.reload();
+    var sw = root.navigator && root.navigator.serviceWorker;
+    if (!sw || typeof sw.getRegistration !== 'function') {
+      reloadNow();
+      return;
+    }
+    sw.getRegistration().then(function (reg) {
+      if (reg && reg.waiting) {
+        try { sessionStorage.setItem(CONTROLLER_RELOAD_KEY, '1'); } catch (e) {}
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        root.setTimeout(reloadNow, 1500);
+        return;
+      }
+      reloadNow();
+    }).catch(function () { reloadNow(); });
   }
 
   function check() {
@@ -74,10 +111,10 @@
         return;
       }
       if (seen === next) return;
-      showBanner(data, function () { applyUpdate(data); });
-      if (data.force_update) {
-        setTimeout(function () { applyUpdate(data); }, 2500);
-      }
+      var later = '';
+      try { later = sessionStorage.getItem(LATER_KEY) || ''; } catch (e) {}
+      if (!data.force_update && later === next) return;
+      showPrompt(data, function () { applyUpdate(data); });
     });
   }
 
@@ -95,9 +132,18 @@
     });
     var refreshing = false;
     root.navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (refreshing) return;
+      var follow = '';
       var once = '';
+      try { follow = sessionStorage.getItem(CONTROLLER_RELOAD_KEY) || ''; } catch (e) {}
       try { once = sessionStorage.getItem(RELOAD_KEY) || ''; } catch (e) {}
+      if (follow) {
+        try { sessionStorage.removeItem(CONTROLLER_RELOAD_KEY); } catch (e) {}
+        if (refreshing) return;
+        refreshing = true;
+        reloadNow();
+        return;
+      }
+      if (refreshing) return;
       if (once) {
         try { sessionStorage.removeItem(RELOAD_KEY); } catch (e) {}
         return;
