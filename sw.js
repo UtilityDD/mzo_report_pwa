@@ -79,7 +79,7 @@
 // v316: one Advance page for all divisions
 // v317: error pages for all failure cases
 // v320: Pending NSC can read Malda Zone rows from the synced Disha data folder
-const CACHE_NAME = 'mzo-reports-cache-v320';
+const CACHE_NAME = 'mzo-reports-cache-v324';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -231,6 +231,10 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/defective_meter_pipeline.js' ||
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
+    pathname === '/upload.html' ||
+    pathname === '/mzo_ui.css' ||
+    pathname === '/mzo_upload_handoff.js' ||
+    pathname === '/lib/mzo_upload_detect.js' ||
     pathname === '/advance_divsion.html' ||
     pathname === '/advance_division.html' ||
     pathname === '/advance_division.js' ||
@@ -241,7 +245,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/adv_raiganj.html' ||
     pathname === '/adv_balurghat.html' ||
     pathname === '/adv_buniadpur.html' ||
-    pathname === '/Upkeeping/analytics.html' ||
+    pathname === '/Upkeeping/analytics.html' || pathname === '/Upkeeping/report1.html' ||
     pathname === '/stock/index.html' ||
     pathname === '/stock/script.js' ||
     pathname === '/stock/allotment.js' ||

@@ -39,9 +39,17 @@
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', force ? 'true' : 'false');
     overlay.setAttribute('aria-label', 'New version available');
+    // Optional updates: a slim bottom banner that does not dim or block the page.
+    // Forced updates (force_update: true) keep the full blocking prompt.
+    if (!force) overlay.className = 'mzo-update-soft';
     overlay.innerHTML =
       '<style>' +
       '#mzo-app-update-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,23,42,.45);padding:16px;font-family:system-ui,-apple-system,sans-serif}' +
+      '#mzo-app-update-overlay.mzo-update-soft{inset:auto 0 0 0;background:none;pointer-events:none;padding:12px;z-index:1000}' +
+      '#mzo-app-update-overlay.mzo-update-soft #mzo-app-update-card{pointer-events:auto;margin:0 auto;padding:12px 14px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.35)}' +
+      '#mzo-app-update-overlay.mzo-update-soft #mzo-app-update-card h3{font-size:16px;margin:0 0 4px}' +
+      '#mzo-app-update-overlay.mzo-update-soft #mzo-app-update-card .mzo-update-note{font-size:13px;margin:0 0 10px}' +
+      '#mzo-app-update-overlay.mzo-update-soft #mzo-app-update-card button{padding:9px 12px;font-size:14px}' +
       '#mzo-app-update-card{width:100%;max-width:440px;margin-bottom:12px;padding:18px 18px 16px;border-radius:16px;background:#0f172a;color:#f8fafc;box-shadow:0 16px 40px rgba(0,0,0,.35)}' +
       '#mzo-app-update-card h3{margin:0 0 8px;font-size:20px;font-weight:700;letter-spacing:-0.03em}' +
       '#mzo-app-update-card .mzo-update-note{margin:0 0 14px;color:#e0e7ff;font-size:15px;line-height:1.45;white-space:pre-line}' +

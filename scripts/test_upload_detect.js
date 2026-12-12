@@ -1,0 +1,170 @@
+'use strict';
+
+// Unit tests for lib/mzo_upload_detect.js (Upload Center file detection).
+// Run: node scripts/test_upload_detect.js
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const XLSX = require('xlsx');
+const D = require('../lib/mzo_upload_detect');
+
+const FIX = path.join(__dirname, 'fixtures');
+
+function bufOf(file) {
+  const b = fs.readFileSync(path.join(FIX, file));
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+}
+
+function csvBuf(text) {
+  const b = Buffer.from(text, 'utf8');
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+}
+
+function xlsxBuf(sheets) {
+  const wb = XLSX.utils.book_new();
+  Object.keys(sheets).forEach((name) => {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheets[name]), name);
+  });
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  return out instanceof ArrayBuffer ? out : out.buffer;
+}
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+}
+
+// 1-3. The three fixtures are recognised, readable, and do not match another report.
+[
+  ['nsc_sample.csv', 'nsc'],
+  ['stock_sample.csv', 'stock'],
+  ['defective_sample.csv', 'defective']
+].forEach(([file, key]) => {
+  test(file, () => {
+    const r = D.detectBuffer(XLSX, bufOf(file), file);
+    assert.strictEqual(r.status, 'ready', file + ': ' + r.reason);
+    assert.strictEqual(r.source, key);
+    assert.strictEqual(r.headerRow, 0);
+    const lines = fs.readFileSync(path.join(FIX, file), 'utf8').split(/\r?\n/).filter((l) => l.trim());
+    assert.strictEqual(r.rows, lines.length - 1, file + ' data rows');
+    const header = lines[0].split(',');
+    const full = D.matchHeaders(header).filter((m) => m.full).map((m) => m.key);
+    assert.deepStrictEqual(full, [key], file + ' must match only ' + key);
+  });
+});
+
+// 4. Unrelated columns are not recognised.
+test('unknown file', () => {
+  const r = D.detectBuffer(XLSX, csvBuf('Foo,Bar,Baz\n1,2,3\n'), 'random.csv');
+  assert.strictEqual(r.status, 'unknown');
+  assert.strictEqual(r.source, null);
+});
+
+// 5. An NSC file missing a required column names the closest report and what is missing.
+test('partial NSC names missing column', () => {
+  const r = D.detectBuffer(XLSX, csvBuf('APPL_NO,SCN STATUS,CCC CODE\nA1,Working,6611108\n'), 'nsc_partial.csv');
+  assert.strictEqual(r.status, 'unknown');
+  assert.ok(r.closest && r.closest.key === 'nsc');
+  assert.deepStrictEqual(r.closest.missing, ['CREATION_DATE']);
+  assert.ok(/CREATION_DATE/.test(r.reason));
+});
+
+// 6. Stock with a title row above the header is blocked: the stock uploader needs row 1.
+test('stock header not on row 1 is blocked', () => {
+  const buf = xlsxBuf({
+    Sheet1: [
+      ['Stock report as on 12-12-2026'],
+      ['Plant', 'Material', 'Material Description', 'Storage Location', 'Unrestricted'],
+      ['P100', '113020641', 'Conductor', 'SL01', '12']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'stock.xlsx');
+  assert.strictEqual(r.source, 'stock');
+  assert.strictEqual(r.status, 'blocked');
+  assert.strictEqual(r.headerRow, 1);
+  assert.ok(/row 2/.test(r.reason), r.reason);
+});
+
+// 7. Defective Excel with title rows is fine: it is converted to CSV from the header row.
+test('defective excel with title rows converts to CSV', () => {
+  const buf = xlsxBuf({
+    Report: [
+      ['Defective meters'],
+      [''],
+      ['CON_ID', 'CCC_CODE', 'METER_NO', 'FIRST_REPORTED_DEF_DT'],
+      ['C1', '6611108', 'M1', '20140115'],
+      ['C2', '6611108', 'M2', '20150101']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'defective.xlsx');
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.source, 'defective');
+  assert.strictEqual(r.headerRow, 2);
+  assert.strictEqual(r.rows, 2);
+  const csv = D.sheetToCsvFromHeader(XLSX, buf, r.sheetName, r.headerRow);
+  assert.ok(csv.startsWith('CON_ID,CCC_CODE,METER_NO,FIRST_REPORTED_DEF_DT'), csv.slice(0, 80));
+  assert.strictEqual(csv.trim().split(/\r?\n/).length, 3);
+});
+
+// 8. NSC data in a sheet the NSC uploader will not read is blocked with the sheet names.
+test('NSC in wrong sheet is blocked', () => {
+  const buf = xlsxBuf({
+    Details: [['note'], ['nothing here']],
+    Raw: [
+      ['APPL_NO', 'SCN STATUS', 'CREATION_DATE', 'CCC CODE'],
+      ['A1', 'Working', '01/10/2026', '6611108']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'nsc.xlsx');
+  assert.strictEqual(r.source, 'nsc');
+  assert.strictEqual(r.status, 'blocked');
+  assert.ok(/"Details"/.test(r.reason) && /"Raw"/.test(r.reason), r.reason);
+});
+
+// 9. NSC in a sheet the uploader does pick is ready.
+test('NSC in Malda PNSC sheet is ready', () => {
+  const buf = xlsxBuf({
+    Summary: [['x']],
+    'Malda PNSC': [
+      ['APPL_NO', 'SCN STATUS', 'CREATION_DATE', 'SUPP OFF'],
+      ['A1', 'Working', '01/10/2026', 'Manikchak'],
+      ['A2', 'Working', '02/10/2026', 'Samsi']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'nsc.xlsx');
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.sheetName, 'Malda PNSC');
+  assert.strictEqual(r.rows, 2);
+});
+
+// 10. Header with no data rows is blocked.
+test('header only is blocked', () => {
+  const r = D.detectBuffer(XLSX, csvBuf('Plant,Material,Material Description,Storage Location,Unrestricted\n'), 'stock.csv');
+  assert.strictEqual(r.source, 'stock');
+  assert.strictEqual(r.status, 'blocked');
+  assert.ok(/no data rows/.test(r.reason));
+});
+
+// 11. Non-spreadsheet extension is rejected before parsing.
+test('pdf rejected', () => {
+  const r = D.detectBuffer(XLSX, csvBuf('%PDF-1.4'), 'report.pdf');
+  assert.strictEqual(r.status, 'error');
+});
+
+// 12. Date guess from file name.
+test('date from name', () => {
+  assert.strictEqual(D.guessDateFromName('NSC_12-12-2026.xlsx'), '2026-12-12');
+  assert.strictEqual(D.guessDateFromName('stock 2026.12.01.xlsx'), '2026-12-01');
+  assert.strictEqual(D.guessDateFromName('dump.xlsx'), '');
+});
+
+// 13. Row-drop warning only when rows fall by more than 30%.
+test('row drop warning', () => {
+  assert.strictEqual(D.rowDropWarning(800, 1000), '');
+  assert.ok(/fewer rows/.test(D.rowDropWarning(600, 1000)));
+  assert.strictEqual(D.rowDropWarning(600, 0), '');
+});
+
+console.log('upload detect tests passed (' + passed + ')');

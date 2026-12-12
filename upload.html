@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script src="/mzo_errors.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Upload Data</title>
+  <link rel="icon" type="image/png" href="/icons/icon-192-v2.png" />
+  <style>
+    :root {
+      --bg: #f3f5f8;
+      --card: #ffffff;
+      --ink: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --brand: #0b5cab;
+      --brand-ink: #ffffff;
+      --ok: #166534;
+      --ok-bg: #dcfce7;
+      --warn: #92400e;
+      --warn-bg: #fef3c7;
+      --bad: #991b1b;
+      --bad-bg: #fee2e2;
+      --radius: 12px;
+      --tap: 44px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.5 "Segoe UI", Roboto, -apple-system, system-ui, sans-serif;
+    }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 16px 14px 96px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+    h2 { font-size: 1rem; margin: 0 0 10px; }
+    .lead { color: var(--muted); margin: 0 0 16px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .notice { border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.92rem; }
+    .notice.warn { background: var(--warn-bg); color: var(--warn); }
+    .notice.bad { background: var(--bad-bg); color: var(--bad); }
+    .notice[hidden] { display: none; }
+
+    .perm-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .perm-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-size: 0.92rem; }
+    .perm-list li > span:first-child { flex: 1; min-width: 0; }
+    .perm-list .pill { flex-shrink: 0; }
+    .perm-name { font-weight: 600; }
+    .pill { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.no { background: #f3f4f6; color: var(--muted); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.bad { background: var(--bad-bg); color: var(--bad); }
+    .pill.wait { background: #e0ecfb; color: var(--brand); }
+
+    .drop {
+      border: 2px dashed #b6c4d6;
+      border-radius: var(--radius);
+      padding: 22px 14px;
+      text-align: center;
+      background: #f9fbfd;
+      transition: border-color .15s, background .15s;
+    }
+    .drop.over { border-color: var(--brand); background: #eef5fd; }
+    .drop p { margin: 8px 0 0; }
+
+    button, .btn {
+      min-height: var(--tap);
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+      font-weight: 600;
+      padding: 0 16px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    button.primary, .btn.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    .item { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .item-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+    .item-name { font-weight: 600; word-break: break-all; }
+    .facts { margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.9rem; color: var(--muted); }
+    .facts li { margin: 2px 0; }
+    .facts strong { color: var(--ink); font-weight: 600; }
+    .reason { margin: 8px 0 0; font-size: 0.9rem; }
+    .reason.bad { color: var(--bad); }
+    .reason.warn { color: var(--warn); }
+    .date-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .date-row label { font-size: 0.9rem; font-weight: 600; }
+    input[type="date"] { min-height: var(--tap); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
+    .actions { margin-top: 10px; }
+    .empty { color: var(--muted); font-size: 0.92rem; margin: 6px 0 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Upload data</h1>
+    <p class="lead">Add a CSV or Excel file. The app finds which report it is, checks it, and opens the right uploader. You confirm the upload there.</p>
+
+    <div class="notice warn" id="offlineNote" hidden>You're offline. Files can be checked, but uploading needs a connection.</div>
+    <div class="notice bad" id="errorNote" hidden></div>
+
+    <section class="card" aria-labelledby="permTitle">
+      <h2 id="permTitle">Reports you can upload</h2>
+      <ul class="perm-list" id="permList"><li class="muted">Checking your access…</li></ul>
+    </section>
+
+    <section class="card" id="addCard" aria-labelledby="addTitle" hidden>
+      <h2 id="addTitle">Add files</h2>
+      <div class="drop" id="dropZone">
+        <div class="row" style="justify-content:center">
+          <button type="button" class="primary" id="pickBtn">Choose files</button>
+        </div>
+        <p class="muted">or drop CSV / Excel files here (.csv, .xlsx, .xls, .xlsb)</p>
+        <input type="file" id="fileInput" class="sr-only" multiple tabindex="-1" aria-hidden="true" />
+      </div>
+
+      <div id="folderBox" style="margin-top:14px" hidden>
+        <h2 style="margin-bottom:4px">Folder</h2>
+        <p class="muted" id="folderStatus" style="margin:0 0 8px">Connect the folder where report files are saved. Each time you scan, new files are found and checked.</p>
+        <div class="row">
+          <button type="button" id="connectFolderBtn">Connect folder</button>
+          <button type="button" id="scanFolderBtn" hidden>Scan for new files</button>
+          <button type="button" id="forgetFolderBtn" hidden>Disconnect</button>
+          <button type="button" id="pickFolderBtn" hidden>Choose folder</button>
+          <input type="file" id="folderInput" class="sr-only" webkitdirectory multiple tabindex="-1" aria-hidden="true" />
+        </div>
+      </div>
+      <p class="muted" id="folderMobileNote" style="margin:12px 0 0" hidden>Folder mode works on office computers in Chrome or Edge.</p>
+    </section>
+
+    <section class="card" id="queueCard" aria-labelledby="queueTitle" aria-live="polite" hidden>
+      <div class="row" style="justify-content:space-between">
+        <h2 id="queueTitle" style="margin:0">Files</h2>
+        <button type="button" id="clearBtn">Clear list</button>
+      </div>
+      <p class="muted" style="margin:6px 0 0">Open one file at a time. After the upload, come back here for the next file.</p>
+      <div id="queue"></div>
+    </section>
+  </main>
+
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="/lib/mzo_upload_detect.js?v=1"></script>
+  <script src="/mzo_upload_handoff.js?v=1"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const D = window.MzoUploadDetect;
+      const H = window.MzoUploadHandoff;
+      const SEEN_KEY = 'mzo_upload_seen';
+      const LAST_ROWS_PREFIX = 'mzo_upload_lastrows_';
+      const MAX_FOLDER_FILES = 50;
+
+      const $ = (id) => document.getElementById(id);
+      const perms = {};          // sourceKey -> { canUpload, last }
+      let accessLoaded = false;  // false while offline: files can be checked, not sent
+      let items = [];            // { id, file, status, det, date, warn, seen }
+      let nextId = 1;
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+      function fmtInt(n) { return Number(n || 0).toLocaleString('en-IN'); }
+      function fmtSize(b) {
+        if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+        return Math.max(1, Math.round(b / 1024)) + ' KB';
+      }
+      function todayIso() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+      function fmtWhen(v) {
+        if (!v) return '';
+        const d = new Date(v);
+        if (/^\d{4}-\d{2}-\d{2}T/.test(String(v)) && !isNaN(d.getTime())) return d.toLocaleDateString('en-GB');
+        return String(v);
+      }
+      function showError(text) {
+        const el = $('errorNote');
+        el.textContent = text || '';
+        el.hidden = !text;
+      }
+
+      function readSeen() {
+        try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (e) { return {}; }
+      }
+      function markSeen(file, key) {
+        const seen = readSeen();
+        seen[D.fileSignature(file)] = { key: key, at: Date.now() };
+        const entries = Object.entries(seen).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
+        try { localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(entries))); } catch (e) {}
+      }
+
+      // ---------- Access ----------
+      function lastSummary(data) {
+        const m = (data && data.meta) || {};
+        const s = (data && data.stats) || {};
+        const when = m.reportDate || s.reportDate || fmtWhen(m.uploadedAt);
+        const rows = m.publishedRows != null ? m.publishedRows : (s.totalDefective != null ? s.totalDefective : null);
+        const parts = [];
+        if (when) parts.push('Last: ' + when);
+        if (rows != null && rows !== '') parts.push(fmtInt(rows) + ' rows');
+        return parts.join(' · ');
+      }
+
+      async function loadAccess() {
+        const results = await Promise.all(D.SOURCES.map(async (src) => {
+          try {
+            const res = await fetch(src.metaUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            if (res.status === 401) return { src, auth: false };
+            if (!res.ok) return { src, error: true };
+            return { src, data: await res.json() };
+          } catch (e) {
+            return { src, error: true };
+          }
+        }));
+        if (results.some((r) => r.auth === false)) {
+          location.href = '/login.html?next=' + encodeURIComponent(location.pathname);
+          return;
+        }
+        const list = $('permList');
+        list.innerHTML = '';
+        let any = false;
+        results.forEach((r) => {
+          const can = !!(r.data && r.data.canUpload);
+          perms[r.src.key] = { canUpload: can, last: r.data ? lastSummary(r.data) : '' };
+          any = any || can;
+          const li = document.createElement('li');
+          const pill = r.error
+            ? '<span class="pill warn">Could not check</span>'
+            : (can ? '<span class="pill ok">Allowed</span>' : '<span class="pill no">Not allowed</span>');
+          const last = perms[r.src.key].last;
+          li.innerHTML = '<span><span class="perm-name">' + esc(r.src.label) + '</span>' +
+            (last ? '<br><span class="muted">' + esc(last) + '</span>' : '') + '</span>' + pill;
+          list.appendChild(li);
+        });
+        if (!any) {
+          const li = document.createElement('li');
+          li.className = 'muted';
+          li.textContent = 'Your account cannot upload any report. Ask an admin to turn on upload for you in User Management.';
+          list.appendChild(li);
+        }
+        accessLoaded = true;
+        $('addCard').hidden = !any;
+        render();
+      }
+
+      // ---------- Detection ----------
+      function addFiles(fileList, fromFolder) {
+        const seen = readSeen();
+        const incoming = Array.from(fileList || []).filter((f) => D.ACCEPT_RE.test(f.name));
+        const skipped = Array.from(fileList || []).length - incoming.length;
+        incoming.forEach((file) => {
+          const sig = D.fileSignature(file);
+          if (items.some((it) => D.fileSignature(it.file) === sig)) return;
+          items.push({ id: nextId++, file, status: 'checking', det: null, date: '', warn: '', seen: seen[sig] || null, fromFolder: !!fromFolder });
+        });
+        if (!incoming.length) {
+          showError(skipped ? 'No CSV or Excel files found. Use .csv, .xlsx, .xls or .xlsb.' : '');
+        } else {
+          showError('');
+        }
+        render();
+        processQueue();
+      }
+
+      let processing = false;
+      async function processQueue() {
+        if (processing) return;
+        processing = true;
+        try {
+          for (const it of items) {
+            if (it.status !== 'checking') continue;
+            render();
+            await new Promise((r) => setTimeout(r, 30)); // let the "Checking" state paint
+            try {
+              if (typeof XLSX === 'undefined') throw new Error('The Excel reader did not load. Check the connection and reload.');
+              const buf = await it.file.arrayBuffer();
+              it.det = D.detectBuffer(XLSX, buf, it.file.name);
+              it.date = it.det.guessedDate || todayIso();
+              if (it.det.source) {
+                const prev = localStorage.getItem(LAST_ROWS_PREFIX + it.det.source);
+                it.warn = D.rowDropWarning(it.det.rows, prev);
+              }
+              it.status = it.det.status;
+            } catch (e) {
+              it.det = { status: 'error', reason: e.message || String(e) };
+              it.status = 'error';
+            }
+            render();
+          }
+        } finally {
+          processing = false;
+        }
+      }
+
+      // ---------- Rendering ----------
+      function stateOf(it) {
+        if (it.status === 'checking') return { pill: 'wait', text: 'Checking…' };
+        if (it.status === 'error') return { pill: 'bad', text: 'Cannot read' };
+        if (it.status === 'unknown') return { pill: 'bad', text: 'Not recognised' };
+        if (it.status === 'blocked') return { pill: 'warn', text: 'Needs a fix' };
+        if (!accessLoaded) return { pill: 'ok', text: 'Recognised' };
+        const p = perms[it.det.source];
+        if (!p || !p.canUpload) return { pill: 'no', text: 'Not allowed' };
+        if (it.seen) return { pill: 'warn', text: 'Sent before' };
+        return { pill: 'ok', text: 'Ready' };
+      }
+
+      function render() {
+        const q = $('queue');
+        $('queueCard').hidden = items.length === 0;
+        $('offlineNote').hidden = navigator.onLine !== false;
+        q.innerHTML = '';
+        items.forEach((it) => {
+          const st = stateOf(it);
+          const det = it.det || {};
+          const src = det.source ? D.getSource(det.source) : null;
+          const can = src && perms[src.key] && perms[src.key].canUpload;
+          const ready = it.status === 'ready' && can;
+          const div = document.createElement('div');
+          div.className = 'item';
+          let facts = '';
+          if (src) {
+            facts += '<li><strong>' + esc(src.label) + '</strong></li>';
+            facts += '<li>Sheet "' + esc(det.sheetName) + '" · header on row ' + (det.headerRow + 1) + ' · ' + fmtInt(det.rows) + (det.rows === 1 ? ' data row' : ' data rows') + '</li>';
+          }
+          facts += '<li>' + esc(fmtSize(it.file.size)) + (it.fromFolder ? ' · from folder' : '') + '</li>';
+          if (it.seen) facts += '<li>Sent to the uploader on ' + esc(new Date(it.seen.at).toLocaleString('en-GB')) + '</li>';
+          let reason = '';
+          if (det.reason) reason = '<p class="reason ' + (it.status === 'blocked' ? 'warn' : 'bad') + '">' + esc(det.reason) + '</p>';
+          else if (src && !accessLoaded) reason = '<p class="reason warn">Go online to upload this file.</p>';
+          else if (src && !can) reason = '<p class="reason bad">Your account cannot upload ' + esc(src.shortLabel) + '.</p>';
+          if (it.warn) reason += '<p class="reason warn">' + esc(it.warn) + '</p>';
+          const needsDate = ready && src && src.key !== 'defective';
+          div.innerHTML =
+            '<div class="item-head"><span class="item-name">' + esc(it.file.name) + '</span>' +
+            '<span class="pill ' + st.pill + '">' + esc(st.text) + '</span></div>' +
+            '<ul class="facts">' + facts + '</ul>' + reason +
+            (needsDate
+              ? '<div class="date-row"><label for="date' + it.id + '">Data as-on date</label>' +
+                '<input type="date" id="date' + it.id + '" value="' + esc(it.date) + '" /></div>'
+              : '') +
+            '<div class="row actions">' +
+            (ready ? '<button type="button" class="primary" data-open="' + it.id + '"' + (navigator.onLine === false ? ' disabled' : '') + '>Open ' + esc(src.shortLabel) + ' uploader</button>' : '') +
+            '<button type="button" data-remove="' + it.id + '">Remove</button></div>';
+          q.appendChild(div);
+        });
+      }
+
+      // ---------- Handoff ----------
+      async function openUploader(id) {
+        const it = items.find((x) => x.id === id);
+        if (!it || it.status !== 'ready') return;
+        const src = D.getSource(it.det.source);
+        const dateInput = $('date' + it.id);
+        const reportDate = dateInput ? dateInput.value : '';
+        if (src.key !== 'defective' && !reportDate) {
+          showError('Choose the data as-on date first.');
+          return;
+        }
+        const btn = document.querySelector('[data-open="' + id + '"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Opening…'; }
+        try {
+          let file = it.file;
+          if (src.csvFromHeaderRow && (!/\.csv$/i.test(file.name) || it.det.headerRow > 0)) {
+            const buf = await file.arrayBuffer();
+            const csv = D.sheetToCsvFromHeader(XLSX, buf, it.det.sheetName, it.det.headerRow);
+            const base = file.name.replace(/\.[^.]+$/, '');
+            file = new File([csv], base + '.csv', { type: 'text/csv', lastModified: Date.now() });
+          }
+          await H.put(src.key, file, { reportDate: reportDate, originalName: it.file.name, rows: it.det.rows });
+          try { localStorage.setItem(LAST_ROWS_PREFIX + src.key, String(it.det.rows)); } catch (e) {}
+          markSeen(it.file, src.key);
+          location.href = src.page + '?handoff=1';
+        } catch (e) {
+          showError('Could not open the uploader: ' + (e.message || e));
+          if (btn) { btn.disabled = false; btn.textContent = 'Open ' + src.shortLabel + ' uploader'; }
+        }
+      }
+
+      $('queue').addEventListener('click', (ev) => {
+        const open = ev.target.closest('[data-open]');
+        if (open) return openUploader(Number(open.dataset.open));
+        const rm = ev.target.closest('[data-remove]');
+        if (rm) {
+          items = items.filter((x) => x.id !== Number(rm.dataset.remove));
+          render();
+        }
+      });
+      $('queue').addEventListener('change', (ev) => {
+        const m = ev.target.id && ev.target.id.match(/^date(\d+)$/);
+        if (!m) return;
+        const it = items.find((x) => x.id === Number(m[1]));
+        if (it) it.date = ev.target.value;
+      });
+
+      // ---------- Files ----------
+      const fileInput = $('fileInput');
+      fileInput.accept = D.ACCEPT;
+      $('pickBtn').addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => { addFiles(fileInput.files, false); fileInput.value = ''; });
+      $('clearBtn').addEventListener('click', () => { items = []; render(); });
+
+      const drop = $('dropZone');
+      ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+      drop.addEventListener('drop', (e) => addFiles(e.dataTransfer && e.dataTransfer.files, false));
+
+      // ---------- Folder ----------
+      const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      const hasPicker = typeof window.showDirectoryPicker === 'function';
+      const folderInput = $('folderInput');
+      const hasDirInput = 'webkitdirectory' in folderInput;
+      let folderHandle = null;
+
+      function setFolderUi() {
+        const box = $('folderBox');
+        box.hidden = coarse || (!hasPicker && !hasDirInput);
+        $('folderMobileNote').hidden = !box.hidden;
+        if (box.hidden) return;
+        if (hasPicker) {
+          $('connectFolderBtn').hidden = !!folderHandle;
+          $('scanFolderBtn').hidden = !folderHandle;
+          $('forgetFolderBtn').hidden = !folderHandle;
+          $('pickFolderBtn').hidden = true;
+          $('folderStatus').textContent = folderHandle
+            ? 'Connected: ' + folderHandle.name + '. Tap Scan to find new files.'
+            : 'Connect the folder where report files are saved. Each time you scan, new files are found and checked.';
+        } else {
+          $('connectFolderBtn').hidden = true;
+          $('scanFolderBtn').hidden = true;
+          $('forgetFolderBtn').hidden = true;
+          $('pickFolderBtn').hidden = false;
+          $('folderStatus').textContent = 'Choose a folder to check every report file in it. This browser cannot remember the folder, so choose it each time.';
+        }
+      }
+
+      async function scanFolder() {
+        if (!folderHandle) return;
+        try {
+          let perm = await folderHandle.queryPermission({ mode: 'read' });
+          if (perm !== 'granted') perm = await folderHandle.requestPermission({ mode: 'read' });
+          if (perm !== 'granted') { showError('Folder access was not allowed.'); return; }
+          const files = [];
+          for await (const entry of folderHandle.values()) {
+            if (entry.kind === 'file' && D.ACCEPT_RE.test(entry.name)) files.push(await entry.getFile());
+          }
+          files.sort((a, b) => b.lastModified - a.lastModified);
+          if (!files.length) { showError('No CSV or Excel files in "' + folderHandle.name + '".'); return; }
+          addFiles(files.slice(0, MAX_FOLDER_FILES), true);
+        } catch (e) {
+          showError('Could not read the folder: ' + (e.message || e));
+        }
+      }
+
+      $('connectFolderBtn').addEventListener('click', async () => {
+        try {
+          folderHandle = await window.showDirectoryPicker({ mode: 'read' });
+          await H.saveFolder(folderHandle);
+          setFolderUi();
+          await scanFolder();
+        } catch (e) {
+          if (e && e.name !== 'AbortError') showError('Could not connect the folder: ' + (e.message || e));
+        }
+      });
+      $('scanFolderBtn').addEventListener('click', scanFolder);
+      $('forgetFolderBtn').addEventListener('click', async () => {
+        try { await H.forgetFolder(); } catch (e) {}
+        folderHandle = null;
+        setFolderUi();
+      });
+      $('pickFolderBtn').addEventListener('click', () => folderInput.click());
+      folderInput.addEventListener('change', () => {
+        const files = Array.from(folderInput.files || []).sort((a, b) => b.lastModified - a.lastModified);
+        addFiles(files.slice(0, MAX_FOLDER_FILES), true);
+        folderInput.value = '';
+      });
+
+      window.addEventListener('online', () => { if (!accessLoaded) loadAccess(); else render(); });
+      window.addEventListener('offline', render);
+
+      (async function init() {
+        if (hasPicker) {
+          try { folderHandle = (await H.loadFolder()) || null; } catch (e) { folderHandle = null; }
+        }
+        setFolderUi();
+        render();
+        if (navigator.onLine === false) {
+          $('permList').innerHTML = '<li class="muted">Connect to the internet to check which reports you can upload.</li>';
+          $('addCard').hidden = false;
+          return;
+        }
+        await loadAccess();
+      })();
+    })();
+  </script>
+</body>
+</html>

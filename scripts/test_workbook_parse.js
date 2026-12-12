@@ -171,6 +171,26 @@ async function testParsing() {
         'Malda_PNSC_01-12-2026.xlsx'
     );
     assertNsc(clientNsc, 'browser xlsx');
+    assert.strictEqual(
+        global.NSCClientPipeline.OUTPUT_COLUMNS[global.NSCClientPipeline.OUTPUT_COLUMNS.length - 1],
+        'PROB_TYPE',
+        'PROB_TYPE is kept as the last published column'
+    );
+    assert.strictEqual(clientNsc.published[0].PROB_TYPE, '', 'missing PROB_TYPE stays blank');
+
+    // PROB_TYPE survives a renamed header ("Prob Type") and spacing in the value.
+    const probLines = nscCsv.trim().split(/\r?\n/);
+    const probCsv = [probLines[0] + ',Prob Type']
+        .concat(probLines.slice(1).map((line) => line + ',New Connection (ICDS)'))
+        .join('\n');
+    const probNsc = global.NSCClientPipeline.processNscArrayBuffer(
+        asArray(writeBook(workbookFromCsv(probCsv, 'Malda PNSC'), 'xlsx')),
+        '2026-12-01',
+        'prob_type.xlsx'
+    );
+    assert.ok(probNsc.published.length > 0, 'prob type rows published');
+    assert.ok(probNsc.published.every((row) => row.PROB_TYPE === 'New Connection (ICDS)'), 'PROB_TYPE read from "Prob Type"');
+    assert.ok(/,PROB_TYPE\r?\n/.test(probNsc.csv), 'PROB_TYPE header in published CSV');
 
     const stockCsv = readFixture('stock_sample.csv');
     const stockBook = workbookFromCsv(stockCsv, 'Sheet1');

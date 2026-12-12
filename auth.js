@@ -28,6 +28,8 @@
                 if (res.ok) {
                     // Session is valid! Ensure flags are set
                     localStorage.setItem('mzo_authenticated', 'true');
+                    // mzo_presets_hub.js hides <html> until this check passes; restore it.
+                    try { document.documentElement.style.display = ''; } catch (e) {}
                     res.json().then(data => {
                         if (data.profile) {
                             localStorage.setItem('mzo_user_profile', JSON.stringify(data.profile));

@@ -814,7 +814,8 @@
       color: #f5c518;
     }
 
-    #uploadListBtn[hidden] {
+    #uploadListBtn[hidden],
+    #uploadDataBtn[hidden] {
       display: none !important;
     }
 
@@ -4525,8 +4526,8 @@
                   <button class="theme-toggle" id="uploadListBtn" title="Sheet links" aria-label="Sheet links" hidden type="button">
                     <i class="fas fa-table"></i>
                   </button>
-                  <button class="theme-toggle" id="btnExecutiveBriefingHeader" title="Critical Analytics (Priority Bottlenecks)" type="button" onclick="openPage('executive_briefing.html', 'Critical Analytics')">
-                    <i class="fas fa-bell bell-ring-alert"></i>
+                  <button class="theme-toggle" id="uploadDataBtn" title="Upload data" aria-label="Upload data" hidden type="button">
+                    <i class="fas fa-cloud-arrow-up"></i>
                   </button>
                   <button class="theme-toggle" id="themeToggleBtn" title="Toggle theme">
                     <i class="fas fa-sun"></i>
@@ -4832,6 +4833,10 @@
                   <i class="fas fa-chevron-down chevron"></i>
                 </div>
                 <div class="sub-options">
+                  <a class="sub-option" data-page="executive_briefing.html" href="#">
+                    <div class="app-icon priority"><i class="fas fa-exclamation-triangle"></i></div>
+                    <span class="app-label">Critical Analytics</span>
+                  </a>
                   <!-- Performance Index -->
                   <a class="sub-option" data-page="performance_index.html" href="#">
                     <div class="app-icon priority"><i class="fas fa-trophy"></i></div>
@@ -5988,7 +5993,38 @@
         return flag === 'list' || flag === 'edit' || flag === 'y' || flag === 'all';
       }
 
+      // Upload Center button: admin, or any upload flag the server accepts (flagAuthoYes_ in server.js).
+      // upload.html asks the server again, so this only decides whether the button shows.
+      function canUploadAnyReport() {
+        let profile = {};
+        try {
+          profile = JSON.parse(localStorage.getItem('mzo_user_profile') || '{}') || {};
+        } catch (e) {
+          profile = {};
+        }
+        if (String(profile.role || '').toLowerCase() === 'admin') return true;
+        const username = String(profile.Username || profile.username || '').trim().toLowerCase();
+        if (username === 'dm1') return true;
+        const yes = ['y', 'yes', '1', 'true', 'upload', 'allot'];
+        return ['nsc-upload-autho', 'stock-upload-autho', 'defective-upload-autho'].some(function (k) {
+          const raw = profile[k] != null ? profile[k] : profile[k.replace(/-/g, '_')];
+          return yes.indexOf(String(raw || '').trim().toLowerCase()) !== -1;
+        });
+      }
+
+      function initUploadDataButton() {
+        const btn = document.getElementById('uploadDataBtn');
+        if (!btn) return;
+        btn.hidden = !canUploadAnyReport();
+        if (btn.dataset.bound) return;
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', function () {
+          openPage('upload.html', 'Upload data');
+        });
+      }
+
       function initUploadPanel() {
+        initUploadDataButton();
         const openBtn = document.getElementById('uploadListBtn');
         if (!openBtn) return;
         if (!canViewUploadList()) {

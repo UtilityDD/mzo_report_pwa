@@ -1,0 +1,256 @@
+# AGENTS.md — MZO Reports, guide for coding agents
+
+Short, rule-based guide for AI agents working in this repo. Read this first.
+For full architecture and history, read [DEVELOPER.md](DEVELOPER.md). If the two
+disagree, **DEVELOPER.md wins for detail; this file wins for process.**
+
+---
+
+## 1. What this is
+
+Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
+
+- Plain HTML + vanilla JS pages. No framework, no bundler.
+- `server.js` (Express): login, session, admin APIs, small `/api/.../meta` JSON.
+- Report data is **never** proxied through Vercel. The browser fetches published
+  Google Sheet CSVs or Supabase Storage files and caches them in IndexedDB.
+- Production: **https://mzo-reports.vercel.app** (only).
+
+## 2. Hard rules (do not break)
+
+1. **Data loads through DataHub.** Register a dataset in `DATASETS` in
+   `mzo_data_hub.js`, then `waitForDataset(key)` + `get(key)`. Never `fetch()` a
+   sheet directly from a page when a hub key exists.
+2. **No dataset proxies.** Do not add `/api/.../dataset` routes that download a
+   sheet and return CSV. Only tiny `/api/.../meta` JSON is allowed.
+3. **Office scope comes only from login.** Use `window.MzoScope` (`mzo_scope.js`).
+   Never add a per-page "Office Prefs" control. After loading rows, call
+   `MzoScope.filterRows(rows)`; if selects are locked, call `lockFilters()`.
+4. **Bump both cache strings together** when users must receive new HTML/JS:
+   `CACHE_NAME` in `sw.js` **and** `cache` in `version.json`. The PR check
+   (`scripts/check_cache_version.js`) fails if they diverge.
+5. **New or changed report URLs** must be added to `isNetworkFirstPath()` in
+   `sw.js`, so an online load always gets the newest page.
+6. **New folders** need a static build entry in `vercel.json`.
+7. **No second zoom or home control.** Presentation zoom is `mzo_present.js`
+   (desktop only). The floating home button is `home-button.js`.
+8. **Do not add a CSS framework to one page.** Reuse the existing card, KPI and
+   header patterns (see §6).
+9. **Secrets stay out of git.** No `.env`, no Supabase service keys in the
+   browser, no dataset dumps (`data/*.json` large files, root CSVs). Check
+   `.gitignore` and `.vercelignore` before adding any file.
+10. **Verify before you say it works.** Run the checks in §7 and look at the
+    page at phone width.
+
+## 3. Repo map (what to touch)
+
+| Need | File(s) |
+|------|---------|
+| Login / session | `login.html`, `auth.js`, `server.js` |
+| Home hub (report list, Sync) | `index.html` |
+| Report data cache | `mzo_data_hub.js` (`DATASETS`) |
+| Office scope | `mzo_scope.js` |
+| Offline + PWA cache | `sw.js`, `manifest.json`, `offline.html`, `version.json` |
+| Update prompt | `mzo_app_update.js` |
+| Error screens | `mzo_errors.js` |
+| Admin: users, sources, activity, Power Map, corrections | `admin_users.html` (`?tab=users|sources|activity|visitors|powermap|corrections`) |
+| Admin: structure editing | `admin.html` |
+| Upload Center (detect + hand off) | `upload.html`, `lib/mzo_upload_detect.js`, `mzo_upload_handoff.js` |
+| NSC upload | `nsc/upload.html` |
+| Stock upload | `stock/upload.html` |
+| Defective Meter upload | `consumer/defective_meter.html` (upload card) |
+| Shared tokens (CSS) | `puja-newspaper.css`, `tailwind_dist.css` (inline `<style>` on most pages) |
+
+## 4. Recipes
+
+### 4a. Add a report page
+
+1. Create `feature.html` (or `feature/index.html`). Copy the header, KPI and
+   filter pattern from `meter_utilization.html` or `pending_mc.html`.
+2. Include `<meta name="viewport" content="width=device-width, initial-scale=1">`.
+3. Include `mzo_data_hub.js` and `mzo_scope.js?v=N` (bump `N` if `mzo_scope.js` changed).
+4. Register the source URL in `DATASETS` (`mzo_data_hub.js`). Use a `CACHE_*_vN` key.
+5. Load: `await mzoDataHub.waitForDataset(KEY)` → `get(KEY)` → `MzoScope.filterRows`.
+6. Add a tile on `index.html` with `data-dataset="KEY"`.
+7. Add the path to `isNetworkFirstPath()` in `sw.js`; bump both cache strings.
+8. New folder → add to `vercel.json` `builds`.
+9. Check at 390px width and ~900px. See §6.
+
+### 4b. Change an existing page or shared JS/CSS
+
+1. Edit the file. If users must get it, bump `sw.js` `CACHE_NAME` **and**
+   `version.json` `cache` (same value), and set `version` + `message` in `version.json`.
+2. Run §7 checks.
+
+### 4c. Add or change an upload
+
+Uploads are the most fragile area. How it works now:
+
+- **Upload Center** (`upload.html`, home bar cloud button): the user adds CSV / Excel
+  files or connects a folder (desktop Chrome / Edge). `lib/mzo_upload_detect.js`
+  identifies the report from its header row and checks the uploader can read it.
+  The Upload Center never publishes.
+- **Handoff**: `mzo_upload_handoff.js` stores the file in IndexedDB and opens the
+  report's own uploader with `?handoff=1`. That page fills its file input; the user
+  taps its own Upload / Publish button. Publish code lives only in the uploader.
+- **Uploaders**: `nsc/upload.html`, `stock/upload.html`, and the upload card in
+  `consumer/defective_meter.html`. Permission is the server's `canUpload` from each
+  report's `/api/.../meta` (flags `nsc-upload-autho`, `stock-upload-autho`,
+  `defective-upload-autho`).
+- Other sources are still refreshed by Node scripts (`npm run sync:*`) or Apps Script
+  (`lib/*.gs`).
+
+Add a report to the Upload Center:
+
+1. Add an entry to `SOURCES` in `lib/mzo_upload_detect.js`: header groups that only
+   this report has, `page`, `metaUrl`, and `pickSheet()` copied from the uploader's
+   own sheet choice (or `csvFromHeaderRow: true` if the uploader takes CSV).
+2. In the uploader page, include `/mzo_upload_handoff.js` and, after permission is
+   known, call `MzoUploadHandoff.take(key)` + `fillInput(...)` (copy `nsc/upload.html`).
+3. Add a fixture and cases to `scripts/test_upload_detect.js`; make sure the new
+   headers do not also fully match another report.
+4. Add the uploader's server flag to `canUploadAnyReport()` in `index.html`.
+
+Testing uploads locally: the local server reads and writes the **live** data
+sources. Never press Upload / Publish in QA. Test up to the filled uploader page,
+and log POST/PUT requests to prove nothing was sent.
+
+Rules for any upload change:
+
+- Validate the file in the browser before posting (type, size, required headers).
+- Show a clear result: rows read, rows accepted, rows rejected, and the new
+  dataset version. Never a bare "Done".
+- After success, call `mzoDataHub.refresh(KEY)` so pages pick up the new version.
+- Never store uploaded dumps in git or in `data/`.
+
+### 4d. Add an admin setting or tab
+
+- Admin user flags live on the portal user row. After an admin changes a flag,
+  the user must sign in again (profile is cached in localStorage).
+- Keep admin actions in `admin_users.html` tabs. Do not create a new admin page
+  unless a whole new domain needs one.
+
+## 5. Offline rules
+
+- `sw.js` precaches only a short list of shell pages (`PRECACHE_ASSETS`). Any
+  other page is cached on its first visit.
+- Report **data** is not cached by the service worker. It lives in IndexedDB via
+  DataHub. A page works offline only if its dataset was synced at least once.
+- A page that calls Google Sheets directly (not via DataHub) has **no offline
+  copy**. Do not add new direct fetches.
+- `navigator.onLine === false` → show the saved data and a clear offline notice.
+  Do not show a blank page or a spinner that never ends.
+
+## 6. Mobile and UI consistency
+
+- Every page needs a viewport meta tag. Do not disable user zoom.
+- Sticky header on mobile: one compact row (about 42–48px). Filters open in an
+  overlay, not a stacked block.
+- Touch targets at least 44×44px for primary actions.
+- Tables: wrap in a horizontally scrollable container, sticky header row,
+  numeric columns right-aligned with tabular figures.
+- Status KPI cards: count and percent on one line, amount below.
+- Clicking a status KPI filters charts and table only, not other KPI totals.
+- Count-only KPIs and named-row KPIs are separate bands. Count-only cards never
+  open a names modal (Defective Meter is the reference).
+- Font: Inter or Outfit, matching the existing pages. Do not add new fonts.
+- Dark theme is the default look. Light-theme and Puja theme are opt-in.
+
+## 7. Checks before you report "done"
+
+Run from the repo root (install first with `npm install`):
+
+```
+npm run check:js                        # syntax, conflict markers, eval
+node scripts/check_precache.js          # precache paths exist
+node scripts/check_cache_version.js     # sw.js and version.json agree
+node scripts/smoke_pages.js             # key pages return 200 and parse
+npm test                                # security + parse + hub tests
+```
+
+Known local issue: `scripts/test_disconnection_sync_meta.js` fails on Windows
+because `chmod 0o555` does not make a folder read-only there. It is a test
+environment problem, not an app bug.
+
+Then open the page in a browser:
+
+- Start the server with `MZO_DEV_AUTH_BYPASS=1 npm run dev`
+  (local only, loopback requests, non-admin "Local Developer").
+- Check console errors and failed requests.
+- Check phone width (390px) and desktop (1280px).
+
+Note: a fresh browser profile hides the page until `auth.js` confirms the
+session, then shows it. The dev bypass user has no upload rights, so the Upload
+Center shows "Not allowed" for every report unless you test with a real user.
+
+## 8. Git and deploy
+
+Two GitHub remotes, one `main` commit:
+
+| Remote | URL | Role |
+|--------|-----|------|
+| `origin` | https://github.com/UtilityDD/mzo_report_pwa.git | Mirror / backup |
+| `smartlineman` | https://github.com/smartlinemanapp/mzo-reports.git | Source for Vercel |
+
+Add the second remote on a new machine:
+
+```
+git remote add smartlineman https://github.com/smartlinemanapp/mzo-reports.git
+```
+
+Ship a change:
+
+1. Commit on `main` (or a branch that is merged to `main`).
+2. `git push origin main` and `git push smartlineman main`.
+3. Vercel builds from `smartlineman`. Confirm on https://mzo-reports.vercel.app.
+
+Do not deploy to `mzo-report-pwa.vercel.app` (retired). Do not use the Vercel CLI
+without the Smart Lineman team scope. Do not commit `.env` or dataset dumps.
+
+## 9. Known issues (as of this version)
+
+These are real and not yet fixed. Check before assuming a page is correct.
+
+1. **First-run loader blocks the home screen.** "Preparing Data" covers the hub
+   until the version checks finish.
+2. **`/data/*` is blocked on the local server.** `server.js` returns 404 for
+   `/data/`, but `mzo_data_hub.js` and three pages fetch
+   `/data/costcenter.json`. Vercel may still serve it. Not yet verified on
+   production.
+3. **Forced update prompt blocks the screen.** With `force_update: true` in
+   `version.json` the full-screen prompt is used on purpose. Optional updates
+   (`false`) show a slim bottom banner.
+4. **Low contrast** on some KPI cards (dark text on dark card) in
+   Disconnection Tracker.
+5. **Weekly report header** shows "Invalid Date to Invalid Date".
+6. **No favicon.** `/favicon.ico` is 404; pages without an icon link log it in
+   the console. Harmless.
+7. **Always read `sw.js` and `version.json`** for the live cache and version
+   values; docs can lag.
+8. **SECURITY (open, deferred by owner 2026-12-12): readable plain-text PINs.**
+   The old Supabase project used as the built-in fallback in `server.js`
+   (`SUPABASE_FALLBACK_URL` / `SUPABASE_FALLBACK_ANON_KEY`) still has
+   `mzo_insight.portal_users` with most PINs in plain text, readable with that
+   public key, which is committed to git. Planned fix, each step with its own plan
+   and QA pass: (a) block anon reads of `pin` there with RLS, or clear the old PINs if
+   that project no longer serves login; (b) remove the fallback key from `server.js`
+   and rotate it; (c) ask users to change PINs that may match the old copy. Never
+   print PIN values or usernames when checking this; counts only.
+   Also: an older working copy of this project (shared as a zip on 2026-12-12)
+   contains `data/users.json` with every user's PIN in plain text. `/data` is
+   git-ignored, so it is not in GitHub, but copies of that folder must be kept
+   private or have `data/users.json` removed. The server only reads that file when
+   Supabase is unreachable; do not create it.
+9. **Local login uses the old project.** Without `.env` or
+   `data/supabase_config.json` (`insightUrl`, `insightKey`, `insightLive: true`),
+   local sign-in checks stale PINs and says "Invalid Username or PIN". That file is
+   git-ignored; never commit it.
+
+## 10. Writing style for changes
+
+- Keep changes small and in the file that owns the behaviour.
+- Put a one-line comment only where the reason is not obvious.
+- When you change behaviour others copy (a pattern, an API, a rule), update
+  DEVELOPER.md and this file in the same change.
+- Report what you ran and what passed or failed. Say plainly what you could not
+  verify (for example, production behaviour or a page you did not open).

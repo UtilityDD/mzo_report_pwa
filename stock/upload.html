@@ -109,6 +109,7 @@
   <script src="/stock/stock_client_pipeline.js"></script>
   <script src="/mzo_data_hub.js"></script>
   <script src="/lib/sheet_mirror_client.js?v=108"></script>
+  <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
     const metaBox = document.getElementById('metaBox');
     const msg = document.getElementById('msg');
@@ -354,7 +355,27 @@
         uploadBtn.textContent = 'Upload & Publish';
       }
     });
-    loadMeta().catch(e => showMsg(e.message, false));
+    // File handed over from the Upload Center (/upload.html). The user still taps Upload & Publish.
+    async function applyUploadHandoff() {
+      if (!window.MzoUploadHandoff || !MzoUploadHandoff.requested()) return;
+      const rec = await MzoUploadHandoff.take('stock');
+      try { history.replaceState(null, '', location.pathname); } catch (_) {}
+      if (fileInput.disabled) return; // not allowed: loadMeta() already said why
+      if (!rec) {
+        showMsg('The file from Upload Data was not found or is older than 30 minutes. Choose it here, or go back and open it again.', false);
+        return;
+      }
+      if (!MzoUploadHandoff.fillInput(fileInput, rec.file)) {
+        showMsg('Could not load the file from Upload Data. Choose it here instead.', false);
+        return;
+      }
+      if (rec.reportDate) reportDateInput.value = rec.reportDate;
+      showMsg('Ready: ' + rec.name + (rec.rows ? ' (' + Number(rec.rows).toLocaleString('en-IN') + ' rows)' : '') +
+        '. Check the date, then tap Upload & Publish.', true);
+      try { uploadBtn.focus(); } catch (_) {}
+    }
+
+    loadMeta().then(applyUploadHandoff).catch(e => showMsg(e.message, false));
   </script>
 </body>
 </html>

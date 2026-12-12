@@ -797,6 +797,7 @@
     </div>
     
     <script src="/mzo_data_hub.js?v=87"></script>
+    <script src="/mzo_upload_handoff.js?v=1"></script>
     <script src="/lib/sheet_mirror_client.js?v=108"></script>
     <script src="/lib/defective_meter_pipeline.js?v=84"></script>
     <script>
@@ -2350,6 +2351,23 @@ function renderConsumerWiseModalContent(cccCode, cccName, originalMetricType) {
             } catch (e) {
                 console.warn('defective meta', e);
                 applyUploadVisibility(localProfileAllowsUpload(), localProfileAllowsUpload());
+            }
+            // File handed over from the Upload Center (/upload.html). The user still taps Publish.
+            if (window.MzoUploadHandoff && MzoUploadHandoff.requested()) {
+                const rec = await MzoUploadHandoff.take('defective');
+                try { history.replaceState(null, '', location.pathname); } catch (_) {}
+                if (sheetMeta.canUpload) {
+                    showUploadPanel();
+                    const input = document.getElementById('defectiveFileInput');
+                    if (!rec) {
+                        setUploadMsg('The file from Upload Data was not found or is older than 30 minutes. Choose it here, or go back and open it again.', false);
+                    } else if (!MzoUploadHandoff.fillInput(input, rec.file)) {
+                        setUploadMsg('Could not load the file from Upload Data. Choose it here instead.', false);
+                    } else {
+                        setUploadMsg('Ready: ' + rec.name + (rec.rows ? ' (' + Number(rec.rows).toLocaleString('en-IN') + ' rows)' : '') + '. Tap Publish to upload.', true);
+                        try { if (btn) btn.focus(); } catch (_) {}
+                    }
+                }
             }
             if (btn) {
                 btn.addEventListener('click', async function (ev) {

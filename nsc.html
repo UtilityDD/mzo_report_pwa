@@ -303,8 +303,14 @@
     /* Custom 7-column grid for KPI cards */
     @media (min-width: 992px) {
       .row-cols-lg-7>* {
-        flex: 0 0 auto !important;
-        width: 14.2857142857% !important;
+        flex: 1 1 0 !important;
+        width: auto !important;
+        min-width: 0;
+      }
+      /* Eight cards across: keep each count on one line. */
+      .nsc-kpi-row.has-icds .kpi-card-count {
+        font-size: 1.45rem;
+        white-space: nowrap;
       }
     }
 
@@ -389,6 +395,10 @@
       border-top-color: #d00000;
     }
 
+    .kpi-card-icds.kpi-card-active::after {
+      border-top-color: #6b3a63;
+    }
+
     /* Hide connector on mobile; detail opens full-width below cards */
     @media (max-width: 768px) {
       .kpi-card-active::after {
@@ -464,13 +474,18 @@
       background: linear-gradient(180deg, #4c4580 0%, #37325f 100%);
     }
 
+    .kpi-card-icds {
+      background: linear-gradient(180deg, #7a4170 0%, #5a2d52 100%);
+    }
+
     .kpi-card-1,
     .kpi-card-2,
     .kpi-card-3,
     .kpi-card-4,
     .kpi-card-withheld,
     .kpi-card-5,
-    .kpi-card-6 {
+    .kpi-card-6,
+    .kpi-card-icds {
       color: var(--text-on-primary);
       position: relative;
     }
@@ -481,7 +496,8 @@
     .kpi-card-4 .card-body,
     .kpi-card-withheld .card-body,
     .kpi-card-5 .card-body,
-    .kpi-card-6 .card-body {
+    .kpi-card-6 .card-body,
+    .kpi-card-icds .card-body {
       min-height: 68px;
       display: flex;
       flex-direction: column;
@@ -982,6 +998,9 @@
       .nsc-kpi-row > :first-child {
         grid-column: 1 / -1;
       }
+      .nsc-kpi-row.has-icds > :first-child {
+        grid-column: auto;
+      }
       .nsc-kpi-row .card {
         margin-bottom: 0 !important;
         border-radius: 8px;
@@ -998,7 +1017,8 @@
       .kpi-card-4 .card-body,
       .kpi-card-withheld .card-body,
       .kpi-card-5 .card-body,
-      .kpi-card-6 .card-body {
+      .kpi-card-6 .card-body,
+      .kpi-card-icds .card-body {
         min-height: 0;
         padding: 8px 10px !important;
         text-align: left;
@@ -2163,7 +2183,7 @@
               <span id="initiallyWithheldCount">0</span>
               <span class="text-light" id="initiallyWithheldPercent" style="font-size: 0.75rem; font-weight: 500; opacity: 0.8;">(0%)</span>
             </h2>
-            <p class="kpi-card-label">Rescued from Withheld</p>
+            <p class="kpi-card-label">Was Withheld</p>
           </div>
         </div>
       </div>
@@ -2197,6 +2217,20 @@
             <i class="fas fa-plug kpi-card-icon"></i>
             <h2 class="kpi-card-count" id="commercial3ph">0</h2>
             <p class="kpi-card-label">Com 3-Ph</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ICDS (PROB_TYPE "New Connection(ICDS)"). Hidden until the data has PROB_TYPE. -->
+      <div class="col-4 d-none" id="icdsCol">
+        <div class="card kpi-card-icds" id="icdsCard" style="cursor:pointer;" title="New Connection (ICDS)">
+          <div class="card-body position-relative">
+            <i class="fas fa-child kpi-card-icon"></i>
+            <h2 class="kpi-card-count">
+              <span id="icdsCount">0</span>
+              <span class="text-light" id="icdsPercent" style="font-size: 0.75rem; font-weight: 500; opacity: 0.8;">(0%)</span>
+            </h2>
+            <p class="kpi-card-label">ICDS</p>
           </div>
         </div>
       </div>
@@ -3384,7 +3418,7 @@
       }
 
       // 2. Manage card-level spinners
-      const cardElements = ['totalPending', 'nonPole', 'pole', 'industrialPending', 'commercial3ph', 'initiallyWithheldCount', 'procedureBCount'];
+      const cardElements = ['totalPending', 'nonPole', 'pole', 'industrialPending', 'commercial3ph', 'initiallyWithheldCount', 'procedureBCount', 'icdsCount'];
       cardElements.forEach(id => {
         const el = document.getElementById(id);
         if (el && isLoading) {
@@ -3918,6 +3952,7 @@
       let commercial3ph = 0;
       let initiallyWithheld = 0;
       let procedureBCount = 0;
+      let icdsCount = 0;
 
       for (let i = 0; i < filteredData.length; i++) {
         const d = filteredData[i];
@@ -3934,6 +3969,7 @@
         const witheld = String(d.SCN_WITHELD_DATE || '').trim();
         if (witheld && witheld !== '0') initiallyWithheld++;
         if (String(d.APPLICANT_TYPE || '').trim() === 'Promoter/ Developer') procedureBCount++;
+        if (isIcdsRow(d)) icdsCount++;
       }
 
       document.getElementById('nonPole').textContent = nonPoleCases;
@@ -3945,6 +3981,16 @@
       const percentOfTotal = filteredData.length ? ((initiallyWithheld / filteredData.length) * 100).toFixed(1) : 0;
       document.getElementById('initiallyWithheldPercent').textContent = `(${percentOfTotal}%)`;
       document.getElementById('procedureBCount').textContent = procedureBCount;
+
+      // ICDS card shows only once the published data carries PROB_TYPE.
+      const showIcds = nscHasProbType();
+      const icdsCol = document.getElementById('icdsCol');
+      if (icdsCol) icdsCol.classList.toggle('d-none', !showIcds);
+      const kpiRow = document.querySelector('.nsc-kpi-row');
+      if (kpiRow) kpiRow.classList.toggle('has-icds', showIcds);
+      document.getElementById('icdsCount').textContent = icdsCount;
+      const icdsPct = filteredData.length ? ((icdsCount / filteredData.length) * 100).toFixed(1) : 0;
+      document.getElementById('icdsPercent').textContent = `(${icdsPct}%)`;
 
       // Update the performance ticker
       updatePerformanceTicker();
@@ -4013,11 +4059,25 @@
     const KPI_META = {
       nonpole: { label: 'Non-Pole', card: 'nonPoleCard' },
       pole: { label: 'Pole', card: 'poleCard' },
-      withheld: { label: 'Rescued from Withheld', card: 'initiallyWithheldCard' },
+      withheld: { label: 'Was Withheld', card: 'initiallyWithheldCard' },
       ind: { label: 'Ind', card: 'industrialPendingCard' },
       procb: { label: 'Proc-B', card: 'procedureBCard' },
-      com3: { label: 'Com 3-Ph', card: 'commercial3phCard' }
+      com3: { label: 'Com 3-Ph', card: 'commercial3phCard' },
+      icds: { label: 'ICDS', card: 'icdsCard' }
     };
+
+    // PROB_TYPE "New Connection(ICDS)"; spacing and case may vary between dumps.
+    function isIcdsRow(d) {
+      return /\bICDS\b/i.test(String((d && d.PROB_TYPE) || ''));
+    }
+
+    function nscHasProbType() {
+      const rows = Array.isArray(rawData) ? rawData : [];
+      for (let i = 0; i < rows.length && i < 50; i++) {
+        if (rows[i] && Object.prototype.hasOwnProperty.call(rows[i], 'PROB_TYPE')) return true;
+      }
+      return false;
+    }
 
     function nscScopeLevel() {
       try {
@@ -4067,6 +4127,7 @@
       }
       if (slice === 'ind') return String(d._class || d.CONN_CLASS || '').trim().toUpperCase() === 'I';
       if (slice === 'procb') return String(d.APPLICANT_TYPE || '').trim() === 'Promoter/ Developer';
+      if (slice === 'icds') return isIcdsRow(d);
       if (slice === 'com3') {
         const conn = String(d._class || d.CONN_CLASS || '').trim().toUpperCase();
         return conn === 'C' && String(d.APPLIED_PHASE || '').trim().toUpperCase() === 'III';
@@ -4475,7 +4536,8 @@
         ['initiallyWithheldCard', 'withheld'],
         ['industrialPendingCard', 'ind'],
         ['procedureBCard', 'procb'],
-        ['commercial3phCard', 'com3']
+        ['commercial3phCard', 'com3'],
+        ['icdsCard', 'icds']
       ];
       cards.forEach(([id, slice]) => {
         const el = document.getElementById(id);

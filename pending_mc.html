@@ -839,6 +839,23 @@
     }
 
   </style>
+  <link rel="stylesheet" href="/mzo_ui.css?v=1">
+  <style>
+    /* Shared look (mzo_ui.css) on this page. */
+    body { background: var(--mzo-bg); color: var(--mzo-text); font-family: var(--mzo-font); }
+    .section-title { font-size: var(--mzo-fs-lg); font-weight: 600; margin: 24px 0 10px; color: var(--mzo-text); }
+    .nav-tabs-custom { border-bottom: 1px solid var(--mzo-line); gap: 4px; margin-bottom: 12px; }
+    .nav-tabs-custom .nav-link { min-height: var(--mzo-tap); display: inline-flex; align-items: center; padding: 0 14px; color: var(--mzo-text-2); }
+    .nav-tabs-custom .nav-link.active { color: var(--mzo-brand); }
+    .nav-tabs-custom .nav-link.active::after { bottom: -1px; background: var(--mzo-brand); }
+    .mc-filter-toggle, .mc-filter-done { min-width: var(--mzo-tap); min-height: var(--mzo-tap); }
+    .delay-hot, .mzo-table td.delay-hot { color: var(--mzo-warn); font-weight: 700; }
+    .mzo-table td.label-cell { font-weight: 600; overflow-wrap: anywhere; }
+    @media (max-width: 575.98px) {
+      .nav-tabs-custom .nav-link { padding: 0 12px; font-size: var(--mzo-fs-sm); }
+      .section-title { font-size: var(--mzo-fs-md); margin: 14px 0 8px; }
+    }
+  </style>
 </head>
 
 <body>
@@ -1210,10 +1227,10 @@
 
       const share = (n) => total ? Math.round((n / total) * 100) : 0;
       const cards = [
-        { label: 'Pending', val: total, id: 'Total', icon: 'bx-layer', trend: 'In this filter', color: 'total-card' },
-        { label: 'Within 30 days', val: withinMonth, id: 'WithinMonth', icon: 'bx-calendar-check', trend: share(withinMonth) + '% of pending', color: 'month-card' },
-        { label: 'Over 90 days', val: delayed, id: 'Delayed', icon: 'bx-error-alt', trend: share(delayed) + '% of pending', color: 'delayed-card' },
-        { label: 'Industrial', val: industrial, id: 'Industrial', icon: 'bx-factory', trend: share(industrial) + '% of pending', color: 'delayed-card', style: 'background: #eff6ff; border-color: #dbeafe; color: #1e40af;' }
+        { label: 'Pending', val: total, id: 'Total', pct: '', note: 'In this filter', tone: 'brand' },
+        { label: 'Within 30 days', val: withinMonth, id: 'WithinMonth', pct: share(withinMonth) + '%', note: 'Installed in the last 30 days', tone: 'ok' },
+        { label: 'Over 90 days', val: delayed, id: 'Delayed', pct: share(delayed) + '%', note: 'Needs follow-up', tone: 'bad' },
+        { label: 'Industrial', val: industrial, id: 'Industrial', pct: share(industrial) + '%', note: 'Class I', tone: 'info' }
       ];
       const lead = document.getElementById('mcLead');
       if (lead) {
@@ -1224,16 +1241,13 @@
 
       document.getElementById('cardsContainer').innerHTML = cards.map(c => `
         <div class="col-6 col-lg-3">
-          <div class="stats-card glass-panel ${c.color} ${filters.kpiFilter === c.id ? 'active-kpi' : ''}" style="${c.style || ''}" onclick="toggleKpiFilter('${c.id}')">
-            <i class='bx ${c.icon} card-icon-bg'></i>
-            <div>
-              <p class="card-title">${c.label}</p>
-              <h3 class="card-value">${c.val.toLocaleString()}</h3>
+          <div class="mzo-kpi mzo-kpi--${c.tone} ${filters.kpiFilter === c.id ? 'is-active' : ''}" role="button" tabindex="0" aria-pressed="${filters.kpiFilter === c.id}" onclick="toggleKpiFilter('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleKpiFilter('${c.id}')}">
+            <p class="mzo-kpi-label">${c.label}</p>
+            <div class="mzo-kpi-row">
+              <h3 class="mzo-kpi-value">${c.val.toLocaleString()}</h3>
+              ${c.pct ? `<span class="mzo-kpi-pct">${c.pct}</span>` : ''}
             </div>
-            <div class="card-trend">
-              <i class='bx ${c.id === 'Delayed' ? 'bx-trending-up' : 'bx-info-circle'}'></i>
-              <span>${c.trend}</span>
-            </div>
+            <p class="mzo-kpi-note">${c.note}</p>
           </div>
         </div>
       `).join('');
@@ -1359,9 +1373,9 @@
       });
       const container = document.getElementById('consumerTable');
       container.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center p-3 border-bottom bg-light">
-          <span class="fw-bold small text-secondary">CHRONOLOGICAL CONSUMER LIST</span>
-          <button class="btn-download" onclick="downloadCSV(window.currentConsumerData, 'consumer_wise_pending.csv')">
+        <div class="mzo-card-head">
+          <span>Consumers, oldest installation first</span>
+          <button class="mzo-btn" onclick="downloadCSV(window.currentConsumerData, 'consumer_wise_pending.csv')" aria-label="Download consumer list as CSV">
             <i class='bx bx-download'></i> CSV
           </button>
         </div>
@@ -1398,29 +1412,31 @@
 
       const container = document.getElementById(containerId);
       container.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center p-3 border-bottom bg-light">
-          <span class="fw-bold small text-secondary">${label}</span>
-          <button class="btn-download" onclick="exportSummary('${label}')">
+        <div class="mzo-card-head">
+          <span>${label}</span>
+          <button class="mzo-btn" onclick="exportSummary('${label}')" aria-label="Download ${label} table as CSV">
             <i class='bx bx-download'></i> CSV
           </button>
         </div>
-        <table class="custom-table">
+        <div class="mzo-table-wrap">
+        <table class="custom-table mzo-table">
           <thead>
-            <tr><th>${label}</th><th>Pending</th><th>≤30d</th><th>≥90d</th><th>Industrial</th><th>%</th></tr>
+            <tr><th>${label}</th><th class="num">Pending</th><th class="num">≤30d</th><th class="num">≥90d</th><th class="num">Industrial</th><th class="num">%</th></tr>
           </thead>
           <tbody>
             ${sorted.map(([val, bucket]) => `
               <tr class="drill-row" onclick="showConsumerListModal('${label}: ${esc(val)}', getFilteredData(false).filter(r => (r['${key}'] || 'Unknown') === '${esc(val)}'))">
-                <td><span class="fw-bold" style="font-size: 13px;">${val}</span></td>
-                <td>${bucket.count.toLocaleString()}</td>
-                <td>${bucket.within.toLocaleString()}</td>
-                <td class="${bucket.delayed ? 'delay-hot' : ''}">${bucket.delayed.toLocaleString()}</td>
-                <td>${bucket.industrial.toLocaleString()}</td>
-                <td><span class="text-secondary small">${(bucket.count / total * 100).toFixed(1)}%</span></td>
+                <td class="label-cell">${val}</td>
+                <td class="num">${bucket.count.toLocaleString()}</td>
+                <td class="num">${bucket.within.toLocaleString()}</td>
+                <td class="num ${bucket.delayed ? 'delay-hot' : ''}">${bucket.delayed.toLocaleString()}</td>
+                <td class="num">${bucket.industrial.toLocaleString()}</td>
+                <td class="num">${(bucket.count / total * 100).toFixed(1)}%</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
+        </div>
       `;
     }
 

@@ -16,7 +16,7 @@
     'COLL_DATE', 'WO_ISSUED', 'WON', 'WO_CREATION_DATE', 'AGENCY_NAME', 'METER_NUMBER',
     'SCN_STATUS', 'SCN_WITHELD_DATE', 'SCN_WITHELD_REASON', 'IS_DUARE_SARKAR', 'DS_NUMBER',
     'DS_FORM_DATE', 'IS_PORTAL_APPL', 'REGION', 'TODAY', 'DelayInWO', 'DelayInSC',
-    'DelayInQtn', 'DelayRange', 'DelaySerial', 'PoleNonPole'
+    'DelayInQtn', 'DelayRange', 'DelaySerial', 'PoleNonPole', 'PROB_TYPE'
   ];
 
   /** Withheld dashboard columns only — smaller Sheet / CSV than the full NSC dump. */
@@ -76,7 +76,9 @@
     CCC: 'SUPP_OFF', 'CCC NAME': 'SUPP_OFF', 'CCC CODE': 'CCC_CODE',
     REGION_NAME: 'REG', 'SCN STATUS': 'SCN_STATUS', STATUS: 'SCN_STATUS',
     SCN_WITHHELD_DATE: 'SCN_WITHELD_DATE', 'SCN WITHHELD DATE': 'SCN_WITHELD_DATE',
-    SCN_WITHHELD_REASON: 'SCN_WITHELD_REASON', 'SCN WITHHELD REASON': 'SCN_WITHELD_REASON'
+    SCN_WITHHELD_REASON: 'SCN_WITHELD_REASON', 'SCN WITHHELD REASON': 'SCN_WITHELD_REASON',
+    PROB_TYPE: 'PROB_TYPE', 'PROB TYPE': 'PROB_TYPE', PROBTYPE: 'PROB_TYPE',
+    PROBLEM_TYPE: 'PROB_TYPE', 'PROBLEM TYPE': 'PROB_TYPE'
   };
 
   function excelSerialToDate(serial) {
@@ -337,7 +339,8 @@
         DelayInQtn: delayQtn,
         DelayRange: bucket.DelayRange,
         DelaySerial: bucket.DelaySerial,
-        PoleNonPole: poleNonPole
+        PoleNonPole: poleNonPole,
+        PROB_TYPE: cellStr(raw.PROB_TYPE)
       };
 
       if (NSC_PUBLISH_STATUSES.has(statusKey) || withheldStatusKey(statusKey)) {
