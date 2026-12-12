@@ -112,6 +112,9 @@
             '#mzo-error-card .mzo-saved{margin:0 0 12px;color:#e5e7eb;font-size:14px}',
             '#mzo-error-bar{position:fixed;z-index:2147482800;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:520px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:#131b2e;color:#f8fafc;box-shadow:0 12px 32px rgba(0,0,0,.35);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}',
             '#mzo-error-bar p{margin:0;flex:1;font-size:15px;font-weight:650}',
+            '#mzo-connection-bar{position:fixed;z-index:2147482900;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top,0px));max-width:420px;margin:0 auto;padding:10px 12px;border-radius:12px;color:#f8fafc;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;font-weight:650;text-align:center;box-shadow:0 10px 28px rgba(0,0,0,.30)}',
+            '#mzo-connection-bar.is-offline{background:#9a3412}',
+            '#mzo-connection-bar.is-online{background:#047857}',
             '.mzo-actions{display:flex;gap:10px;flex-wrap:wrap}',
             '.mzo-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:0;border-radius:12px;background:rgba(255,255,255,.08);color:#e5e7eb;font:inherit;font-size:16px;font-weight:600;text-decoration:none;cursor:pointer}',
             '.mzo-btn-primary{background:#4f46e5;color:#fff}',
@@ -262,6 +265,40 @@
                 }
             });
             (doc.body || doc.documentElement).appendChild(bar);
+        });
+    }
+
+    function connectionBar() {
+        var doc;
+        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        if (!doc) return null;
+        ensureStyle(doc);
+        var bar = doc.getElementById('mzo-connection-bar');
+        if (!bar) {
+            bar = doc.createElement('div');
+            bar.id = 'mzo-connection-bar';
+            bar.setAttribute('role', 'status');
+            bar.setAttribute('aria-live', 'polite');
+            (doc.body || doc.documentElement).appendChild(bar);
+        }
+        return bar;
+    }
+
+    function showConnectionState(online) {
+        var doc;
+        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        if (!doc) return;
+        ensureStyle(doc);
+        whenReady(doc, function () {
+            var bar = connectionBar();
+            if (!bar) return;
+            bar.className = online ? 'is-online' : 'is-offline';
+            bar.textContent = online ? 'Back online' : 'Offline — showing saved data';
+            if (online) {
+                window.setTimeout(function () {
+                    if (bar.className === 'is-online' && bar.parentNode) bar.parentNode.removeChild(bar);
+                }, 2600);
+            }
         });
     }
 
@@ -456,6 +493,9 @@
             showErrorBar();
         });
         window.addEventListener('mzo-data-error', onDataError);
+        window.addEventListener('offline', function () { showConnectionState(false); });
+        window.addEventListener('online', function () { showConnectionState(true); });
+        if (navigator.onLine === false) showConnectionState(false);
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchSession);
         else watchSession();
     }

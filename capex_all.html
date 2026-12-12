@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-mzo-ui>
 
 <head>
   <meta charset="UTF-8">
@@ -1375,9 +1375,6 @@
 
         // Load data from the CSV file
         async function loadData() {
-            const vendorMapUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTZPn6CB_cHTFVb8S5vpvaBnczj63fYMTI0RVEdMzVcQ8O6XQi5iwTbMp2xa5vsL6zHGWxezWUSehrN/pub?gid=1818971964&single=true&output=csv';
-            const costCenterMapUrl = '/data/costcenter.json'; // New
-
             function parseVendorRows(data) {
                 if (typeof data === 'string') {
                     data = Papa.parse(data.trim(), { header: true, skipEmptyLines: true }).data;
@@ -1385,18 +1382,19 @@
                 return Array.isArray(data) ? data : [];
             }
 
+            async function getDataset(key, label) {
+                const result = await mzoDataHub.waitForDataset(key);
+                if (result === false) throw new Error('Could not load ' + label + ' from DataHub.');
+                const data = await mzoDataHub.get(key);
+                if (data == null || data === '') throw new Error('DataHub returned no data for ' + label + '.');
+                return data;
+            }
+
             try {
                 // 1. Load Vendor Mapping
                 showLoading("Loading vendor map...");
-                let vendorData;
-                if (await mzoDataHub.isCached('CACHE_VENDORS')) {
-                    console.log("DataHub: Loading Vendor Map from cache.");
-                    vendorData = parseVendorRows(await mzoDataHub.get('CACHE_VENDORS'));
-                } else {
-                    console.log("DataHub: Vendor Map cache miss, fetching from network.");
-                    const vendorResponse = await fetch(vendorMapUrl);
-                    vendorData = parseVendorRows(await vendorResponse.text());
-                }
+                const vendorData = parseVendorRows(await getDataset('CACHE_VENDORS', 'Vendor Map'));
+                if (!vendorData.length) throw new Error('Vendor Map contains no rows.');
 
                 vendorNameMap = {};
                 vendorData.forEach(item => {
@@ -1407,14 +1405,9 @@
 
                 // 2. Load Cost Center Mapping
                 showLoading("Loading cost center mapping...");
-                let costCenterData;
-                if (await mzoDataHub.isCached('CACHE_COSTCENTER')) {
-                    console.log("DataHub: Loading Cost Center Map from cache.");
-                    costCenterData = await mzoDataHub.get('CACHE_COSTCENTER');
-                } else {
-                    console.log("DataHub: Cost Center Map cache miss, fetching from network.");
-                    const costCenterResponse = await fetch(costCenterMapUrl);
-                    costCenterData = await costCenterResponse.json();
+                const costCenterData = await getDataset('CACHE_COSTCENTER', 'Cost Center Map');
+                if (!Array.isArray(costCenterData) || !costCenterData.length) {
+                    throw new Error('Cost Center Map is empty or invalid.');
                 }
 
                 costCenterMap = {};
@@ -1435,34 +1428,14 @@
 
                 // 3. Load Main Data
                 showLoading("Loading main data...");
-                let rawData;
-                if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub._peek === 'function') {
-                    rawData = await mzoDataHub._peek('CACHE_CAPEX');
-                    if (!rawData) {
-                        await mzoDataHub.waitForDataset('CACHE_CAPEX');
-                        rawData = await mzoDataHub._peek('CACHE_CAPEX');
-                    } else {
-                        mzoDataHub.waitForDataset('CACHE_CAPEX').then(async function (result) {
-                            if (result === 'updated') {
-                                try { window.location.reload(); } catch (_) {}
-                            }
-                        }).catch(function () {});
-                    }
-                    if (typeof rawData === 'string') {
-                        const parsed = Papa.parse(rawData.trim(), {
-                            header: true,
-                            skipEmptyLines: true
-                        });
-                        rawData = parsed.data;
-                    }
+                let rawData = await getDataset('CACHE_CAPEX', 'Capex Sheet');
+                if (typeof rawData === 'string') {
+                    rawData = Papa.parse(rawData.trim(), { header: true, skipEmptyLines: true }).data;
                 }
-                if (!rawData) {
-                    const capexUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQI2neSVbvMR4fF910Q0AWUcq02leP-sob8q4f9goT46hgLutCpxCjSL6y6X3s2vYBJRNN7WrFCjE0R/pub?gid=439685010&single=true&output=csv';
-                    const text = (window.MzoErrors && MzoErrors.fetchText)
-                        ? await MzoErrors.fetchText(capexUrl, { timeoutMs: 60000 })
-                        : await (await fetch(capexUrl)).text();
-                    if (window.MzoErrors && MzoErrors.sheetProblem(text)) throw new Error('bad sheet');
-                    rawData = Papa.parse(text.trim(), { header: true, skipEmptyLines: true }).data;
+                if (!Array.isArray(rawData) || !rawData.length) throw new Error('Capex Sheet is empty or invalid.');
+                const requiredColumns = ['Reporting Date', 'Cost Centre', 'Net Balance Value'];
+                if (!requiredColumns.every(column => Object.prototype.hasOwnProperty.call(rawData[0], column))) {
+                    throw new Error('Capex Sheet is missing required columns.');
                 }
 
                 allData = cleanData(rawData, costCenterMap);

@@ -1,4 +1,4 @@
-# Handoff: UI/UX overhaul (state at v2.71.1, commit 544d51a, 2026-12-12)
+# Handoff: UI/UX overhaul (updated through v2.71.11, 2026-12-12)
 
 For the next agent continuing the report-page UI overhaul. Read `AGENTS.md` first
 (sections 2, 6, 7), then this file. Nothing here overrides AGENTS.md.
@@ -38,6 +38,68 @@ Colour means one thing: ok = fine, warn = watch, bad = act now, brand = clickabl
 directly), withheld, consumer/defective_meter, bharatnet, jjm, pmsgy, solar, wridd,
 manpower (PIN screen only checked: dashboard behind the PIN still needs a look in dark),
 media_news, important_sheets, prt-oil/index.
+
+**Switched on and browser-smoke checked (2026-12-12, v327):** meter_utilization,
+pending_load_extension, capex_all, advance_onm, advance_division, collection,
+remosd5000, rem/defaulters, theft_assessment, consumer/consumer, nsc/kpi,
+historical_nsc, icds, dd/dd_visit, dd/upcomingDD, docket, docket/kpi, cmo,
+executive_briefing, performance_index, weekly, dtr/index, dtr/load, feeder_outage,
+smart_meter/dashboard, stock/index, si-works/si, safety_inspection, accident/accident,
+power_map/map, power_map/nh_sh_crossings, Upkeeping/index.
+All 32 returned HTTP 200 at desktop and phone widths in light and dark, and no
+new whole-page horizontal overflow was found. Formal contrast and old-vs-new
+number/screenshot QA still needs the dedicated browser comparison pass.
+
+**Shared UX improvements (2026-12-12, v328):** offline/online status banners,
+sticky first table columns, stronger keyboard focus, 44px shared control sizing,
+and reduced-motion support. Optional app-update prompts now receive focus and
+announce as live notices.
+
+**Home summary data loading (2026-12-12, v329–v330):** uncached Pending Master
+Card, Defective Meter and Docket Calls summary datasets load in the background
+on all screen sizes. Other uncached datasets remain desktop-only. An online
+event retries failed or skipped summary loads.
+
+**Docket Calls usability (2026-12-12, v330):** office filters are a compact
+Region → Division → CCC flow using only locations present in the signed-in
+scope; the page shows active docket/consumer totals, selectable region
+summaries, keyboard-operable problem cards and docket rows, and phone-friendly
+detail sheets. Docket data also loads in the mobile home-summary background
+sync.
+
+**Desktop home shell (2026-12-12, v331):** the Home top bar now matches the
+report-view bar; the left navigation footer shows the signed-in user and office,
+with persistent theme and sign-out controls. Removed GridMind from the sidebar.
+
+**Desktop search and home cards (v332):** Search in the left navigation opens an
+accessible overlay over Home or an open report, with keyboard, backdrop and close
+button dismissal. Selecting a result clears the query and returns focus. On
+smaller screens, the search bar returns to its original home-page position.
+Home summary cards use shorter text labels and meaningful status colors. Zone
+comparisons use trophy and warning icons instead of “Best” and “Worst” labels;
+the card's accessible name and icon tooltips preserve those meanings.
+
+**Capex data loading (v333):** the published CAPEX sheet, vendor map, and small
+cost-center lookup now load through DataHub. CAPEX participates in the initial
+app sync, and the lookup is served from `/costcenter.json` rather than the
+blocked/untracked `/data/costcenter.json` path.
+
+**Homepage loss trend (v334):** the desktop AT&C and T&D chart now plots the
+full available month range for the selected office instead of limiting it to
+the latest 13 months. Axis labels skip as needed, and value labels focus on
+current/comparison points to keep the longer timeline readable.
+
+**Homepage KPI loading (v335):** the five “At a glance” source caches are read
+in parallel without waiting for active network revalidation. Missing datasets
+preload concurrently, and the cards refresh as each source becomes available.
+
+**ICDS work-status views (v336):** ICDS now has Overview, Connection &
+Application, Pole Work & Wiring, Metering, and Follow-up tabs. Overview has
+Region-wise, Division-wise, and CCC-wise summary views. Pending CCC mapping is
+a single emphasized KPI that opens the unmapped worklist. Source fields are
+retained for search and follow-up, and unclear pole/status entries remain
+reviewable rather than being counted as complete. Worklists are paged and
+office scope remains login-derived.
 
 **Fix-up block written but switched OFF (not verified) — 32 pages.** Helper agents were
 stopped before finishing QA, so `data-mzo-ui` was removed from their `<html>` tag. They

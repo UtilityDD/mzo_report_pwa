@@ -39,6 +39,7 @@
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', force ? 'true' : 'false');
     overlay.setAttribute('aria-label', 'New version available');
+    overlay.setAttribute('aria-live', 'polite');
     // Optional updates: a slim bottom banner that does not dim or block the page.
     // Forced updates (force_update: true) keep the full blocking prompt.
     if (!force) overlay.className = 'mzo-update-soft';
@@ -77,6 +78,8 @@
       });
     }
     (document.body || document.documentElement).appendChild(overlay);
+    var reloadButton = overlay.querySelector('#mzo-app-update-reload');
+    if (reloadButton) reloadButton.focus();
   }
 
   function reloadNow() {

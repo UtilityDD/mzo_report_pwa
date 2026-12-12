@@ -86,7 +86,8 @@
 // v335: home KPI cards render saved data immediately and preload missing sources together
 // v337: PM Surya Ghar loan applicants summarize by office and bank before consumer drill-down
 // v338: admin CMO raw-register uploader preserves formula and header rows
-const CACHE_NAME = 'mzo-reports-cache-v338';
+// v339: release pending desktop shell, search, report and data updates
+const CACHE_NAME = 'mzo-reports-cache-v339';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -211,6 +212,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/withheld.html' ||
     pathname === '/historical_nsc.html' ||
     pathname === '/pending_load_extension.html' ||
+    pathname === '/docket.html' ||
     pathname === '/index.html' ||
     pathname === '/sheet_links.html' ||
     pathname === '/sheet_open.html' ||

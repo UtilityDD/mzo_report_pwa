@@ -54,11 +54,11 @@
   var uiLink = document.querySelector('link[href*="mzo_ui.css"]');
   if (!uiLink) {
     if (document.readyState === 'loading') {
-      document.write('<link rel="stylesheet" href="/mzo_ui.css?v=2" data-mzo-ui-css>');
+      document.write('<link rel="stylesheet" href="/mzo_ui.css?v=3" data-mzo-ui-css>');
     } else {
       uiLink = document.createElement('link');
       uiLink.rel = 'stylesheet';
-      uiLink.href = '/mzo_ui.css?v=2';
+      uiLink.href = '/mzo_ui.css?v=3';
       uiLink.setAttribute('data-mzo-ui-css', '');
       document.head.appendChild(uiLink);
     }

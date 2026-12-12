@@ -58,8 +58,10 @@
     .crumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
     .crumbs:empty { display: none; }
     .crumbs button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 2px 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-    .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-    .pills button { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .loan-drill-link { border: 0; background: transparent; color: var(--primary); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+    .loan-drill-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .pills { display: flex; flex-wrap: nowrap; gap: 6px; margin-bottom: 8px; overflow-x: auto; scrollbar-width: thin; }
+    .pills button { flex: 0 0 auto; min-height: 42px; border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
     .pills button.active { background: var(--primary); color: #fff; border-color: var(--primary); }
     .pills button[hidden] { display: none; }
     .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
@@ -108,6 +110,7 @@
     .hot { color: #b91c1c; font-weight: 700; }
     .muted { color: var(--muted); }
     .scroll { max-height: 70vh; overflow: auto; -webkit-overflow-scrolling: touch; }
+    .consumer-list [data-column="mobile"] { min-width: 8rem; white-space: nowrap; }
     .detail { position: fixed; inset: 0; z-index: 2100; background: rgba(15,23,42,.4); display: flex; align-items: flex-end; justify-content: center; padding: 12px 0 calc(16px + env(safe-area-inset-bottom, 0px)); }
     .detail[hidden] { display: none !important; }
     .detail-card { width: min(520px, 100%); max-height: calc(100dvh - 48px - env(safe-area-inset-bottom, 0px)); overflow: auto; background: #fff; border-radius: 16px 16px 0 0; padding: 12px 14px 16px; }
@@ -132,7 +135,7 @@
       .kpis { grid-template-columns: 1fr 1fr; }
       .wrap { padding: 8px 8px 72px; }
       .panel { padding: 6px; }
-      .pills button { padding: 4px 8px; font-size: 12px; }
+      .pills button { min-height: 44px; padding: 4px 8px; font-size: 12px; }
       .excel-btn { height: 26px; padding: 0 7px; }
       th, td { padding: 3px 4px; font-size: 11px; line-height: 1.15; }
       .wide-col { display: none; }
@@ -211,13 +214,16 @@
     <div class="kpis" id="kpis"></div>
     <h2 class="section-title">Detailed Analysis <button type="button" id="kpiFilterBadge" class="filter-badge" hidden></button></h2>
     <div id="analysisBreadcrumb" class="crumbs"></div>
-    <div class="pills" id="pills">
-      <button type="button" data-analysis="region">Region</button>
-      <button type="button" data-analysis="division">Division</button>
-      <button type="button" data-analysis="ccc">CCC</button>
-      <button type="button" data-analysis="vendor">Vendor</button>
-      <button type="button" data-analysis="stage">Stage</button>
-      <button type="button" data-analysis="applications">Consumer wise</button>
+    <div class="pills" id="pills" role="tablist" aria-label="Detailed analysis">
+      <button type="button" id="analysis-tab-region" role="tab" aria-controls="analysisTable" aria-selected="true" tabindex="0" data-analysis="region">Region</button>
+      <button type="button" id="analysis-tab-division" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="division">Division</button>
+      <button type="button" id="analysis-tab-ccc" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="ccc">CCC</button>
+      <button type="button" id="analysis-tab-vendor" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="vendor">Vendor</button>
+      <button type="button" id="analysis-tab-stage" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="stage">Stage</button>
+      <button type="button" id="analysis-tab-loanApplications" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="loanApplications">Loan applicants</button>
+      <button type="button" id="analysis-tab-loanProcessing" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="loanProcessing">Loan processing</button>
+      <button type="button" id="analysis-tab-disbursement" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="disbursement">Disbursement</button>
+      <button type="button" id="analysis-tab-applications" role="tab" aria-controls="analysisTable" aria-selected="false" tabindex="-1" data-analysis="applications">Consumer wise</button>
     </div>
     <section class="panel">
       <div class="table-tools">
@@ -226,7 +232,7 @@
           <span>Excel</span>
         </button>
       </div>
-      <div id="analysisTable"></div>
+      <div id="analysisTable" role="tabpanel" aria-labelledby="analysis-tab-region" tabindex="0"></div>
     </section>
     <div class="detail" id="consumerDetail" hidden>
       <div class="detail-card">
@@ -249,8 +255,12 @@
     let analysisTab = 'region';
     let analysisJump = true;
     let stageDrill = '';
+    let loanDrill = null;
     let consumerByAppl = {};
-    const tabSort = { region: null, division: null, ccc: null, vendor: null, stage: null, applications: null };
+    const tabSort = {
+      region: null, division: null, ccc: null, vendor: null, stage: null,
+      loanApplications: null, loanProcessing: null, disbursement: null, applications: null
+    };
 
     function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function parseCsv(text) {
@@ -401,6 +411,23 @@
           subsidyRedeemed: mark.subsidyRedeemed,
           subsidyDisbursed: mark.subsidyDisbursed,
           connected: mark.connected,
+          loanAvailed: pick(row, ['Loan Availed or Not']),
+          loanAppNo: pick(row, ['Loan Application Number']),
+          loanAppDate: pick(row, ['Loan Application Date']),
+          loanBank: pick(row, ['Loan Processing Bank Name']),
+          loanAppStatus: pick(row, ['Loan Application Status']),
+          loanCurrentStatus: pick(row, ['Current Status of Loan']),
+          processingFees: pick(row, ['Processing Fees (INR)']),
+          subsidyStatus: pick(row, ['Subsidy Stage Status']),
+          subsidyReleaseDate: pick(row, ['Subsidy Release Date']),
+          subsidyConsumerAmount: pick(row, ['Subsidy Amount Released to Consumer Account']),
+          subsidyLoanAmount: pick(row, ['Subsidy Amount Released to Loan Account']),
+          tranche1To: pick(row, ['Tranche 1 Disbursed to']),
+          tranche1Date: pick(row, ['Disbursement Tranche 1 Date']),
+          tranche1Amount: pick(row, ['Disbursement Tranche 1 Amount (INR)']),
+          tranche2To: pick(row, ['Tranche 2 Disbursed to']),
+          tranche2Date: pick(row, ['Disbursement Tranche 2 Date']),
+          tranche2Amount: pick(row, ['Disbursement Tranche 2 Amount (INR)']),
           REGION: office.region,
           DIVISION: office.division,
           'CCC NAME': office.ccc,
@@ -408,7 +435,13 @@
           DIVISION_NORM: office.division,
           CCC_NORM: office.ccc
         };
-        rec._search = [rec.appl, rec.name, rec.consumerId, rec.mobile, rec.vendor, rec.stage, rec.sub, rec.CCC_NORM, rec.DIVISION_NORM, rec.category].join(' ').toLowerCase();
+        rec._search = [
+          rec.appl, rec.name, rec.consumerId, rec.mobile, rec.vendor, rec.stage, rec.sub, rec.CCC_NORM,
+          rec.DIVISION_NORM, rec.category, rec.loanAvailed, rec.loanAppNo, rec.loanAppDate, rec.loanBank, rec.loanAppStatus,
+          rec.loanCurrentStatus, rec.processingFees, rec.subsidyStatus, rec.subsidyReleaseDate,
+          rec.subsidyConsumerAmount, rec.subsidyLoanAmount, rec.tranche1To, rec.tranche1Date,
+          rec.tranche1Amount, rec.tranche2To, rec.tranche2Date, rec.tranche2Amount
+        ].join(' ').toLowerCase();
         return rec;
       }).filter((r) => r.appl);
     }
@@ -565,6 +598,24 @@
       if (key === 'stage') return row.stage;
       if (key === 'kw') return row.kw;
       if (key === 'net') return row.net;
+      if (key === 'application') return row.appl;
+      if (key === 'loanAvailed') return row.loanAvailed;
+      if (key === 'loanAppNo') return row.loanAppNo;
+      if (key === 'loanAppDate') return row.loanAppDate;
+      if (key === 'loanBank') return row.loanBank;
+      if (key === 'loanAppStatus') return row.loanAppStatus;
+      if (key === 'loanCurrentStatus') return row.loanCurrentStatus;
+      if (key === 'processingFees') return row.processingFees;
+      if (key === 'subsidyStatus') return row.subsidyStatus;
+      if (key === 'subsidyReleaseDate') return row.subsidyReleaseDate;
+      if (key === 'subsidyConsumerAmount') return row.subsidyConsumerAmount;
+      if (key === 'subsidyLoanAmount') return row.subsidyLoanAmount;
+      if (key === 'tranche1To') return row.tranche1To;
+      if (key === 'tranche1Date') return row.tranche1Date;
+      if (key === 'tranche1Amount') return row.tranche1Amount;
+      if (key === 'tranche2To') return row.tranche2To;
+      if (key === 'tranche2Date') return row.tranche2Date;
+      if (key === 'tranche2Amount') return row.tranche2Amount;
       return row[key];
     }
     function sortConsumerRows(rows, spec) {
@@ -755,7 +806,215 @@ function visibleOfficeTabs() {
         sortTh(spec, 'net', 'date', 'Net metering', 'wide-col');
       return '<div class="scroll"><table class="consumer-list"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
     }
-    const EXCEL_TAB = { region: 'Region', division: 'Division', ccc: 'CCC', vendor: 'Vendor', stage: 'Stage', applications: 'Consumers' };
+    function statusRowsFor(tab, rows) {
+      if (tab === 'loanApplications') {
+        return rows.filter((r) => /^yes$/i.test(r.loanAvailed) || r.loanAppNo || r.loanAppStatus || r.loanCurrentStatus);
+      }
+      if (tab === 'loanProcessing') {
+        return rows.filter((r) => r.loanAppStatus || r.loanCurrentStatus);
+      }
+      return rows.filter((r) =>
+        r.subsidyStatus || r.subsidyReleaseDate || r.tranche1Date || r.tranche1Amount ||
+        r.tranche2Date || r.tranche2Amount || /disburs/i.test(r.loanCurrentStatus || '')
+      );
+    }
+    function statusColumns(tab) {
+      const common = [
+        { key: 'consumer', label: 'Consumer', type: 'text' },
+        { key: 'mobile', label: 'Mobile', type: 'text' },
+        { key: 'consumerId', label: 'Consumer ID', type: 'text', className: 'wide-col' }
+      ];
+      if (tab === 'loanApplications') return common.concat([
+        { key: 'loanBank', label: 'Bank', type: 'text' },
+        { key: 'loanAvailed', label: 'Loan availed', type: 'text' },
+        { key: 'loanAppNo', label: 'Loan application no.', type: 'text' },
+        { key: 'loanAppDate', label: 'Application date', type: 'date' },
+        { key: 'loanAppStatus', label: 'Application status', type: 'text' },
+        { key: 'loanCurrentStatus', label: 'Current loan status', type: 'text' }
+      ]);
+      if (tab === 'loanProcessing') return common.concat([
+        { key: 'loanBank', label: 'Bank', type: 'text' },
+        { key: 'loanAppStatus', label: 'Application status', type: 'text' },
+        { key: 'loanCurrentStatus', label: 'Current loan status', type: 'text' },
+        { key: 'processingFees', label: 'Processing fees (INR)', type: 'num', className: 'num wide-col' }
+      ]);
+      return common.concat([
+        { key: 'subsidyStatus', label: 'Subsidy status', type: 'text' },
+        { key: 'subsidyReleaseDate', label: 'Subsidy release date', type: 'date' },
+        { key: 'subsidyConsumerAmount', label: 'Released to consumer (INR)', type: 'num', className: 'num' },
+        { key: 'subsidyLoanAmount', label: 'Released to loan (INR)', type: 'num', className: 'num wide-col' },
+        { key: 'tranche1To', label: 'Tranche 1 to', type: 'text', className: 'wide-col' },
+        { key: 'tranche1Date', label: 'Tranche 1 date', type: 'date', className: 'wide-col' },
+        { key: 'tranche1Amount', label: 'Tranche 1 (INR)', type: 'num', className: 'num' },
+        { key: 'tranche2To', label: 'Tranche 2 to', type: 'text', className: 'wide-col' },
+        { key: 'tranche2Date', label: 'Tranche 2 date', type: 'date', className: 'wide-col' },
+        { key: 'tranche2Amount', label: 'Tranche 2 (INR)', type: 'num', className: 'num' }
+      ]);
+    }
+    function sortStatusRows(rows, tab) {
+      const list = rows.slice();
+      const spec = tabSort[tab];
+      list.sort((a, b) => {
+        let cmp = 0;
+        if (spec) {
+          cmp = compareSort(consumerSortValue(a, spec.key), consumerSortValue(b, spec.key), spec.type, spec.dir);
+        } else if (tab === 'loanApplications') {
+          const aYes = /^yes$/i.test(a.loanAvailed) || !!a.loanAppNo;
+          const bYes = /^yes$/i.test(b.loanAvailed) || !!b.loanAppNo;
+          cmp = (aYes === bYes ? 0 : aYes ? -1 : 1) ||
+            compareSort(a.loanAppDate, b.loanAppDate, 'date', 'desc');
+        } else if (tab === 'loanProcessing') {
+          cmp = textCmp(a.loanCurrentStatus || a.loanAppStatus, b.loanCurrentStatus || b.loanAppStatus);
+        } else {
+          const aDate = a.tranche2Date || a.tranche1Date || a.subsidyReleaseDate;
+          const bDate = b.tranche2Date || b.tranche1Date || b.subsidyReleaseDate;
+          cmp = compareSort(aDate, bDate, 'date', 'desc');
+        }
+        return cmp || a.appl.localeCompare(b.appl);
+      });
+      return list;
+    }
+    function statusTable(tab, rows) {
+      const list = sortStatusRows(statusRowsFor(tab, rows), tab);
+      const shown = list.slice(0, 150);
+      const columns = statusColumns(tab);
+      consumerByAppl = {};
+      shown.forEach((r) => { consumerByAppl[r.appl] = r; });
+      const head = columns.map((col) =>
+        sortTh(tabSort[tab], col.key, col.type, esc(col.label), col.className || '')
+      ).join('');
+      const body = shown.map((r) => {
+        const cells = columns.map((col) => {
+          if (col.key === 'consumer') {
+            return '<td data-column="consumer">' + esc(r.name || r.appl) + '<div class="muted">' + esc(r.appl) + '</div></td>';
+          }
+          const value = consumerSortValue(r, col.key);
+          const cls = col.className ? ' class="' + col.className + '"' : '';
+          return '<td data-column="' + col.key + '"' + cls + '>' + esc(value || '—') + '</td>';
+        }).join('');
+        return '<tr class="consumer-row" data-appl="' + esc(r.appl) + '">' + cells + '</tr>';
+      }).join('') || '<tr><td colspan="' + columns.length + '" class="muted">No loan or disbursement records in this view.</td></tr>';
+      const total = list.length ? '<tr class="total"><td>Total</td><td colspan="' + (columns.length - 1) + '">' +
+        list.length.toLocaleString('en-IN') + (list.length > shown.length ? ' · first ' + shown.length + ' shown' : '') +
+        '</td></tr>' : '';
+      return '<div class="scroll"><table class="consumer-list"><thead><tr>' + head + '</tr></thead><tbody>' + body + total + '</tbody></table></div>';
+    }
+    function loanOfficeBuckets(rows) {
+      const groups = new Map();
+      rows.forEach((r) => {
+        const key = JSON.stringify([r.REGION_NORM || '', r.DIVISION_NORM || '', r.CCC_NORM || '']);
+        if (!groups.has(key)) groups.set(key, {
+          key: key, region: r.REGION_NORM || '', division: r.DIVISION_NORM || '',
+          ccc: r.CCC_NORM || '', rows: []
+        });
+        groups.get(key).rows.push(r);
+      });
+      return Array.from(groups.values()).sort((a, b) =>
+        (b.rows.length - a.rows.length) || a.ccc.localeCompare(b.ccc) || a.division.localeCompare(b.division)
+      );
+    }
+    function loanBankBuckets(rows) {
+      const groups = new Map();
+      rows.forEach((r) => {
+        const label = String(r.loanBank || '').trim() || 'Bank not recorded';
+        const key = String(r.loanBank || '').trim().toLocaleLowerCase();
+        if (!groups.has(key)) groups.set(key, { key: key, label: label, rows: [] });
+        groups.get(key).rows.push(r);
+      });
+      return Array.from(groups.values()).sort((a, b) =>
+        (b.rows.length - a.rows.length) || a.label.localeCompare(b.label)
+      );
+    }
+    function loanCrumbs(level, office, bank) {
+      const officeLabel = office ? (office.ccc || 'CCC not mapped') : '';
+      return '<nav class="crumbs loan-crumbs" aria-label="Loan applicants navigation">' +
+        '<button type="button" data-loan-back="offices">All offices</button>' +
+        (level !== 'offices' ? '<span aria-hidden="true">›</span><button type="button" data-loan-back="banks">' + esc(officeLabel) + '</button>' : '') +
+        (level === 'consumers' ? '<span aria-hidden="true">›</span><span>' + esc(bank.label) + '</span>' : '') +
+        '</nav>';
+    }
+    function loanApplicantTable(rows) {
+      const applicants = statusRowsFor('loanApplications', rows);
+      const offices = loanOfficeBuckets(applicants);
+      if (loanDrill && !offices.some((office) => office.key === loanDrill.officeKey)) loanDrill = null;
+      if (!loanDrill) {
+        const body = offices.map((office) => {
+          const banks = loanBankBuckets(office.rows);
+          const withApplicationNo = office.rows.filter((r) => r.loanAppNo).length;
+          return '<tr data-loan-level="office" data-office-key="' + esc(office.key) + '">' +
+            '<td><button class="loan-drill-link" type="button">' + esc(office.ccc || 'CCC not mapped') + '</button><div class="muted">' +
+            esc([office.division, office.region].filter(Boolean).join(' · ') || 'Office not mapped') + '</div></td>' +
+            '<td class="num">' + office.rows.length.toLocaleString('en-IN') + '</td>' +
+            '<td class="num">' + withApplicationNo.toLocaleString('en-IN') + '</td>' +
+            '<td class="num">' + banks.length.toLocaleString('en-IN') + '</td></tr>';
+        }).join('') || '<tr><td colspan="4" class="muted">No loan applicants in this view.</td></tr>';
+        const totalApplicants = applicants.length;
+        const totalApplicationNumbers = applicants.filter((r) => r.loanAppNo).length;
+        const officeBankCount = loanBankBuckets(applicants).length;
+        const total = totalApplicants ? '<tr class="total"><td>Total</td><td class="num">' +
+          totalApplicants.toLocaleString('en-IN') + '</td><td class="num">' +
+          totalApplicationNumbers.toLocaleString('en-IN') + '</td><td class="num">' +
+          officeBankCount.toLocaleString('en-IN') + '</td></tr>' : '';
+        return '<div class="scroll"><table class="consumer-list loan-summary"><thead><tr>' +
+          '<th>Office (CCC)</th><th class="num">Loan applicants</th><th class="num">Application numbers</th><th class="num">Banks</th>' +
+          '</tr></thead><tbody>' + body + total + '</tbody></table></div>';
+      }
+
+      const office = offices.find((item) => item.key === loanDrill.officeKey);
+      const banks = loanBankBuckets(office.rows);
+      if (loanDrill.bankKey === null) {
+        const body = banks.map((bank) => {
+          const withApplicationNo = bank.rows.filter((r) => r.loanAppNo).length;
+          const withStatus = bank.rows.filter((r) => r.loanAppStatus || r.loanCurrentStatus).length;
+          return '<tr data-loan-level="bank" data-bank-key="' + esc(bank.key) + '">' +
+            '<td><button class="loan-drill-link" type="button">' + esc(bank.label) + '</button></td>' +
+            '<td class="num">' + bank.rows.length.toLocaleString('en-IN') + '</td>' +
+            '<td class="num">' + withApplicationNo.toLocaleString('en-IN') + '</td>' +
+            '<td class="num">' + withStatus.toLocaleString('en-IN') + '</td></tr>';
+        }).join('') || '<tr><td colspan="4" class="muted">No bank records in this office.</td></tr>';
+        const total = office.rows.length ? '<tr class="total"><td>Total</td><td class="num">' +
+          office.rows.length.toLocaleString('en-IN') + '</td><td class="num">' +
+          office.rows.filter((r) => r.loanAppNo).length.toLocaleString('en-IN') + '</td><td class="num">' +
+          office.rows.filter((r) => r.loanAppStatus || r.loanCurrentStatus).length.toLocaleString('en-IN') +
+          '</td></tr>' : '';
+        return loanCrumbs('banks', office, null) +
+          '<div class="scroll"><table class="consumer-list loan-summary"><thead><tr>' +
+          '<th>Bank</th><th class="num">Loan applicants</th><th class="num">Application numbers</th><th class="num">With processing status</th>' +
+          '</tr></thead><tbody>' + body + total + '</tbody></table></div>';
+      }
+
+      const bank = banks.find((item) => item.key === loanDrill.bankKey);
+      if (!bank) {
+        loanDrill.bankKey = null;
+        return loanApplicantTable(rows);
+      }
+      const shown = sortStatusRows(bank.rows, 'loanApplications').slice(0, 150);
+      consumerByAppl = {};
+      const body = shown.map((r) => {
+        consumerByAppl[r.appl] = r;
+        return '<tr class="consumer-row" data-appl="' + esc(r.appl) + '">' +
+          '<td>' + esc(r.name || r.appl) + '<div class="muted">' + esc(r.appl) + '</div></td>' +
+          '<td data-column="mobile">' + esc(r.mobile || '—') + '</td>' +
+          '<td class="wide-col">' + esc(r.consumerId || '—') + '</td>' +
+          '<td>' + esc(r.loanAppNo || '—') + '</td>' +
+          '<td class="wide-col">' + esc(r.loanAppDate || '—') + '</td>' +
+          '<td>' + esc(r.loanAppStatus || '—') + '</td>' +
+          '<td class="wide-col">' + esc(r.loanCurrentStatus || '—') + '</td></tr>';
+      }).join('') || '<tr><td colspan="7" class="muted">No consumers in this bank.</td></tr>';
+      const total = bank.rows.length ? '<tr class="total"><td>Total</td><td colspan="6">' +
+        bank.rows.length.toLocaleString('en-IN') + (bank.rows.length > shown.length ? ' · first ' + shown.length + ' shown' : '') +
+        '</td></tr>' : '';
+      return loanCrumbs('consumers', office, bank) +
+        '<div class="scroll"><table class="consumer-list"><thead><tr>' +
+        '<th>Consumer</th><th>Mobile</th><th class="wide-col">Consumer ID</th><th>Loan application no.</th>' +
+        '<th class="wide-col">Application date</th><th>Application status</th><th class="wide-col">Current loan status</th>' +
+        '</tr></thead><tbody>' + body + total + '</tbody></table></div>';
+    }
+    const EXCEL_TAB = {
+      region: 'Region', division: 'Division', ccc: 'CCC', vendor: 'Vendor', stage: 'Stage',
+      loanApplications: 'Loan Applicants', loanProcessing: 'Loan Processing',
+      disbursement: 'Disbursement', applications: 'Consumers'
+    };
     const EXCEL_NUM_HEADS = ['App. Received', 'Vendor Selected', 'Agreement Done', 'Installation Done', 'Inspection Approved', 'Pending Inspection', 'Subsidy Redeemed', 'Subsidy Disbursed', 'RWA'];
     function summarySheet(kind, rows) {
       const field = kind === 'region' ? 'REGION_NORM' : kind === 'division' ? 'DIVISION_NORM' : kind === 'ccc' ? 'CCC_NORM' : 'vendorLabel';
@@ -793,9 +1052,64 @@ function visibleOfficeTabs() {
       body.push(['Total', list.length, '', '', '', '']);
       return [header].concat(body);
     }
+    function statusSheet(tab, rows) {
+      const columns = statusColumns(tab);
+      const list = sortStatusRows(statusRowsFor(tab, rows), tab);
+      const header = columns.map((col) => col.label);
+      if (!list.length) return [header, ['No records in this view']];
+      const body = list.map((r) => columns.map((col) => {
+        if (col.key === 'consumer') return (r.name || r.appl) + (r.name && r.appl ? '\n' + r.appl : '');
+        const value = consumerSortValue(r, col.key);
+        if (col.type === 'num') {
+          const number = sortNumber(value);
+          return number == null ? (value || '') : number;
+        }
+        return value || '';
+      }));
+      const totalRow = Array(columns.length).fill('');
+      totalRow[0] = 'Total';
+      totalRow[1] = list.length.toLocaleString('en-IN') + ' applications';
+      body.push(totalRow);
+      return [header].concat(body);
+    }
+    function loanApplicantsSheet(rows) {
+      const applicants = statusRowsFor('loanApplications', rows);
+      const offices = loanOfficeBuckets(applicants);
+      if (!loanDrill) {
+        const header = ['Office (CCC)', 'Division', 'Region', 'Loan applicants', 'Application numbers', 'Banks'];
+        const body = offices.map((office) => [
+          office.ccc || 'CCC not mapped', office.division, office.region, office.rows.length,
+          office.rows.filter((r) => r.loanAppNo).length, loanBankBuckets(office.rows).length
+        ]);
+        if (body.length) body.push([
+          'Total', '', '', applicants.length, applicants.filter((r) => r.loanAppNo).length,
+          loanBankBuckets(applicants).length
+        ]);
+        return [header].concat(body.length ? body : [['No loan applicants in this view']]);
+      }
+      const office = offices.find((item) => item.key === loanDrill.officeKey);
+      if (!office) return [['No loan applicants in this view']];
+      const banks = loanBankBuckets(office.rows);
+      if (loanDrill.bankKey === null) {
+        const header = ['Bank', 'Loan applicants', 'Application numbers', 'With processing status'];
+        const body = banks.map((bank) => [
+          bank.label, bank.rows.length, bank.rows.filter((r) => r.loanAppNo).length,
+          bank.rows.filter((r) => r.loanAppStatus || r.loanCurrentStatus).length
+        ]);
+        if (body.length) body.push([
+          'Total', office.rows.length, office.rows.filter((r) => r.loanAppNo).length,
+          office.rows.filter((r) => r.loanAppStatus || r.loanCurrentStatus).length
+        ]);
+        return [header].concat(body.length ? body : [['No bank records in this office']]);
+      }
+      const bank = banks.find((item) => item.key === loanDrill.bankKey);
+      return bank ? statusSheet('loanApplications', bank.rows) : [['No consumers in this bank']];
+    }
     function sheetForTab(tab, rows) {
       if (tab === 'applications') return consumerSheet(rows);
       if (tab === 'stage') return stageSheet(rows);
+      if (tab === 'loanApplications') return loanApplicantsSheet(rows);
+      if (tab === 'loanProcessing' || tab === 'disbursement') return statusSheet(tab, rows);
       return summarySheet(tab, rows);
     }
     function asOnFileStamp() {
@@ -835,7 +1149,12 @@ function visibleOfficeTabs() {
         cell('Vendor', esc(r.vendorLabel)) +
         cell('Stage', esc(r.stage + (r.sub && r.sub !== 'Blank' ? ' · ' + r.sub : ''))) +
         cell('kW', esc(r.kw || '—')) +
-        cell('Net metering', esc(r.net || '—'));
+        cell('Net metering', esc(r.net || '—')) +
+        cell('Loan availed', esc(r.loanAvailed || '—')) +
+        cell('Loan application', esc(r.loanAppNo || '—')) +
+        cell('Loan status', esc(r.loanCurrentStatus || r.loanAppStatus || '—')) +
+        cell('Subsidy status', esc(r.subsidyStatus || '—')) +
+        cell('Subsidy release date', esc(r.subsidyReleaseDate || '—'));
       document.getElementById('consumerDetail').hidden = false;
     }
     function renderBadge(count) {
@@ -865,13 +1184,21 @@ function visibleOfficeTabs() {
       document.querySelectorAll('#pills [data-analysis]').forEach((btn) => {
         const key = btn.getAttribute('data-analysis');
         btn.hidden = !!(office[key] && !vis[key]);
-        btn.classList.toggle('active', key === analysisTab);
+        const selected = key === analysisTab;
+        btn.classList.toggle('active', selected);
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.tabIndex = selected ? 0 : -1;
       });
       renderBadge(rows.length);
       renderCrumbs();
       const host = document.getElementById('analysisTable');
+      host.setAttribute('aria-labelledby', 'analysis-tab-' + analysisTab);
       if (analysisTab === 'applications') host.innerHTML = applicationTable(rows);
       else if (analysisTab === 'stage') host.innerHTML = stageTable(rows);
+      else if (analysisTab === 'loanApplications') host.innerHTML = loanApplicantTable(rows);
+      else if (analysisTab === 'loanProcessing' || analysisTab === 'disbursement') {
+        host.innerHTML = statusTable(analysisTab, rows);
+      }
       else host.innerHTML = summaryTable(analysisTab, rows);
     }
     function applyFilters() {
@@ -982,6 +1309,22 @@ function visibleOfficeTabs() {
       analysisJump = false;
       applyFilters();
     });
+    document.getElementById('pills').addEventListener('keydown', (e) => {
+      const tabs = Array.from(document.querySelectorAll('#pills [data-analysis]:not([hidden])'));
+      const current = tabs.indexOf(e.target.closest('[data-analysis]'));
+      if (current < 0) return;
+      let next = current;
+      if (e.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (current + tabs.length - 1) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      else return;
+      e.preventDefault();
+      analysisTab = tabs[next].getAttribute('data-analysis');
+      analysisJump = false;
+      applyFilters();
+      tabs[next].focus();
+    });
     function applyHeaderSort(th, fromKey) {
       const key = th.getAttribute('data-sort');
       const type = th.getAttribute('data-sort-type') || 'text';
@@ -1002,6 +1345,23 @@ function visibleOfficeTabs() {
       }
     }
     document.getElementById('analysisTable').addEventListener('click', (e) => {
+      const loanBack = e.target.closest('[data-loan-back]');
+      if (loanBack && analysisTab === 'loanApplications') {
+        if (loanBack.getAttribute('data-loan-back') === 'offices') loanDrill = null;
+        else if (loanDrill) loanDrill.bankKey = null;
+        applyFilters();
+        return;
+      }
+      const loanRow = e.target.closest('tr[data-loan-level]');
+      if (loanRow && analysisTab === 'loanApplications') {
+        if (loanRow.getAttribute('data-loan-level') === 'office') {
+          loanDrill = { officeKey: loanRow.getAttribute('data-office-key'), bankKey: null };
+        } else if (loanDrill) {
+          loanDrill.bankKey = loanRow.getAttribute('data-bank-key');
+        }
+        applyFilters();
+        return;
+      }
       const th = e.target.closest('th[data-sort]');
       if (th) {
         e.preventDefault();
