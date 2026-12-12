@@ -79,7 +79,14 @@
 // v316: one Advance page for all divisions
 // v317: error pages for all failure cases
 // v320: Pending NSC can read Malda Zone rows from the synced Disha data folder
-const CACHE_NAME = 'mzo-reports-cache-v326';
+// v330: Docket Calls office filters and mobile docket details
+// v332: desktop search overlay and clearer home summary cards
+// v333: Capex sheet and cost-center lookup sync through DataHub at startup
+// v334: homepage AT&C and T&D trend shows all available months
+// v335: home KPI cards render saved data immediately and preload missing sources together
+// v337: PM Surya Ghar loan applicants summarize by office and bank before consumer drill-down
+// v338: admin CMO raw-register uploader preserves formula and header rows
+const CACHE_NAME = 'mzo-reports-cache-v338';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -231,12 +238,14 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/defective_meter_pipeline.js' ||
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
+    pathname === '/cmo_upload.html' ||
     pathname === '/upload.html' ||
     pathname === '/mzo_ui.css' ||
     pathname === '/mzo_standing.js' ||
     pathname === '/mzo_theme.js' ||
     pathname === '/mzo_upload_handoff.js' ||
     pathname === '/lib/mzo_upload_detect.js' ||
+    pathname === '/lib/mzo_cmo_upload.js' ||
     pathname === '/advance_divsion.html' ||
     pathname === '/advance_division.html' ||
     pathname === '/advance_division.js' ||

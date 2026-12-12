@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const XLSX = require('xlsx');
 const D = require('../lib/mzo_upload_detect');
+const CMO = require('../lib/mzo_cmo_upload');
 
 const FIX = path.join(__dirname, 'fixtures');
 
@@ -165,6 +166,40 @@ test('row drop warning', () => {
   assert.strictEqual(D.rowDropWarning(800, 1000), '');
   assert.ok(/fewer rows/.test(D.rowDropWarning(600, 1000)));
   assert.strictEqual(D.rowDropWarning(600, 0), '');
+});
+
+// 14. CMO raw register can retain title rows and is routed to its own uploader.
+test('CMO register with title rows is ready', () => {
+  const buf = xlsxBuf({
+    Sheet1: [
+      ['CMO Grievance Register'],
+      [''],
+      CMO.HEADERS.slice(),
+      ['1', 'Test Applicant', '2026-12-12T10:00:00.000Z', 'Block', 'Ward', 'PS', 'District',
+        'Category', 'Description', 'Pending', 'Office', 'ATN', 'Remarks']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'cmo-register.xlsx');
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.source, 'cmo');
+  assert.strictEqual(r.sheetName, 'Sheet1');
+  assert.strictEqual(r.headerRow, 2);
+  assert.strictEqual(r.rows, 1);
+});
+
+test('CMO upload maps headers and rows to the raw sheet order', () => {
+  const headers = CMO.HEADERS.slice().reverse();
+  const values = headers.map((header) => header === 'Status' ? 'Pending' : header);
+  const prepared = CMO.prepareMatrix([['title'], [''], headers, values]);
+  assert.strictEqual(prepared.headerRow, 2);
+  assert.deepStrictEqual(prepared.headers, CMO.HEADERS);
+  assert.strictEqual(prepared.rows.length, 1);
+  assert.strictEqual(prepared.rows[0][9], 'Pending');
+});
+
+test('CMO upload rejects an incomplete column set', () => {
+  const headers = CMO.HEADERS.slice(0, CMO.HEADERS.length - 1);
+  assert.throws(() => CMO.validatePayload({ headers: headers, rows: [] }), /missing Last ATN Remarks/);
 });
 
 console.log('upload detect tests passed (' + passed + ')');

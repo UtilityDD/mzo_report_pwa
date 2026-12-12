@@ -58,6 +58,7 @@ Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 | Upload Center (detect + hand off) | `upload.html`, `lib/mzo_upload_detect.js`, `mzo_upload_handoff.js` |
 | NSC upload | `nsc/upload.html` |
 | Stock upload | `stock/upload.html` |
+| CMO Grievance admin upload | `cmo_upload.html`, `lib/mzo_cmo_upload.js`, `lib/cmo_grievance_upload.gs` |
 | Defective Meter upload | `consumer/defective_meter.html` (upload card) |
 | Shared tokens (CSS) | `puja-newspaper.css`, `tailwind_dist.css` (inline `<style>` on most pages) |
 
@@ -94,7 +95,9 @@ Uploads are the most fragile area. How it works now:
   report's own uploader with `?handoff=1`. That page fills its file input; the user
   taps its own Upload / Publish button. Publish code lives only in the uploader.
 - **Uploaders**: `nsc/upload.html`, `stock/upload.html`, and the upload card in
-  `consumer/defective_meter.html`. Permission is the server's `canUpload` from each
+  `consumer/defective_meter.html`. CMO Grievances is admin-only (also allows the
+  legacy `dm1` admin identity) at `cmo_upload.html`.
+  Permission is the server's `canUpload` from each
   report's `/api/.../meta` (flags `nsc-upload-autho`, `stock-upload-autho`,
   `defective-upload-autho`).
 - Other sources are still refreshed by Node scripts (`npm run sync:*`) or Apps Script
@@ -105,6 +108,8 @@ Add a report to the Upload Center:
 1. Add an entry to `SOURCES` in `lib/mzo_upload_detect.js`: header groups that only
    this report has, `page`, `metaUrl`, and `pickSheet()` copied from the uploader's
    own sheet choice (or `csvFromHeaderRow: true` if the uploader takes CSV).
+   Use `allowHeaderRow: true` only when that uploader validates and parses the
+   original workbook itself.
 2. In the uploader page, include `/mzo_upload_handoff.js` and, after permission is
    known, call `MzoUploadHandoff.take(key)` + `fillInput(...)` (copy `nsc/upload.html`).
 3. Add a fixture and cases to `scripts/test_upload_detect.js`; make sure the new
@@ -122,6 +127,10 @@ Rules for any upload change:
   dataset version. Never a bare "Done".
 - After success, call `mzoDataHub.refresh(KEY)` so pages pick up the new version.
 - Never store uploaded dumps in git or in `data/`.
+- Formula-bearing raw sheets need a dedicated writer. For CMO, use
+  `lib/cmo_grievance_upload.gs` and replace only `Sheet1!A4:M`; preserve rows 1–3
+  and every other tab. Never use `lib/sheet_mirror_publish.gs` for this sheet.
+  Keep the Apps Script URL and shared secret in server environment variables.
 
 ### 4d. Add an admin setting or tab
 

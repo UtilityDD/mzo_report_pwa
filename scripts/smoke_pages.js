@@ -35,6 +35,7 @@ process.env.MZO_HTML_AUTH_GATE = '0';
 const PAGES = [
     '/login.html',
     '/index.html',
+    '/cmo_upload.html',
     '/nsc.html',
     '/pending_mc.html',
     '/loss.html',
@@ -48,14 +49,14 @@ const PAGES = [
 
 const app = require('../server.js');
 
-function request(server, urlPath) {
+function request(server, urlPath, extraHeaders) {
     return new Promise((resolve, reject) => {
         const req = http.request({
             hostname: '127.0.0.1',
             port: server.address().port,
             path: urlPath,
             method: 'GET',
-            headers: { Accept: 'text/html' }
+            headers: Object.assign({ Accept: 'text/html' }, extraHeaders || {})
         }, (res) => {
             const chunks = [];
             res.on('data', (chunk) => chunks.push(chunk));
@@ -159,6 +160,13 @@ async function main() {
             } else {
                 console.log('401 /api/executive/briefing');
             }
+        }
+
+        const cmoMeta = await request(server, '/api/cmo/upload/meta', { Accept: 'application/json' });
+        if (cmoMeta.status !== 401 && cmoMeta.status !== 403) {
+            problems.push('/api/cmo/upload/meta returned ' + cmoMeta.status + ' for an unauthenticated request');
+        } else {
+            console.log(cmoMeta.status + ' /api/cmo/upload/meta (admin only)');
         }
 
         const missingApi = await request(server, '/api/not-a-real-route');

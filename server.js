@@ -3331,6 +3331,123 @@ const nscUpload = multer({
     }
 });
 
+const CMO_SPREADSHEET_ID = '1YX6aIUgMhlDN46Q031APTlu4JvHRTH2-vbyJCfCS-s';
+const CMO_UPLOAD_SCRIPT_URL = String(process.env.CMO_UPLOAD_SCRIPT_URL || '').trim();
+const CMO_UPLOAD_SHARED_SECRET = String(process.env.CMO_UPLOAD_SHARED_SECRET || '').trim();
+const CMO_UPLOAD_SCHEMA = require('./lib/mzo_cmo_upload');
+
+function cmoUploadScriptUrl_() {
+    if (CMO_UPLOAD_SHARED_SECRET.length < 32) return null;
+    try {
+        const url = new URL(CMO_UPLOAD_SCRIPT_URL);
+        if (url.protocol === 'https:' && url.hostname === 'script.google.com') return url;
+    } catch (e) {
+        return null;
+    }
+    return null;
+}
+
+function canUploadCmo_(user) {
+    if (isPortalAdmin_(user)) return true;
+    const username = String((user && (user.Username || user.username)) || '').trim().toLowerCase();
+    return username === 'dm1';
+}
+
+function requireCmoUpload(req, res, next) {
+    if (!canUploadCmo_(req.user)) {
+        if (req.xhr || req.headers.accept?.includes('application/json')) {
+            return res.status(403).json({ status: 'error', message: 'Forbidden: CMO upload access required.' });
+        }
+        return res.redirect('/index.html');
+    }
+    return next();
+}
+
+app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+        status: 'success',
+        canUpload: true,
+        configured: Boolean(cmoUploadScriptUrl_()),
+        targetTab: 'Sheet1',
+        firstDataRow: 4
+    });
+});
+
+app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const scriptUrl = cmoUploadScriptUrl_();
+    if (!scriptUrl) {
+        return res.status(503).json({
+            status: 'error',
+            message: 'CMO upload is not configured correctly on the server.'
+        });
+    }
+
+    let prepared;
+    try {
+        prepared = CMO_UPLOAD_SCHEMA.validatePayload(req.body);
+    } catch (e) {
+        return res.status(400).json({ status: 'error', message: e.message });
+    }
+
+    const payload = {
+        action: 'replaceRaw',
+        spreadsheetId: CMO_SPREADSHEET_ID,
+        sheetName: 'Sheet1',
+        firstDataRow: 4,
+        secret: CMO_UPLOAD_SHARED_SECRET,
+        headers: prepared.headers,
+        rows: prepared.rows
+    };
+
+    let response;
+    let result;
+    try {
+        response = await fetch(scriptUrl.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            redirect: 'follow'
+        });
+        const responseText = await response.text();
+        try {
+            result = JSON.parse(responseText);
+        } catch (e) {
+            console.error('[CMO upload] Apps Script returned a non-JSON response (HTTP ' + response.status + ').');
+            return res.status(502).json({
+                status: 'error',
+                message: 'The sheet write could not be confirmed. Check the sheet before retrying.'
+            });
+        }
+    } catch (e) {
+        console.error('[CMO upload] Apps Script request failed:', e.message);
+        return res.status(502).json({
+            status: 'error',
+            message: 'The sheet write could not be confirmed. Check the sheet before retrying.'
+        });
+    }
+
+    if (!response.ok || !result || result.status !== 'success' ||
+        Number(result.rowsReplaced) !== prepared.rows.length) {
+        const message = result && typeof result.message === 'string'
+            ? result.message.slice(0, 300)
+            : 'Apps Script did not confirm the replacement.';
+        console.error('[CMO upload] Apps Script replacement failed (HTTP ' + response.status + '): ' + message);
+        return res.status(502).json({ status: 'error', message: message });
+    }
+
+    return res.json({
+        status: 'success',
+        rowsReplaced: prepared.rows.length,
+        rowsAccepted: prepared.rows.length,
+        rowsRejected: 0,
+        rowsCleared: Number(result.rowsCleared) || 0,
+        targetTab: 'Sheet1',
+        firstDataRow: 4
+    });
+});
+
 function canUploadNsc_(user) {
     if (!user) return false;
     if (isPortalAdmin_(user)) return true;
