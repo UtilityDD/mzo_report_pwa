@@ -92,7 +92,8 @@
 // v344: remove CMO floating grievances menu button
 // v345: CMO header uses latest valid Report Date from full source
 // v346: CMO force-checks live published sheet instead of stale IndexedDB
-const CACHE_NAME = 'mzo-reports-cache-v346';
+// v347: remove duplicate title row from Pending NSC detailed summary tables
+const CACHE_NAME = 'mzo-reports-cache-v347';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
