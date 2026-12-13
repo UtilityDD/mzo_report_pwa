@@ -5487,7 +5487,9 @@
   <script>
 
     // Refresh functions
-    // Refresh functions
+    let activeIframePage = '';
+    let activeIframeDataset = '';
+
     function refreshMainPage() {
       console.log('Main page refresh clicked');
       const refreshBtn = document.getElementById('mainRefreshBtn');
@@ -5506,7 +5508,7 @@
       }, 800);
     }
 
-    function refreshIframe() {
+    async function refreshIframe() {
       const refreshBtn = document.getElementById('iframeRefreshBtn');
       const iframe = document.getElementById('subPageFrame');
       const overlay = document.getElementById('loadingOverlay');
@@ -5516,16 +5518,56 @@
       if (overlay) overlay.classList.add('active');
       if (errorDiv) errorDiv.style.display = 'none';
 
-      if (iframe && iframe.src) {
-        const currentSrc = iframe.src;
-        // Fix: Just reload with cache-busting
-        iframe.src = currentSrc + (currentSrc.includes('?') ? '&' : '?') + 't=' + Date.now();
-      }
-
-      setTimeout(() => {
+      let reloadTimer = null;
+      const finish = () => {
+        if (reloadTimer) clearTimeout(reloadTimer);
         if (refreshBtn) refreshBtn.classList.remove('spinning');
         if (overlay) overlay.classList.remove('active');
-      }, 2000);
+      };
+
+      const reloadIframe = () => {
+        if (!iframe) return finish();
+        const rawSrc = activeIframePage || iframe.getAttribute('src') || iframe.src;
+        if (!rawSrc) return finish();
+        try {
+          const url = new URL(rawSrc, window.location.origin);
+          if (/^https?:/i.test(url.protocol) && url.origin !== window.location.origin) {
+            return finish();
+          }
+          url.searchParams.delete('t');
+          url.searchParams.delete('mzo_refresh');
+          url.searchParams.set('mzo_refresh', String(Date.now()));
+          iframe.onload = () => {
+            finish();
+            if (errorDiv) errorDiv.style.display = 'none';
+            try { padFramedPage(iframe); } catch (_) {}
+          };
+          iframe.onerror = () => {
+            finish();
+            if (errorDiv) {
+              errorDiv.innerHTML = '<div style="text-align:center;"><b>Refresh failed.</b><br/>Check the connection and try again.</div>';
+              errorDiv.style.display = 'flex';
+            }
+          };
+          reloadTimer = setTimeout(finish, 15000);
+          iframe.src = url.pathname + url.search + url.hash;
+        } catch (_) {
+          finish();
+          if (errorDiv) {
+            errorDiv.innerHTML = '<div style="text-align:center;"><b>Refresh failed.</b><br/>Check the connection and try again.</div>';
+            errorDiv.style.display = 'flex';
+          }
+        }
+      };
+
+      if (activeIframeDataset && window.mzoDataHub) {
+        try {
+          await window.mzoDataHub.waitForDataset(activeIframeDataset, { forceCheck: true });
+        } catch (_) {
+          // Reload the page so it can show its normal cached/offline state.
+        }
+      }
+      reloadIframe();
     }
 
 
@@ -5778,6 +5820,8 @@
 
     async function openPage(page, title, datasetKey, opts) {
       opts = opts || {};
+      activeIframePage = page;
+      activeIframeDataset = datasetKey || '';
 
       // External services requiring Google Authentication (e.g. GridMind AI) cannot run inside an iframe
       // because Google blocks third-party cookies and iframe OAuth (Error 403 Forbidden).
@@ -5975,6 +6019,8 @@
       document.getElementById("detailPage").classList.remove("active");
       document.getElementById("mainPage").classList.add("active");
       document.getElementById("subPageFrame").src = "";
+      activeIframePage = '';
+      activeIframeDataset = '';
       const externalBtn = document.getElementById("iframeExternalBtn");
       if (externalBtn) externalBtn.style.display = "none";
       // Ensure loader is hidden when going back

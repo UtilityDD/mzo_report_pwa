@@ -94,7 +94,8 @@
 // v346: CMO force-checks live published sheet instead of stale IndexedDB
 // v347: remove duplicate title row from Pending NSC detailed summary tables
 // v348: add poles-per-consumer average to NSC office summary tables
-const CACHE_NAME = 'mzo-reports-cache-v348';
+// v349: fix desktop report refresh iframe reload and live DataHub refresh
+const CACHE_NAME = 'mzo-reports-cache-v349';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
