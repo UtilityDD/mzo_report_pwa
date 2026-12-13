@@ -91,7 +91,8 @@
 // v343: CMO All filter selected by default plus 3D/7D/15D/30D bands
 // v344: remove CMO floating grievances menu button
 // v345: CMO header uses latest valid Report Date from full source
-const CACHE_NAME = 'mzo-reports-cache-v345';
+// v346: CMO force-checks live published sheet instead of stale IndexedDB
+const CACHE_NAME = 'mzo-reports-cache-v346';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
