@@ -95,7 +95,8 @@
 // v347: remove duplicate title row from Pending NSC detailed summary tables
 // v348: add poles-per-consumer average to NSC office summary tables
 // v349: fix desktop report refresh iframe reload and live DataHub refresh
-const CACHE_NAME = 'mzo-reports-cache-v349';
+// v350: remove Install App control from login screen
+const CACHE_NAME = 'mzo-reports-cache-v350';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
