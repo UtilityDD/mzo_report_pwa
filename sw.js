@@ -87,7 +87,8 @@
 // v337: PM Surya Ghar loan applicants summarize by office and bank before consumer drill-down
 // v338: admin CMO raw-register uploader preserves formula and header rows
 // v339: release pending desktop shell, search, report and data updates
-const CACHE_NAME = 'mzo-reports-cache-v339';
+// v340: CMO uploader skips source serial and preserves formula/manual columns
+const CACHE_NAME = 'mzo-reports-cache-v341';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

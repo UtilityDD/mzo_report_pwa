@@ -35,6 +35,10 @@
     .preview[hidden], .notice[hidden], .message:empty { display: none; }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; margin-top: 1rem; }
     input[type="file"] { width: 100%; max-width: 440px; min-height: 44px; }
+    input[type="date"] {
+      min-height: 44px; padding: .5rem; border: 1px solid var(--line);
+      border-radius: 6px; font: inherit;
+    }
     button, .link {
       min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
       padding: .65rem 1rem; border: 0; border-radius: 8px; font: inherit;
@@ -69,12 +73,17 @@
         <strong id="fileName"></strong>
         <p id="rowSummary" class="muted" style="margin:.35rem 0 0;"></p>
         <p class="muted" style="margin:.55rem 0 0;">
-          The replacement writes <strong>Sheet1, columns A:M from row 4</strong>.
-          Rows 1–3, including the row-2 formulas and row-3 headers, and the Sheet4 tab are left untouched.
+          The replacement writes <strong>Sheet1, columns A:L from row 2</strong> and ignores the source S.No.
+          Row 1, formula columns M:O, and Sheet4 are left untouched. If a Report Date is entered below, it is applied to column P for imported rows; otherwise existing dates in P are preserved.
+        </p>
+        <label class="muted" for="reportDate"><strong>Report Date (optional)</strong></label>
+        <div class="row"><input id="reportDate" type="date" aria-describedby="reportDateHelp" /></div>
+        <p id="reportDateHelp" class="muted" style="margin:.35rem 0 0;">
+          Leave blank to keep the current dates in column P.
         </p>
         <label class="confirm">
           <input id="confirmReplace" type="checkbox" />
-          <span>I confirm that this file should replace the existing raw register rows.</span>
+          <span>I confirm that this file should replace the existing raw register rows and, if entered, set the Report Date for those rows.</span>
         </label>
         <div class="row">
           <button id="uploadBtn" class="primary" type="button" disabled>Replace raw register</button>
@@ -89,7 +98,7 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
-  <script src="/lib/mzo_cmo_upload.js?v=1"></script>
+  <script src="/lib/mzo_cmo_upload.js?v=2"></script>
   <script>
     (function () {
       'use strict';
@@ -138,6 +147,7 @@
       async function loadFile(file) {
         selectedFile = file;
         prepared = null;
+        $('reportDate').value = '';
         $('preview').hidden = true;
         $('confirmReplace').checked = false;
         updateButton();
@@ -180,7 +190,8 @@
         try {
           const requestBody = JSON.stringify({
             headers: prepared.headers,
-            rows: prepared.rows
+            rows: prepared.rows,
+            reportDate: $('reportDate').value
           });
           if (new Blob([requestBody]).size > maxPayloadBytes) {
             throw new Error('The validated upload exceeds the 4 MB request limit. Reduce the file size and try again.');
@@ -208,12 +219,16 @@
             'Replaced ' + Number(result.rowsReplaced).toLocaleString() + ' raw rows in Sheet1 (' +
             Number(result.rowsAccepted).toLocaleString() + ' accepted, ' +
             Number(result.rowsRejected).toLocaleString() + ' rejected). ' +
-            'Rows 1–3 and Sheet4 were not changed.' +
+            'Row 1, formula columns M:O, and Sheet4 were not changed. ' +
+            (result.reportDate
+              ? 'Column P was set to ' + result.reportDate + ' for imported rows.'
+              : 'Existing dates in column P were preserved.') +
             (datasetVersion ? ' New local CMO dataset version: ' + datasetVersion + '.' : '') +
             refreshNote);
           prepared = null;
           $('preview').hidden = true;
           $('confirmReplace').checked = false;
+          $('reportDate').value = '';
           fileInput.value = '';
         } catch (error) {
           showMessage('err', error.message || 'The CMO sheet write could not be confirmed. Check the sheet before retrying.');

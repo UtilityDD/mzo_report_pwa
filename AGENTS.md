@@ -128,8 +128,11 @@ Rules for any upload change:
 - After success, call `mzoDataHub.refresh(KEY)` so pages pick up the new version.
 - Never store uploaded dumps in git or in `data/`.
 - Formula-bearing raw sheets need a dedicated writer. For CMO, use
-  `lib/cmo_grievance_upload.gs` and replace only `Sheet1!A4:M`; preserve rows 1–3
-  and every other tab. Never use `lib/sheet_mirror_publish.gs` for this sheet.
+  `lib/cmo_grievance_upload.gs` and replace only `Sheet1!A2:L`; ignore the source
+  `S.No`, preserve row 1 and formula columns M:O, and leave every other tab
+  untouched. Column P is preserved unless an optional Report Date is entered on
+  the uploader; then set P only for imported rows. Never use
+  `lib/sheet_mirror_publish.gs` for this sheet.
   Keep the Apps Script URL and shared secret in server environment variables.
 
 ### 4d. Add an admin setting or tab

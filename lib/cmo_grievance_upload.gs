@@ -1,9 +1,9 @@
-const CMO_UPLOAD_SPREADSHEET_ID = '1YX6aIUgMhlDN46Q031APTlu4JvHRTH2-vbyJCfCS-s';
+const CMO_UPLOAD_SPREADSHEET_ID = '1YX6aIUgMhlDN46Q031APTlu4J4vHRTH2-vbyJCfCS-s';
 const CMO_UPLOAD_TAB = 'Sheet1';
-const CMO_UPLOAD_FIRST_ROW = 4;
-const CMO_UPLOAD_COLUMN_COUNT = 13;
+const CMO_UPLOAD_FIRST_ROW = 2;
+const CMO_UPLOAD_COLUMN_COUNT = 12;
+const CMO_UPLOAD_REPORT_DATE_COLUMN = 16;
 const CMO_UPLOAD_HEADERS = [
-  'S.No',
   'Applicant Name & Mobile Number',
   'Received Date & Time',
   'Block/ Municipality',
@@ -22,8 +22,8 @@ function doPost(e) {
   let payload;
   try {
     payload = JSON.parse(e && e.postData && e.postData.contents ? e.postData.contents : '');
-    validateRequest_(payload);
-    return replaceRawRows_(payload);
+    const reportDate = validateRequest_(payload);
+    return replaceRawRows_(payload, reportDate);
   } catch (error) {
     console.error('[CMO upload] ' + error.message);
     return jsonResponse_({ status: 'error', message: error.message });
@@ -63,10 +63,23 @@ function validateRequest_(payload) {
       throw new Error('A CMO data row has an invalid value or column count.');
     }
   });
+  return reportDateValue_(payload.reportDate);
 }
 
-function replaceRawRows_(payload) {
-  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+function reportDateValue_(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error('The report date must use YYYY-MM-DD format.');
+  }
+  const date = new Date(value + 'T00:00:00.000Z');
+  if (isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new Error('The report date is invalid.');
+  }
+  return date;
+}
+
+function replaceRawRows_(payload, reportDate) {
+  const spreadsheet = SpreadsheetApp.openById(CMO_UPLOAD_SPREADSHEET_ID);
   if (!spreadsheet || spreadsheet.getId() !== CMO_UPLOAD_SPREADSHEET_ID) {
     throw new Error('The configured CMO spreadsheet is not available.');
   }
@@ -83,6 +96,9 @@ function replaceRawRows_(payload) {
     const newValues = payload.rows.map(function (row) {
       return row.map(function (value, index) { return safeCell_(value, index); });
     });
+    const oldReportDates = reportDate
+      ? sheet.getRange(CMO_UPLOAD_FIRST_ROW, CMO_UPLOAD_REPORT_DATE_COLUMN, newValues.length, 1).getValues()
+      : [];
 
     try {
       sheet.getRange(CMO_UPLOAD_FIRST_ROW, 1, newValues.length, CMO_UPLOAD_COLUMN_COUNT).setValues(newValues);
@@ -93,6 +109,14 @@ function replaceRawRows_(payload) {
           oldCount - newValues.length,
           CMO_UPLOAD_COLUMN_COUNT
         ).clearContent();
+      }
+      if (reportDate) {
+        sheet.getRange(
+          CMO_UPLOAD_FIRST_ROW,
+          CMO_UPLOAD_REPORT_DATE_COLUMN,
+          newValues.length,
+          1
+        ).setValues(newValues.map(function () { return [reportDate]; }));
       }
       SpreadsheetApp.flush();
     } catch (writeError) {
@@ -108,6 +132,14 @@ function replaceRawRows_(payload) {
             CMO_UPLOAD_COLUMN_COUNT
           ).clearContent();
         }
+        if (oldReportDates.length) {
+          sheet.getRange(
+            CMO_UPLOAD_FIRST_ROW,
+            CMO_UPLOAD_REPORT_DATE_COLUMN,
+            oldReportDates.length,
+            1
+          ).setValues(oldReportDates);
+        }
         SpreadsheetApp.flush();
       } catch (restoreError) {
         console.error('[CMO upload] Previous raw rows could not be fully restored: ' + restoreError.message);
@@ -119,7 +151,8 @@ function replaceRawRows_(payload) {
     return jsonResponse_({
       status: 'success',
       rowsReplaced: newValues.length,
-      rowsCleared: Math.max(0, oldCount - newValues.length)
+      rowsCleared: Math.max(0, oldCount - newValues.length),
+      reportDate: reportDate ? payload.reportDate : ''
     });
   } finally {
     lock.releaseLock();
@@ -128,7 +161,7 @@ function replaceRawRows_(payload) {
 
 function safeCell_(value, columnIndex) {
   if (value === '') return '';
-  if (columnIndex === 2 && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T|$)/.test(value)) {
+  if (columnIndex === 1 && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T|$)/.test(value)) {
     const date = new Date(value);
     if (isNaN(date.getTime())) throw new Error('The CMO file contains an invalid received date.');
     return date;

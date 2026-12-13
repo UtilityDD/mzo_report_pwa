@@ -174,7 +174,7 @@ test('CMO register with title rows is ready', () => {
     Sheet1: [
       ['CMO Grievance Register'],
       [''],
-      CMO.HEADERS.slice(),
+      CMO.SOURCE_HEADERS.slice(),
       ['1', 'Test Applicant', '2026-12-12T10:00:00.000Z', 'Block', 'Ward', 'PS', 'District',
         'Category', 'Description', 'Pending', 'Office', 'ATN', 'Remarks']
     ]
@@ -188,18 +188,38 @@ test('CMO register with title rows is ready', () => {
 });
 
 test('CMO upload maps headers and rows to the raw sheet order', () => {
-  const headers = CMO.HEADERS.slice().reverse();
+  const headers = CMO.SOURCE_HEADERS.slice().reverse();
   const values = headers.map((header) => header === 'Status' ? 'Pending' : header);
   const prepared = CMO.prepareMatrix([['title'], [''], headers, values]);
   assert.strictEqual(prepared.headerRow, 2);
   assert.deepStrictEqual(prepared.headers, CMO.HEADERS);
   assert.strictEqual(prepared.rows.length, 1);
-  assert.strictEqual(prepared.rows[0][9], 'Pending');
+  assert.strictEqual(prepared.rows[0].length, 12);
+  assert.strictEqual(prepared.rows[0][0], 'Applicant Name & Mobile Number');
+  assert.strictEqual(prepared.rows[0][8], 'Pending');
+  assert.throws(() => CMO.validatePayload({ headers: headers, rows: [values] }), /unexpected S\.No/);
 });
 
 test('CMO upload rejects an incomplete column set', () => {
   const headers = CMO.HEADERS.slice(0, CMO.HEADERS.length - 1);
   assert.throws(() => CMO.validatePayload({ headers: headers, rows: [] }), /missing Last ATN Remarks/);
+});
+
+test('CMO upload accepts an optional valid report date and rejects invalid dates', () => {
+  const payload = {
+    headers: CMO.HEADERS.slice(),
+    rows: [['Applicant', 'Received', 'Block', 'Ward', 'PS', 'District',
+      'Category', 'Description', 'Status', 'Assignee', 'ATN', 'Remarks']]
+  };
+  assert.strictEqual(CMO.validatePayload(payload).reportDate, '');
+  assert.strictEqual(
+    CMO.validatePayload(Object.assign({}, payload, { reportDate: '2026-12-13' })).reportDate,
+    '2026-12-13'
+  );
+  assert.throws(
+    () => CMO.validatePayload(Object.assign({}, payload, { reportDate: '2026-02-30' })),
+    /report date is invalid/
+  );
 });
 
 console.log('upload detect tests passed (' + passed + ')');

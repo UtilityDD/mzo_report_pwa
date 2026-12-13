@@ -3331,7 +3331,7 @@ const nscUpload = multer({
     }
 });
 
-const CMO_SPREADSHEET_ID = '1YX6aIUgMhlDN46Q031APTlu4JvHRTH2-vbyJCfCS-s';
+const CMO_SPREADSHEET_ID = '1YX6aIUgMhlDN46Q031APTlu4J4vHRTH2-vbyJCfCS-s';
 const CMO_UPLOAD_SCRIPT_URL = String(process.env.CMO_UPLOAD_SCRIPT_URL || '').trim();
 const CMO_UPLOAD_SHARED_SECRET = String(process.env.CMO_UPLOAD_SHARED_SECRET || '').trim();
 const CMO_UPLOAD_SCHEMA = require('./lib/mzo_cmo_upload');
@@ -3370,7 +3370,7 @@ app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
         canUpload: true,
         configured: Boolean(cmoUploadScriptUrl_()),
         targetTab: 'Sheet1',
-        firstDataRow: 4
+        firstDataRow: 2
     });
 });
 
@@ -3395,10 +3395,11 @@ app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
         action: 'replaceRaw',
         spreadsheetId: CMO_SPREADSHEET_ID,
         sheetName: 'Sheet1',
-        firstDataRow: 4,
+        firstDataRow: 2,
         secret: CMO_UPLOAD_SHARED_SECRET,
         headers: prepared.headers,
-        rows: prepared.rows
+        rows: prepared.rows,
+        reportDate: prepared.reportDate
     };
 
     let response;
@@ -3444,7 +3445,8 @@ app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
         rowsRejected: 0,
         rowsCleared: Number(result.rowsCleared) || 0,
         targetTab: 'Sheet1',
-        firstDataRow: 4
+        firstDataRow: 2,
+        reportDate: prepared.reportDate
     });
 });
 
