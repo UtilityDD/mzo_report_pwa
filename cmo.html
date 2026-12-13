@@ -1013,7 +1013,7 @@
       top: 64px;
       z-index: 20;
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       padding: 8px;
       border: 1px solid var(--mzo-line);
       border-radius: var(--mzo-radius);
@@ -1072,7 +1072,7 @@
     html[data-mzo-ui] .age-band-30 { color: var(--mzo-bad); font-weight: 700; }
     @media (max-width: 600px) {
       html[data-mzo-ui] #time-filter-buttons {
-        grid-template-columns: repeat(4, minmax(72px, 1fr));
+        grid-template-columns: repeat(5, minmax(72px, 1fr));
         overflow-x: auto;
       }
       html[data-mzo-ui] #time-filter-buttons button {
@@ -1228,7 +1228,7 @@
     let data = []; // Stores the currently filtered data (by age and district)
 
     let selectedDistrict = null; // New state variable to hold the currently selected district
-    let selectedMinDays = 3; // Default to the least severe of the focused age bands
+    let selectedMinDays = 0; // All grievances are shown initially
 
     let currentNavigation = {
       district: null, // New: track selected district in navigation
@@ -1810,7 +1810,8 @@
       // Base data for this modal (all data, filtered by initial districts and current time filter)
       const baseDataForModal = originalData.filter(d =>
         ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"].includes(d["District"]?.trim()) &&
-        parseInt(d["Grievance Since"], 10) >= selectedMinDays
+        (selectedMinDays === 0 ||
+          parseInt(d["Grievance Since"], 10) >= selectedMinDays)
       ).filter(item => (item["Pending With"] || "").trim() !== "Disposed / pending with HQ");
 
       const uniqueDistricts = [...new Set(baseDataForModal.map(d => d["District"]?.trim()).filter(Boolean))].sort();
@@ -1899,6 +1900,7 @@
       buttonContainer.innerHTML = ''; // Clear existing content
 
       const timeOptions = [
+        { label: 'All', days: 0 },
         { label: '3D+', days: 3 },
         { label: '7D+', days: 7 },
         { label: '15D+', days: 15 },
@@ -1924,7 +1926,7 @@
         buttonContainer.appendChild(button);
       });
 
-      const defaultButton = buttonContainer.querySelector('button[data-days="3"]');
+      const defaultButton = buttonContainer.querySelector('button[data-days="0"]');
       if (defaultButton) {
         defaultButton.classList.add('active');
       }
@@ -1998,10 +2000,12 @@
       let tempFilteredData = [...originalData];
 
       // 1. Apply the selected age-band filter using calendar days.
-      tempFilteredData = tempFilteredData.filter(d => {
-        const days = parseInt(d["Grievance Since"], 10);
-        return !isNaN(days) && days >= selectedMinDays;
-      });
+      if (selectedMinDays > 0) {
+        tempFilteredData = tempFilteredData.filter(d => {
+          const days = parseInt(d["Grievance Since"], 10);
+          return !isNaN(days) && days >= selectedMinDays;
+        });
+      }
 
       // 2. Apply District Filter
       if (selectedDistrict) {

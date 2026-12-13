@@ -88,8 +88,8 @@
 // v338: admin CMO raw-register uploader preserves formula and header rows
 // v339: release pending desktop shell, search, report and data updates
 // v340: CMO uploader skips source serial and preserves formula/manual columns
-// v342: CMO focused age bands 3D/7D/15D/30D and pending-age table
-const CACHE_NAME = 'mzo-reports-cache-v342';
+// v343: CMO All filter selected by default plus 3D/7D/15D/30D bands
+const CACHE_NAME = 'mzo-reports-cache-v343';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
