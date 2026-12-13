@@ -4474,8 +4474,16 @@
       const dir = spec.dir === 'asc' ? 1 : -1;
       return list.slice().sort((a, b) => {
         if (spec.key === 'name') return dir * String(a.key).localeCompare(String(b.key), undefined, { sensitivity: 'base' });
-        const av = spec.key === 'pole' ? a.poleSum : a.count;
-        const bv = spec.key === 'pole' ? b.poleSum : b.count;
+        const av = spec.key === 'pole'
+          ? a.poleSum
+          : spec.key === 'avgPole'
+            ? (a.count ? a.poleSum / a.count : 0)
+            : a.count;
+        const bv = spec.key === 'pole'
+          ? b.poleSum
+          : spec.key === 'avgPole'
+            ? (b.count ? b.poleSum / b.count : 0)
+            : b.count;
         if (av !== bv) return dir * (av - bv);
         return String(a.key).localeCompare(String(b.key));
       });
@@ -4509,19 +4517,27 @@
       let body = '';
       list.forEach((row) => {
         const percent = total ? ((row.count / total) * 100).toFixed(1) : '0.0';
+        const avgPoles = row.count ? (row.poleSum / row.count).toFixed(1) : '0.0';
         body += '<tr data-drill="' + tab + '" data-value="' + escHtml(row.key) + '" style="cursor:pointer;">' +
           '<td>' + escHtml(row.key) + '</td>' +
           '<td class="text-end">' + row.count + '</td>' +
           '<td class="text-end">' + row.poleSum + '</td>' +
+          (['region', 'division', 'ccc'].indexOf(tab) !== -1
+            ? '<td class="text-end">' + avgPoles + '</td>'
+            : '') +
           '<td class="text-end">' + percent + '%</td></tr>';
       });
       const active = summarySort[tab] || ((tab === 'delay' || tab === 'delay2') ? null : { key: 'count', dir: 'desc' });
+      const officeAverageColumn = ['region', 'division', 'ccc'].indexOf(tab) !== -1
+        ? sortTh('avgPole', 'Poles / Consumer', 'text-end', active)
+        : '';
       return note +
         '<div class="analysis-block">' +
         '<div class="table-responsive"><table class="table table-hover table-sm mb-0"><thead><tr>' +
         sortTh('name', summaryTitle(tab), '', active) +
         sortTh('count', 'Count', 'text-end', active) +
         sortTh('pole', 'Pole Count', 'text-end', active) +
+        officeAverageColumn +
         sortTh('pct', '%', 'text-end', active) +
         '</tr></thead><tbody>' + body + '</tbody></table></div></div>';
     }

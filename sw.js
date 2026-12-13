@@ -93,7 +93,8 @@
 // v345: CMO header uses latest valid Report Date from full source
 // v346: CMO force-checks live published sheet instead of stale IndexedDB
 // v347: remove duplicate title row from Pending NSC detailed summary tables
-const CACHE_NAME = 'mzo-reports-cache-v347';
+// v348: add poles-per-consumer average to NSC office summary tables
+const CACHE_NAME = 'mzo-reports-cache-v348';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
