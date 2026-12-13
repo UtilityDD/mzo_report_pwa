@@ -1006,6 +1006,82 @@
     html[data-mzo-theme] #loading-modal { background: var(--mzo-overlay); color: var(--mzo-text); }
     html[data-mzo-theme] #grievance-float-btn { background: var(--mzo-bad); color: var(--mzo-bg); }
     html[data-mzo-theme] .breadcrumb-item a:hover { background-color: var(--mzo-brand-soft); }
+
+    /* CMO focus view */
+    html[data-mzo-ui] #time-filter-buttons {
+      position: sticky;
+      top: 64px;
+      z-index: 20;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      padding: 8px;
+      border: 1px solid var(--mzo-line);
+      border-radius: var(--mzo-radius);
+    }
+    html[data-mzo-ui] #time-filter-buttons button {
+      min-height: 44px;
+      width: 100%;
+      border-radius: 8px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    html[data-mzo-ui] #district-summary-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+    html[data-mzo-ui] #district-summary-cards .card {
+      min-width: 0;
+    }
+    html[data-mzo-ui] #main-pending-with-table {
+      min-width: 680px;
+      table-layout: fixed;
+    }
+    html[data-mzo-ui] #main-pending-with-table th,
+    html[data-mzo-ui] #main-pending-with-table td {
+      text-align: center;
+      vertical-align: middle;
+      font-variant-numeric: tabular-nums;
+    }
+    html[data-mzo-ui] #main-pending-with-table th:first-child,
+    html[data-mzo-ui] #main-pending-with-table td:first-child {
+      width: 34%;
+      text-align: left;
+    }
+    html[data-mzo-ui] #police-station-table-content table {
+      min-width: 760px;
+    }
+    html[data-mzo-ui] #police-station-table-content td,
+    html[data-mzo-ui] #police-station-table-content th {
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    html[data-mzo-ui] #police-station-table-content td:first-child,
+    html[data-mzo-ui] #police-station-table-content th:first-child {
+      text-align: left;
+    }
+    html[data-mzo-ui] #main-pending-with-table td:not(:first-child) strong {
+      display: block;
+      font-size: 1rem;
+    }
+    html[data-mzo-ui] #pending-with-cards {
+      overflow-x: auto;
+    }
+    html[data-mzo-ui] .age-band-3 { color: var(--mzo-warn); }
+    html[data-mzo-ui] .age-band-7 { color: var(--mzo-warn); }
+    html[data-mzo-ui] .age-band-15 { color: var(--mzo-bad); }
+    html[data-mzo-ui] .age-band-30 { color: var(--mzo-bad); font-weight: 700; }
+    @media (max-width: 600px) {
+      html[data-mzo-ui] #time-filter-buttons {
+        grid-template-columns: repeat(4, minmax(72px, 1fr));
+        overflow-x: auto;
+      }
+      html[data-mzo-ui] #time-filter-buttons button {
+        font-size: 0.78rem;
+      }
+      html[data-mzo-ui] #district-summary-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
   </style>
 </head>
 
@@ -1152,7 +1228,7 @@
     let data = []; // Stores the currently filtered data (by age and district)
 
     let selectedDistrict = null; // New state variable to hold the currently selected district
-    let selectedMinMonths = 0; // New state variable for the selected minimum months filter
+    let selectedMinDays = 3; // Default to the least severe of the focused age bands
 
     let currentNavigation = {
       district: null, // New: track selected district in navigation
@@ -1419,7 +1495,11 @@
     <thead>
       <tr>
         <th>Pending With Category</th>
-        <th>Count</th>
+        <th>Total</th>
+        <th>3D+</th>
+        <th>7D+</th>
+        <th>15D+</th>
+        <th>30D+</th>
       </tr>
     </thead>
     <tbody id="pending-with-table-body">
@@ -1433,6 +1513,13 @@
 
       groups.forEach(([key, count]) => {
         const percentage = ((count / totalPendingForPercentage) * 100).toFixed(1);
+        const categoryRows = pendingOnlyData.filter(d => d["Pending With"] === key);
+        const ageCounts = [3, 7, 15, 30].map(threshold =>
+          categoryRows.filter(d => {
+            const days = parseInt(d["Grievance Since"], 10);
+            return !isNaN(days) && days >= threshold;
+          }).length
+        );
 
         // Main row for the category
         const categoryRow = document.createElement('tr');
@@ -1440,7 +1527,11 @@
 
         categoryRow.innerHTML = `
       <td>${key}</td>
-      <td><strong>${count}</strong> <span class="count-label">(${percentage}%)</span></td>
+      <td><strong>${count}</strong><span class="count-label">${percentage}%</span></td>
+      <td class="age-band-3"><strong>${ageCounts[0]}</strong></td>
+      <td class="age-band-7"><strong>${ageCounts[1]}</strong></td>
+      <td class="age-band-15"><strong>${ageCounts[2]}</strong></td>
+      <td class="age-band-30"><strong>${ageCounts[3]}</strong></td>
     `;
 
         // Attach click listener to the category row to open a modal
@@ -1491,23 +1582,38 @@
       <thead>
         <tr>
           <th>Police Station</th>
-          <th>Count</th>
+          <th>Total</th>
+          <th>3D+</th>
+          <th>7D+</th>
+          <th>15D+</th>
+          <th>30D+</th>
           <th>Details</th>
         </tr>
       </thead>
       <tbody>`;
 
       if (psCounts.length === 0) {
-        html += `<tr><td colspan="3"><div class="empty-state">
+        html += `<tr><td colspan="7"><div class="empty-state">
         <i class="fas fa-folder-open"></i>
         <p>No Police Stations found for this category.</p>
       </div></td></tr>`;
       } else {
         psCounts.forEach(([ps, count]) => {
+          const stationRows = dataToRender.filter(d => d["Police Station"] === ps);
+          const ageCounts = [3, 7, 15, 30].map(threshold =>
+            stationRows.filter(d => {
+              const days = parseInt(d["Grievance Since"], 10);
+              return !isNaN(days) && days >= threshold;
+            }).length
+          );
           html += `
         <tr class="clickable">
           <td>${ps}</td>
           <td><strong>${count}</strong></td>
+          <td class="age-band-3"><strong>${ageCounts[0]}</strong></td>
+          <td class="age-band-7"><strong>${ageCounts[1]}</strong></td>
+          <td class="age-band-15"><strong>${ageCounts[2]}</strong></td>
+          <td class="age-band-30"><strong>${ageCounts[3]}</strong></td>
           <td>
             <span class="details-icon" onclick="openGrievancesForPoliceStationModal(${JSON.stringify(pendingWithCategory).replace(/"/g, '&quot;')}, ${JSON.stringify(ps).replace(/"/g, '&quot;')})">
               <i class="fas fa-file-alt"></i> View Complaints
@@ -1704,7 +1810,7 @@
       // Base data for this modal (all data, filtered by initial districts and current time filter)
       const baseDataForModal = originalData.filter(d =>
         ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"].includes(d["District"]?.trim()) &&
-        (parseInt(d["Grievance Since"], 10) >= (selectedMinMonths * 30) || selectedMinMonths === 0)
+        parseInt(d["Grievance Since"], 10) >= selectedMinDays
       ).filter(item => (item["Pending With"] || "").trim() !== "Disposed / pending with HQ");
 
       const uniqueDistricts = [...new Set(baseDataForModal.map(d => d["District"]?.trim()).filter(Boolean))].sort();
@@ -1793,21 +1899,16 @@
       buttonContainer.innerHTML = ''; // Clear existing content
 
       const timeOptions = [
-        { label: 'All', months: 0 },
-        { label: '1M+', months: 1 },
-        { label: '2M+', months: 2 },
-        { label: '3M+', months: 3 },
-        { label: '4M+', months: 4 },
-        { label: '5M+', months: 5 },
-        { label: '6M+', months: 6 },
-        { label: '10M+', months: 10 },
-        { label: '1Y+', months: 12 }
+        { label: '3D+', days: 3 },
+        { label: '7D+', days: 7 },
+        { label: '15D+', days: 15 },
+        { label: '30D+', days: 30 }
       ];
 
       timeOptions.forEach(option => {
         const button = document.createElement('button');
         button.textContent = option.label;
-        button.dataset.months = option.months; // Store months value in data attribute
+        button.dataset.days = option.days;
 
         button.addEventListener('click', () => {
           // Remove 'active' class from all buttons
@@ -1817,16 +1918,15 @@
           // Add 'active' class to the clicked button
           button.classList.add('active');
 
-          selectedMinMonths = option.months; // Update the global filter state
+          selectedMinDays = option.days;
           filterDataAndRender(); // Re-render the dashboard
         });
         buttonContainer.appendChild(button);
       });
 
-      // Set 'All' button as active by default on initial load
-      const allButton = buttonContainer.querySelector('button[data-months="0"]');
-      if (allButton) {
-        allButton.classList.add('active');
+      const defaultButton = buttonContainer.querySelector('button[data-days="3"]');
+      if (defaultButton) {
+        defaultButton.classList.add('active');
       }
     }
 
@@ -1897,13 +1997,11 @@
       showLoadingModal('Processing data...'); // Show loading modal during filtering
       let tempFilteredData = [...originalData];
 
-      // 1. Apply Age Filter based on selectedMinMonths
-      if (selectedMinMonths > 0) {
-        tempFilteredData = tempFilteredData.filter(d => {
-          const days = parseInt(d["Grievance Since"], 10);
-          return !isNaN(days) && days >= (selectedMinMonths * 30);
-        });
-      }
+      // 1. Apply the selected age-band filter using calendar days.
+      tempFilteredData = tempFilteredData.filter(d => {
+        const days = parseInt(d["Grievance Since"], 10);
+        return !isNaN(days) && days >= selectedMinDays;
+      });
 
       // 2. Apply District Filter
       if (selectedDistrict) {

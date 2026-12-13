@@ -88,7 +88,8 @@
 // v338: admin CMO raw-register uploader preserves formula and header rows
 // v339: release pending desktop shell, search, report and data updates
 // v340: CMO uploader skips source serial and preserves formula/manual columns
-const CACHE_NAME = 'mzo-reports-cache-v341';
+// v342: CMO focused age bands 3D/7D/15D/30D and pending-age table
+const CACHE_NAME = 'mzo-reports-cache-v342';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -241,6 +242,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/lib/defective_meter_pipeline.js' ||
     pathname === '/lib/sheet_mirror_client.js' ||
     pathname === '/stock/upload.html' ||
+    pathname === '/cmo.html' ||
     pathname === '/cmo_upload.html' ||
     pathname === '/upload.html' ||
     pathname === '/mzo_ui.css' ||
