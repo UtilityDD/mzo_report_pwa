@@ -104,6 +104,15 @@
     }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
     .card-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; }
+    .card-head-right { display: inline-flex; align-items: center; gap: 8px; }
+    .btn-mini-dl {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      height: 28px; padding: 0 8px; border-radius: 6px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
+      background: transparent; color: var(--mzo-text-2, #94a3b8);
+      font: 600 11.5px/1 'Inter', sans-serif; cursor: pointer;
+    }
+    .btn-mini-dl:hover { color: var(--mzo-brand, #818cf8); border-color: var(--mzo-brand, #6366f1); }
     .chart-box { position: relative; height: 260px; }
 
     .table-wrap { overflow-x: auto; max-height: 540px; border-radius: 10px; border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.16)); }
@@ -238,7 +247,12 @@
         <div class="card">
           <div class="card-head">
             <h2>Class-wise Breakdown</h2>
-            <span class="topbar-sub" id="classTableNote"></span>
+            <div class="card-head-right">
+              <span class="topbar-sub" id="classTableNote"></span>
+              <button type="button" class="btn-mini-dl" id="dlClassCsvBtn" title="Download Class-wise CSV" aria-label="Download Class-wise CSV">
+                <i class="fas fa-download" aria-hidden="true"></i><span>CSV</span>
+              </button>
+            </div>
           </div>
           <div class="table-wrap" style="max-height: 260px;">
             <table>
@@ -260,7 +274,12 @@
       <section class="card">
         <div class="card-head">
           <h2>CCC-wise Unbilled Summary</h2>
-          <span class="topbar-sub" id="cccCountNote"></span>
+          <div class="card-head-right">
+            <span class="topbar-sub" id="cccCountNote"></span>
+            <button type="button" class="btn-mini-dl" id="dlCccCsvBtn" title="Download CCC-wise CSV" aria-label="Download CCC-wise CSV">
+              <i class="fas fa-download" aria-hidden="true"></i><span>CSV</span>
+            </button>
+          </div>
         </div>
         <div class="table-wrap">
           <table id="cccTable">
@@ -546,6 +565,8 @@
           <td class="num">${fmtInt(totals.total)}</td>
         </tr>` : '';
 
+        window.__lastUnbilledClasses = classes;
+        window.__lastUnbilledGrandTotal = grandTotal;
         window.__lastUnbilledCccs = cccs;
         window.__lastUnbilledTotals = totals;
       }
@@ -629,17 +650,41 @@
           setTimeout(() => { el('copySummaryBtn').innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i><span class="btn-lbl">Copy</span>'; }, 1800);
         }).catch(() => {});
       });
-      el('exportCsvBtn').addEventListener('click', () => {
-        const cccs = window.__lastUnbilledCccs || [];
-        if (!cccs.length) return;
-        const lines = ['CCC,Division,Monthly,Quarterly,Dom,Com,Ind,Agri,Misc,Total'];
-        cccs.forEach((o) => lines.push([o.ccc, o.division, o.monthly, o.quarterly, o.Dom, o.Com, o.Ind, o.Agri, o.Misc, o.total].join(',')));
+      function downloadCsv(filename, headers, rowArrays) {
+        if (!rowArrays || !rowArrays.length) return;
+        const esc = (v) => {
+          const s = String(v == null ? '' : v);
+          return /[,"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+        };
+        const lines = [headers.map(esc).join(',')];
+        rowArrays.forEach((r) => lines.push(r.map(esc).join(',')));
         const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'unbilled_consumers_summary.csv';
+        a.download = filename;
         a.click();
         URL.revokeObjectURL(a.href);
+      }
+
+      function exportCccCsv() {
+        const cccs = window.__lastUnbilledCccs || [];
+        downloadCsv(
+          'unbilled_ccc_wise.csv',
+          ['CCC', 'Division', 'Monthly', 'Quarterly', 'Dom', 'Com', 'Ind', 'Agri', 'Misc', 'Total'],
+          cccs.map((o) => [o.ccc, o.division, o.monthly, o.quarterly, o.Dom, o.Com, o.Ind, o.Agri, o.Misc, o.total])
+        );
+      }
+
+      el('exportCsvBtn').addEventListener('click', exportCccCsv);
+      el('dlCccCsvBtn').addEventListener('click', exportCccCsv);
+      el('dlClassCsvBtn').addEventListener('click', () => {
+        const classes = window.__lastUnbilledClasses || [];
+        const gt = window.__lastUnbilledGrandTotal || 0;
+        downloadCsv(
+          'unbilled_class_wise.csv',
+          ['Class', 'Monthly', 'Quarterly', 'Total', 'Share_%'],
+          classes.map((c) => [c.cls, c.monthly, c.quarterly, c.total, gt ? ((c.total / gt) * 100).toFixed(1) : '0.0'])
+        );
       });
       document.querySelectorAll('#cccTable thead th[data-sort]').forEach((th) => {
         th.addEventListener('click', () => {
