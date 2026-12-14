@@ -84,6 +84,23 @@ function writeUsers(users) {
   return rows;
 }
 
+// Keep the last 10 copies of the user file before an import replaces it.
+function backupUsersFile() {
+  try {
+    if (!fs.existsSync(USERS_FILE)) return '';
+    const dir = path.dirname(USERS_FILE);
+    const base = path.basename(USERS_FILE);
+    const dest = path.join(dir, `${base}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+    fs.copyFileSync(USERS_FILE, dest);
+    try { fs.chmodSync(dest, 0o600); } catch (_) {}
+    fs.readdirSync(dir).filter((f) => f.startsWith(base + '.bak-')).sort().slice(0, -10)
+      .forEach((f) => { try { fs.unlinkSync(path.join(dir, f)); } catch (_) {} });
+    return dest;
+  } catch (_) {
+    return '';
+  }
+}
+
 function findIndex(users, username) {
   const key = str(username).toLowerCase();
   return users.findIndex((row) => row.username.toLowerCase() === key);
@@ -122,10 +139,12 @@ async function handle(req, res, url) {
           count: existing.length
         });
       }
+      const backup = backupUsersFile();
       const saved = writeUsers(incoming);
       return jsonResponse(res, 200, {
         status: 'success',
         count: saved.length,
+        backup: !!backup,
         source: 'oracle_vm'
       });
     }

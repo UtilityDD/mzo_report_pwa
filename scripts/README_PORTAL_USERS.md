@@ -26,7 +26,7 @@ The browser still posts to Vercel `/api/login`. Vercel checks the PIN against th
    ```bash
    npm run copy:login-vm
    ```
-   Re-copy: `FORCE=1 npm run copy:login-vm`. The script prints counts only.
+   The script now reads the live login project (`insightUrl` in `data/supabase_config.json`), merges with the VM (keeps PINs changed on the VM later), prints counts only, and is a dry run until `APPLY=1`. If the Supabase API is restricted, export `portal_users` to CSV and use `SOURCE_CSV=<file>`. It saves the VM list to `~/mzo_login_backups` first. The old project has stale PINs and is used only with `ALLOW_OLD_SOURCE=1`.
 3. Set Vercel `LOGIN_USE_VM=1`. Keep the existing `STOCK_ALLOTMENT_VM_URL` and `STOCK_ALLOTMENT_VM_SECRET`. Optional overrides: `LOGIN_VM_URL`, `LOGIN_VM_SECRET`.
 4. Deploy `server.js` to the existing Vercel project. Do not move the login page off Vercel.
 
