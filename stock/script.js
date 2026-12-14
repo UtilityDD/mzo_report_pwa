@@ -865,8 +865,24 @@ function fetchFromNetwork() {
 
 initDashboard();
 
+function initStockAllotmentControls() {
+    if (window.MzoStockAllotment && typeof window.MzoStockAllotment.init === 'function') {
+        window.MzoStockAllotment.init();
+    }
+    if (window.MzoAllotmentView && typeof window.MzoAllotmentView.init === 'function') {
+        window.MzoAllotmentView.init();
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initStockAllotmentControls);
+} else {
+    initStockAllotmentControls();
+}
+
 function downloadTableAsCSV() {
     const table = document.getElementById('data-table');
+    if (!table) return;
     let csv = [];
 
     // Add headers
@@ -889,11 +905,14 @@ function downloadTableAsCSV() {
     });
 
     // Add total row
-    const totalRow = [];
-    document.querySelector('#data-table tbody tr.total-row').querySelectorAll('td').forEach(td => {
-        totalRow.push(`"${td.textContent.trim()}"`);
-    });
-    csv.push(totalRow.join(','));
+    const totalRow = document.querySelector('#data-table tbody tr.total-row');
+    if (totalRow) {
+        const total = [];
+        totalRow.querySelectorAll('td').forEach(td => {
+            total.push(`"${td.textContent.trim()}"`);
+        });
+        csv.push(total.join(','));
+    }
 
     // Create blob and download
     const csvContent = csv.join('\n');

@@ -937,11 +937,12 @@
         setRefreshBusy(true);
         updateLoadTag({ loading: true });
         try {
-            const res = await fetch('/api/stock/allotment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+            const params = new URLSearchParams({ action: 'listAllotments' });
+            if (force) params.set('force', '1');
+            const res = await fetch('/api/stock/allotment?' + params.toString(), {
+                method: 'GET',
+                headers: { 'Accept': 'application/json' },
                 credentials: 'same-origin',
-                body: JSON.stringify({ action: 'listAllotments', force })
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || data.error || data.status === 'error') {
@@ -1083,6 +1084,11 @@
         if (!overlay) return;
         document.body.appendChild(overlay);
         if (window.MzoAllotPanelDrag) window.MzoAllotPanelDrag.reset(overlay);
+        selectedNo = '';
+        const detail = document.getElementById('allot-view-detail');
+        if (detail) detail.hidden = true;
+        updateLoadTag({ loading: true });
+        renderAll();
         overlay.classList.add('active');
         overlay.setAttribute('aria-hidden', 'false');
         overlay.style.setProperty('display', 'flex', 'important');
@@ -1117,7 +1123,8 @@
         bound = true;
         if (window.MzoAllotmentAccess) window.MzoAllotmentAccess.applyAllotmentVisibility();
 
-        document.getElementById('allot-view-btn')?.addEventListener('click', (e) => {
+        const viewBtn = document.getElementById('allot-view-btn');
+        viewBtn?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             openPanel();

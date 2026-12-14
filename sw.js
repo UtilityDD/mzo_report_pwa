@@ -101,7 +101,9 @@
 // v353: disable generic report error cards with Home/Retry
 // v354: CMO cache-first loading with no full-screen or stacked spinners
 // v355: reorder New Service Connection menu priority reports
-const CACHE_NAME = 'mzo-reports-cache-v355';
+// v356: harden Stock View Allotments binding and cache versions
+// v357: Stock View Allotments GET route and robust CSV/download controls
+const CACHE_NAME = 'mzo-reports-cache-v357';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
