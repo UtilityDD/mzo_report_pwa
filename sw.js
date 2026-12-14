@@ -106,7 +106,8 @@
 // v358: clarify Stock allotment empty state and Supabase quota fallback
 // v359: route Stock writes and allotments through Oracle VM PocketBase
 // v361: deploy complete Oracle VM Stock allotment and snapshot proxy
-const CACHE_NAME = 'mzo-reports-cache-v361';
+// v362: hide Administration sidebar group for non-admins on desktop
+const CACHE_NAME = 'mzo-reports-cache-v362';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
