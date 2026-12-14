@@ -11,7 +11,7 @@ disagree, **DEVELOPER.md wins for detail; this file wins for process.**
 Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 
 - Plain HTML + vanilla JS pages. No framework, no bundler.
-- `server.js` (Express): login, session, admin APIs, small `/api/.../meta` JSON.
+- `server.js` (Express): login, session, admin APIs, small `/api/.../meta` JSON. The login form stays on Vercel. With `LOGIN_USE_VM=1`, Vercel reads portal users from the Oracle VM bridge; Supabase remains the fallback.
 - Report data is **never** proxied through Vercel. The browser fetches published
   Google Sheet CSVs or Supabase Storage files and caches them in IndexedDB.
 - Production: **https://mzo-reports.vercel.app** (only).
@@ -270,6 +270,8 @@ These are real and not yet fixed. Check before assuming a page is correct.
    the console. Harmless.
 7. **Always read `sw.js` and `version.json`** for the live cache and version
    values; docs can lag.
+   Login can read the Oracle VM store when `LOGIN_USE_VM=1`. Until that flag is
+   set and `npm run copy:login-vm` has been run, login still uses Supabase.
 8. **SECURITY (open, deferred by owner 2026-12-12): readable plain-text PINs.**
    The old Supabase project used as the built-in fallback in `server.js`
    (`SUPABASE_FALLBACK_URL` / `SUPABASE_FALLBACK_ANON_KEY`) still has

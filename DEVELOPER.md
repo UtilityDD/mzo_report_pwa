@@ -53,7 +53,7 @@ To expose Pending NSC's optional **Disha synced data folder** source locally, se
 
 ## Auth and office scope
 
-**Server:** `requireAuth` in `server.js`. Session cookie `mzo_session` (HMAC, 24h). Login reads **Supabase** `mzo_insight.portal_users` (not a live Google Sheet).
+**Server:** `requireAuth` in `server.js`. Session cookie `mzo_session` (HMAC, 24h). The login form still posts to Vercel `/api/login`. When `LOGIN_USE_VM=1` and the VM URL/secret are set, Vercel loads portal users from the Oracle VM (`/api/login-vm/users`, same shared-secret bridge as Stock). If that store is empty or unreachable, login falls back to Supabase `mzo_insight.portal_users`. Copy users with `npm run copy:login-vm` before enabling the flag. The VM file is `/opt/mzo/data/portal_users.json` and must stay off git. A failed user-list load returns 503, not `Invalid Username or PIN`.
 
 `JWT_SECRET` is set on the Smart Lineman Vercel project for the **production** target. Its value was not readable from this workspace, and preview deployments do not get that variable. `server.js` still falls back to the built-in secret when `JWT_SECRET` is missing, and it logs a warning in that case. Do not delete the fallback until preview has the same variable and a login on that preview has been checked. The warning does not print the secret.
 

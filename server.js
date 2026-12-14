@@ -558,7 +558,78 @@ async function logActivity(activity) {
     }
 }
 
+function loginVmConfigured_() {
+    const flag = String(process.env.LOGIN_USE_VM || '').trim().toLowerCase();
+    const enabled = flag === '1' || flag === 'true' || flag === 'yes';
+    if (!enabled) return false;
+    return loginVmBaseUrl_().length > 0 && loginVmSecret_().length >= 32;
+}
+
+function loginVmBaseUrl_() {
+    return String(process.env.LOGIN_VM_URL || STOCK_ALLOTMENT_VM_URL || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/api\/login-vm$/, '')
+        .replace(/\/api\/stock-vm$/, '');
+}
+
+function loginVmSecret_() {
+    return String(process.env.LOGIN_VM_SECRET || STOCK_ALLOTMENT_VM_SECRET || '').trim();
+}
+
+async function loginVmRequest_(pathname, options = {}) {
+    const base = loginVmBaseUrl_();
+    const secret = loginVmSecret_();
+    if (!base || secret.length < 32) {
+        throw new Error('Login VM bridge is not configured.');
+    }
+    const response = await fetch(base + pathname, {
+        method: options.method || 'GET',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-MZO-VM-SECRET': secret
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        redirect: 'follow'
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.status === 'error') {
+        throw new Error(data.error || data.message || ('Login VM HTTP ' + response.status));
+    }
+    return data;
+}
+
+async function fetchPortalUsersFromVm() {
+    const data = await loginVmRequest_('/api/login-vm/users');
+    const rows = Array.isArray(data.users) ? data.users : [];
+    return rows.map(portalUserToClient).filter((user) => user && user.Username);
+}
+
+async function writePortalUserToVm_(action, payload) {
+    return loginVmRequest_('/api/login-vm/users', {
+        method: 'POST',
+        body: Object.assign({ action }, payload || {})
+    });
+}
+
 async function initializeLocalUsers() {
+    if (loginVmConfigured_()) {
+        try {
+            console.log('[Auth] Loading portal users from Oracle VM…');
+            const users = await fetchPortalUsersFromVm();
+            if (users.length > 0) {
+                globalCachedUsers = users;
+                usersCacheLoadedAt = Date.now();
+                console.log(`[Auth] Loaded ${users.length} portal users from Oracle VM.`);
+                return users;
+            }
+            console.warn('[Auth] Oracle VM portal user store is empty.');
+        } catch (err) {
+            console.error('[Auth] Failed to load portal users from Oracle VM:', err.message);
+        }
+    }
+
     try {
         console.log(`[Auth] Loading portal users from ${PORTAL_USERS_SCHEMA}.${PORTAL_USERS_TABLE}…`);
         const users = await fetchPortalUsersFromSupabase();
@@ -588,7 +659,7 @@ function readUsersFromLocalFile() {
 }
 
 /**
- * Login credentials source of truth is mzo_insight.portal_users (Supabase).
+ * Login credentials: Oracle VM when LOGIN_USE_VM=1, else mzo_insight.portal_users.
  * forceRefresh=true (used by /api/login) always re-queries so PIN changes apply immediately.
  */
 async function getLoginCredentials(options = {}) {
@@ -1031,21 +1102,38 @@ app.post('/api/login', async (req, res) => {
         // Always re-query Supabase so PIN changes apply immediately
         // (do not trust stale data/users.json or in-memory cache for auth)
         const users = await getLoginCredentials({ forceRefresh: true });
+        if (!users.length) {
+            return res.status(503).json({
+                status: 'error',
+                message: 'Login user list is unavailable. Try again later.'
+            });
+        }
         const matchedUser = matchLoginUser(users, username, pin);
 
         if (matchedUser) {
             if (!isPinHash(matchedUser.PIN)) {
                 try {
                     const hashed = hashPin(pin);
-                    await querySupabase(
-                        `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(matchedUser.Username)}`,
-                        {
-                            schema: PORTAL_USERS_SCHEMA,
-                            method: 'PATCH',
-                            body: { pin: hashed, updated_at: new Date().toISOString() },
-                            prefer: 'return=minimal'
-                        }
-                    );
+                    if (loginVmConfigured_()) {
+                        await writePortalUserToVm_('hashpin', {
+                            username: matchedUser.Username,
+                            pin: hashed
+                        });
+                    }
+                    try {
+                        await querySupabase(
+                            `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(matchedUser.Username)}`,
+                            {
+                                schema: PORTAL_USERS_SCHEMA,
+                                method: 'PATCH',
+                                body: { pin: hashed, updated_at: new Date().toISOString() },
+                                prefer: 'return=minimal'
+                            }
+                        );
+                    } catch (sbHashErr) {
+                        if (!loginVmConfigured_()) throw sbHashErr;
+                        console.warn('[Auth] Supabase PIN hash upgrade skipped:', sbHashErr.message);
+                    }
                     matchedUser.PIN = hashed;
                 } catch (hashErr) {
                     console.warn('[Auth] PIN hash upgrade failed:', hashErr.message);
@@ -1352,10 +1440,19 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
         };
 
         const dbRow = clientUserToPortal(newUser);
-        const inserted = await insertPortalUserWithFallback(dbRow);
-        const saved = Array.isArray(inserted) && inserted[0]
-            ? portalUserToClient(inserted[0])
-            : newUser;
+        let saved = newUser;
+        if (loginVmConfigured_()) {
+            const insertedVm = await writePortalUserToVm_('create', { user: dbRow });
+            saved = insertedVm.user ? portalUserToClient(insertedVm.user) : newUser;
+            try { await insertPortalUserWithFallback(dbRow); } catch (sbErr) {
+                console.warn('[Portal Users] Supabase create skipped:', sbErr.message);
+            }
+        } else {
+            const inserted = await insertPortalUserWithFallback(dbRow);
+            saved = Array.isArray(inserted) && inserted[0]
+                ? portalUserToClient(inserted[0])
+                : newUser;
+        }
         
         await initializeLocalUsers();
         
@@ -1443,7 +1540,16 @@ app.post('/api/admin/users/update', requireAdmin, async (req, res) => {
 
         const dbRow = clientUserToPortal(merged);
         delete dbRow.username; // do not patch username
-        await patchPortalUserWithFallback(users[idx].Username, dbRow);
+        if (loginVmConfigured_()) {
+            await writePortalUserToVm_('update', {
+                user: Object.assign({ username: users[idx].Username }, dbRow)
+            });
+            try { await patchPortalUserWithFallback(users[idx].Username, dbRow); } catch (sbErr) {
+                console.warn('[Portal Users] Supabase update skipped:', sbErr.message);
+            }
+        } else {
+            await patchPortalUserWithFallback(users[idx].Username, dbRow);
+        }
         
         await initializeLocalUsers();
         
@@ -1476,14 +1582,30 @@ app.post('/api/admin/users/delete', requireAdmin, async (req, res) => {
             return res.status(404).json({ status: 'error', message: 'User not found.' });
         }
 
-        await querySupabase(
-            `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(target.Username)}`,
-            {
-                schema: PORTAL_USERS_SCHEMA,
-                method: 'DELETE',
-                prefer: 'return=minimal'
+        if (loginVmConfigured_()) {
+            await writePortalUserToVm_('delete', { username: target.Username });
+            try {
+                await querySupabase(
+                    `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(target.Username)}`,
+                    {
+                        schema: PORTAL_USERS_SCHEMA,
+                        method: 'DELETE',
+                        prefer: 'return=minimal'
+                    }
+                );
+            } catch (sbErr) {
+                console.warn('[Portal Users] Supabase delete skipped:', sbErr.message);
             }
-        );
+        } else {
+            await querySupabase(
+                `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(target.Username)}`,
+                {
+                    schema: PORTAL_USERS_SCHEMA,
+                    method: 'DELETE',
+                    prefer: 'return=minimal'
+                }
+            );
+        }
         
         await initializeLocalUsers();
         
@@ -1566,7 +1688,9 @@ app.post('/api/admin/sync', requireAdmin, async (req, res) => {
         const users = await initializeLocalUsers();
         res.json({
             status: 'success',
-            message: `Synced ${users.length} users from ${PORTAL_USERS_SCHEMA}.${PORTAL_USERS_TABLE}. Login uses Supabase as source of truth.`,
+            message: loginVmConfigured_()
+                ? `Synced ${users.length} users from the Oracle VM login store.`
+                : `Synced ${users.length} users from ${PORTAL_USERS_SCHEMA}.${PORTAL_USERS_TABLE}. Login uses Supabase as source of truth.`,
             count: users.length
         });
     } catch (err) {
