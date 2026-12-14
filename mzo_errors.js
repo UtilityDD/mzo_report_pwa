@@ -33,6 +33,11 @@
         return window;
     }
 
+    function displayDocument() {
+        try { return window.document || document; }
+        catch (e) { return document; }
+    }
+
     function pagePath() {
         try { return window.location.pathname || ''; } catch (e) { return ''; }
     }
@@ -190,7 +195,7 @@
     function showErrorCard(opts) {
         var options = opts || {};
         var doc;
-        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        try { doc = displayDocument(); } catch (e) { doc = document; }
         if (!doc) return;
         ensureStyle(doc);
         var title = options.title || failureTitle();
@@ -237,7 +242,7 @@
     function showErrorBar() {
         var now = Date.now();
         var doc;
-        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        try { doc = displayDocument(); } catch (e) { doc = document; }
         if (!doc || doc.getElementById('mzo-error-bar')) return;
         if (now - lastBarAt < 8000) return;
         lastBarAt = now;
@@ -270,7 +275,7 @@
 
     function connectionBar() {
         var doc;
-        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        try { doc = displayDocument(); } catch (e) { doc = document; }
         if (!doc) return null;
         ensureStyle(doc);
         var bar = doc.getElementById('mzo-connection-bar');
@@ -286,7 +291,7 @@
 
     function showConnectionState(online) {
         var doc;
-        try { doc = hostWindow().document; } catch (e) { doc = document; }
+        try { doc = displayDocument(); } catch (e) { doc = document; }
         if (!doc) return;
         ensureStyle(doc);
         whenReady(doc, function () {
@@ -374,6 +379,8 @@
         var detail = (event && event.detail) || {};
         if (detail.key && failedKeys.indexOf(detail.key) === -1) failedKeys.push(detail.key);
         if (detail.cached && detail.fetched) savedStamp = detail.fetched;
+        // A usable cached dataset is a successful offline/view state, not an app error.
+        if (detail.cached) return;
         showErrorCard({
             savedOn: savedStamp,
             home: !savedStamp,

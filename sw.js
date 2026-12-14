@@ -96,7 +96,8 @@
 // v348: add poles-per-consumer average to NSC office summary tables
 // v349: fix desktop report refresh iframe reload and live DataHub refresh
 // v350: remove Install App control from login screen
-const CACHE_NAME = 'mzo-reports-cache-v350';
+// v351: keep data failures page-local and use saved CMO data without an error card
+const CACHE_NAME = 'mzo-reports-cache-v351';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

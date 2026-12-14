@@ -1036,14 +1036,6 @@
           ? MzoErrors.sheetProblem(cached)
           : (!cached || !String(cached).trim());
         if (!cached || problem) throw err;
-        var saved = '';
-        try { saved = localStorage.getItem('mzo_hub_fetched_' + cacheKey) || ''; } catch (e) {}
-        if (window.MzoErrors && MzoErrors.showErrorCard) {
-          MzoErrors.showErrorCard({
-            savedOn: saved,
-            onRetry: function () { loadData(); }
-          });
-        }
         return parseText(String(cached), options);
       });
     });
