@@ -106,6 +106,13 @@
     input[type="date"] { min-height: var(--tap); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
     .actions { margin-top: 10px; }
     .empty { color: var(--muted); font-size: 0.92rem; margin: 6px 0 0; }
+    .helper-details summary { cursor: pointer; font-weight: 600; font-size: 0.95rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    .helper-details summary::-webkit-details-marker { display: none; }
+    .helper-pre {
+      margin: 10px 0 0; padding: 10px 12px; border-radius: 8px;
+      background: #0f172a; color: #e2e8f0; font: 12px/1.45 ui-monospace, Consolas, monospace;
+      overflow-x: auto; white-space: pre;
+    }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     [hidden] { display: none !important; }
   </style>
@@ -155,10 +162,27 @@
       <p class="muted" style="margin:6px 0 0">Open one file at a time. After the upload, come back here for the next file.</p>
       <div id="queue"></div>
     </section>
+
+    <section class="card" id="unbilledHelperCard" aria-labelledby="unbilledHelperTitle" hidden>
+      <details class="helper-details">
+        <summary id="unbilledHelperTitle">
+          <span>DbVisualizer Export Script — Unbilled Consumers</span>
+          <span class="pill wait">SQL + .bat</span>
+        </summary>
+        <p class="muted" style="margin:8px 0 10px">Run this query in DbVisualizer (or download the 1-click <code>.bat</code> script to export into <code>C:\MZO_Exports\unbilled_summary.csv</code>), then add or scan that folder above to publish.</p>
+        <div class="row">
+          <button type="button" id="copyUnbilledSqlBtn">Copy DbVisualizer SQL</button>
+          <button type="button" id="dlUnbilledBatBtn">Download export_unbilled_dbvis.bat</button>
+          <a class="btn" href="/billing/unbilled.html">Open Unbilled report</a>
+        </div>
+        <pre class="helper-pre" id="unbilledSqlPre"></pre>
+      </details>
+    </section>
   </main>
 
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <script src="/lib/mzo_upload_detect.js?v=1"></script>
+  <script src="/mzo_data_hub.js?v=92"></script>
+  <script src="/lib/mzo_upload_detect.js?v=2"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
     (function () {
@@ -261,6 +285,7 @@
         }
         accessLoaded = true;
         $('addCard').hidden = !any;
+        $('unbilledHelperCard').hidden = !(perms.unbilled && perms.unbilled.canUpload);
         render();
       }
 
@@ -351,20 +376,112 @@
           else if (src && !accessLoaded) reason = '<p class="reason warn">Go online to upload this file.</p>';
           else if (src && !can) reason = '<p class="reason bad">Your account cannot upload ' + esc(src.shortLabel) + '.</p>';
           if (it.warn) reason += '<p class="reason warn">' + esc(it.warn) + '</p>';
-          const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo';
+          const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo' && src.key !== 'unbilled';
+          const btnLabel = (src && src.key === 'unbilled') ? 'Publish Unbilled to Sheet' : ('Open ' + (src ? src.shortLabel : '') + ' uploader');
+          const pubMsg = it.publishMsg ? '<p class="reason ' + (it.publishOk ? 'ok' : 'bad') + '" style="' + (it.publishOk ? 'color:var(--ok);font-weight:600;' : '') + '">' + esc(it.publishMsg) + '</p>' : '';
           div.innerHTML =
             '<div class="item-head"><span class="item-name">' + esc(it.file.name) + '</span>' +
             '<span class="pill ' + st.pill + '">' + esc(st.text) + '</span></div>' +
-            '<ul class="facts">' + facts + '</ul>' + reason +
+            '<ul class="facts">' + facts + '</ul>' + reason + pubMsg +
             (needsDate
               ? '<div class="date-row"><label for="date' + it.id + '">Data as-on date</label>' +
                 '<input type="date" id="date' + it.id + '" value="' + esc(it.date) + '" /></div>'
               : '') +
             '<div class="row actions">' +
-            (ready ? '<button type="button" class="primary" data-open="' + it.id + '"' + (navigator.onLine === false ? ' disabled' : '') + '>Open ' + esc(src.shortLabel) + ' uploader</button>' : '') +
+            (ready ? '<button type="button" class="primary" data-open="' + it.id + '"' + (navigator.onLine === false ? ' disabled' : '') + '>' + esc(btnLabel) + '</button>' : '') +
+            (it.publishOk && src && src.reportPage ? '<a class="btn" href="' + esc(src.reportPage) + '">Open ' + esc(src.shortLabel) + ' report</a>' : '') +
             '<button type="button" data-remove="' + it.id + '">Remove</button></div>';
           q.appendChild(div);
         });
+      }
+
+      // ---------- Direct publish for Unbilled Consumers ----------
+      function normalizeUnbilledCsv(csvText) {
+        const lines = String(csvText || '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter((l) => l.trim());
+        if (lines.length < 2) throw new Error('CSV contains no data rows.');
+        const parseLine = (line) => {
+          if (line.indexOf('"') === -1) return line.split(',').map((s) => s.trim());
+          const out = []; let cur = '', q = false;
+          for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (c === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+            else if (c === ',' && !q) { out.push(cur.trim()); cur = ''; }
+            else cur += c;
+          }
+          out.push(cur.trim());
+          return out;
+        };
+        const headers = parseLine(lines[0]).map((h) => h.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+        const idxOf = (names) => headers.findIndex((h) => names.includes(h));
+        const iCcc = idxOf(['CCC_CODE']);
+        const iCnt = idxOf(['UNBILLED_COUNT']);
+        const iCyc = idxOf(['BILL_CYCLE', 'CYCLE']);
+        const iCls = idxOf(['BASE_CLASS', 'CLASS', 'TARIFF_CLASS']);
+        const iDate = idxOf(['REPORT_DATE', 'AS_ON']);
+        if (iCcc < 0 || iCnt < 0) throw new Error('CSV must include CCC_CODE and UNBILLED_COUNT columns.');
+
+        const today = new Date();
+        const fallbackDate = [String(today.getDate()).padStart(2, '0'), String(today.getMonth() + 1).padStart(2, '0'), today.getFullYear()].join('-');
+        const escCell = (v) => /[,"\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+        const accepted = [];
+        let rejected = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseLine(lines[i]);
+          const ccc = String(cols[iCcc] || '').trim();
+          const cnt = parseInt(String(cols[iCnt] || '').replace(/,/g, ''), 10);
+          if (!ccc || !ccc.startsWith('66') || !Number.isFinite(cnt) || cnt <= 0) { rejected++; continue; }
+          const cycRaw = iCyc >= 0 ? String(cols[iCyc] || '').trim().toUpperCase() : '';
+          const cyc = (cycRaw.includes('3MON') || cycRaw.includes('QUART') || cycRaw.includes('QTR')) ? 'Quarterly' : 'Monthly';
+          const cls = iCls >= 0 ? (String(cols[iCls] || '').trim() || 'Misc') : 'Misc';
+          const rd = (iDate >= 0 && String(cols[iDate] || '').trim()) ? String(cols[iDate]).trim() : fallbackDate;
+          accepted.push([ccc, cyc, cls, cnt, rd].map(escCell).join(','));
+        }
+        if (!accepted.length) throw new Error('No valid Malda Zone (66*) rows with positive UNBILLED_COUNT found.');
+        return {
+          csv: 'CCC_CODE,BILL_CYCLE,BASE_CLASS,UNBILLED_COUNT,REPORT_DATE\n' + accepted.join('\n'),
+          rowsRead: lines.length - 1,
+          rowsAccepted: accepted.length,
+          rowsRejected: rejected
+        };
+      }
+
+      async function publishUnbilledItem(it, btn) {
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+        it.publishMsg = '';
+        it.publishOk = false;
+        try {
+          let csvText;
+          if (/\.csv$/i.test(it.file.name) && it.det.headerRow === 0) {
+            csvText = await it.file.text();
+          } else {
+            const buf = await it.file.arrayBuffer();
+            csvText = D.sheetToCsvFromHeader(XLSX, buf, it.det.sheetName, it.det.headerRow);
+          }
+          const checked = normalizeUnbilledCsv(csvText);
+          const res = await fetch('/api/unbilled/publish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ csv: checked.csv })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success') {
+            throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
+          }
+          try { localStorage.setItem(LAST_ROWS_PREFIX + 'unbilled', String(checked.rowsAccepted)); } catch (e) {}
+          markSeen(it.file, 'unbilled');
+          it.seen = { at: Date.now() };
+          it.publishOk = true;
+          it.publishMsg = `Published: ${checked.rowsRead} read, ${checked.rowsAccepted} accepted, ${checked.rowsRejected} rejected · version ${data.version}`;
+          if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+            window.mzoDataHub.refresh('CACHE_UNBILLED').catch(() => {});
+          }
+          render();
+        } catch (e) {
+          it.publishOk = false;
+          it.publishMsg = e.message || String(e);
+          render();
+        }
       }
 
       // ---------- Handoff ----------
@@ -372,13 +489,14 @@
         const it = items.find((x) => x.id === id);
         if (!it || it.status !== 'ready') return;
         const src = D.getSource(it.det.source);
+        const btn = document.querySelector('[data-open="' + id + '"]');
+        if (src.key === 'unbilled') return publishUnbilledItem(it, btn);
         const dateInput = $('date' + it.id);
         const reportDate = dateInput ? dateInput.value : '';
         if (src.key !== 'defective' && src.key !== 'cmo' && !reportDate) {
           showError('Choose the data as-on date first.');
           return;
         }
-        const btn = document.querySelector('[data-open="' + id + '"]');
         if (btn) { btn.disabled = true; btn.textContent = 'Opening…'; }
         try {
           let file = it.file;
@@ -413,6 +531,54 @@
         const it = items.find((x) => x.id === Number(m[1]));
         if (it) it.date = ev.target.value;
       });
+
+      // ---------- Unbilled DbVisualizer SQL + .bat helper ----------
+      const UNBILLED_SQL = [
+        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Monthly' AS BILL_CYCLE,",
+        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
+        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
+        "FROM ISUDATA.CURR_MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
+        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
+        "UNION ALL",
+        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Quarterly' AS BILL_CYCLE,",
+        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
+        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
+        "FROM ISUDATA.CURR_3MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
+        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
+        "ORDER BY CCC_CODE, BILL_CYCLE, BASE_CLASS;"
+      ].join('\n');
+      const UNBILLED_BAT = [
+        '@echo off',
+        'setlocal',
+        'if "%DBVIS_CONNECTION%"=="" set "DBVIS_CONNECTION=ISUDATA"',
+        'if "%MZO_EXPORT_DIR%"=="" set "MZO_EXPORT_DIR=C:\\MZO_Exports"',
+        'set "DBVIS_CMD=C:\\Program Files\\DbVisualizer\\dbviscmd.bat"',
+        'if not exist "%MZO_EXPORT_DIR%" mkdir "%MZO_EXPORT_DIR%"',
+        'set "OUT_FILE=%MZO_EXPORT_DIR%\\unbilled_summary.csv"',
+        'call "%DBVIS_CMD%" -connection "%DBVIS_CONNECTION%" -sqlfile "%~dp0unbilled_summary_dbvis.sql" -outputfile "%OUT_FILE%" -outputformat csv',
+        'if errorlevel 1 (echo Failed. Set DBVIS_CONNECTION to your DbVisualizer connection name. & pause & exit /b 1)',
+        'echo Exported to %OUT_FILE%',
+        'endlocal'
+      ].join('\r\n');
+      if ($('unbilledSqlPre')) $('unbilledSqlPre').textContent = UNBILLED_SQL;
+      if ($('copyUnbilledSqlBtn')) {
+        $('copyUnbilledSqlBtn').addEventListener('click', () => {
+          navigator.clipboard.writeText(UNBILLED_SQL).then(() => {
+            $('copyUnbilledSqlBtn').textContent = 'Copied SQL';
+            setTimeout(() => { $('copyUnbilledSqlBtn').textContent = 'Copy DbVisualizer SQL'; }, 1800);
+          }).catch(() => {});
+        });
+      }
+      if ($('dlUnbilledBatBtn')) {
+        $('dlUnbilledBatBtn').addEventListener('click', () => {
+          const blob = new Blob([UNBILLED_BAT], { type: 'text/plain;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'export_unbilled_dbvis.bat';
+          a.click();
+          URL.revokeObjectURL(a.href);
+        });
+      }
 
       // ---------- Files ----------
       const fileInput = $('fileInput');

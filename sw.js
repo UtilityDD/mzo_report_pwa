@@ -117,7 +117,8 @@
 // v370: speed up docket.html load (cache-first paint, remove per-row console.log, fast CSV parse)
 // v371: add Billing sidebar tab and Unbilled Consumers report + DbVisualizer pipeline
 // v372: add Upload Center detection, handoff, and gated upload card for Unbilled Consumers
-const CACHE_NAME = 'mzo-reports-cache-v372';
+// v373: move Unbilled publish + DbVisualizer script helper into unified upload.html
+const CACHE_NAME = 'mzo-reports-cache-v373';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

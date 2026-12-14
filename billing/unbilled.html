@@ -11,7 +11,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
   <script src="/mzo_scope.js?v=2"></script>
-  <script src="/mzo_upload_handoff.js"></script>
   <script src="/mzo_present.js" defer></script>
   <script src="/home-button.js" defer></script>
   <script src="/auth.js" defer></script>
@@ -126,21 +125,6 @@
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .strong { font-weight: 700; }
 
-    .upload-card {
-      display: none; margin-bottom: 14px; padding: 14px; border-radius: 12px;
-      background: var(--mzo-surface, #1e293b);
-      border: 1px solid var(--mzo-brand, rgba(99, 102, 241, 0.45));
-    }
-    .upload-card.show { display: block; }
-    .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
-    .upload-row input[type="file"] {
-      flex: 1 1 240px; min-height: 40px; padding: 6px 10px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.3));
-      background: var(--mzo-bg, #0f172a); color: inherit; font-size: 13px;
-    }
-    .upload-status { margin: 8px 0 0; font-size: 12.5px; color: var(--mzo-text-2, #94a3b8); }
-    .upload-status.ok { color: var(--mzo-ok, #10b981); font-weight: 600; }
-    .upload-status.err { color: var(--mzo-bad, #ef4444); font-weight: 600; }
     .empty-state {
       display: none; padding: 28px 18px; text-align: center; border-radius: 12px;
       background: var(--mzo-surface, #1e293b);
@@ -234,25 +218,10 @@
       </div>
     </section>
 
-    <section class="upload-card" id="uploadCard" aria-label="Upload Unbilled Summary">
-      <div class="card-head" style="margin-bottom:4px;">
-        <h2><i class="fas fa-cloud-upload-alt" aria-hidden="true" style="color:var(--mzo-brand,#818cf8);margin-right:6px;"></i>Upload Unbilled Summary CSV</h2>
-        <span class="topbar-sub" id="uploadHint">Admin / Authorized only</span>
-      </div>
-      <div class="upload-row">
-        <input type="file" id="unbilledFileInput" accept=".csv,text/csv" />
-        <button type="button" class="btn btn-primary" id="publishBtn">
-          <i class="fas fa-upload" aria-hidden="true"></i> Publish to Sheet
-        </button>
-      </div>
-      <p class="upload-status" id="uploadStatus">Select the CSV exported from DbVisualizer (or open via Upload Center).</p>
-    </section>
-
     <section class="empty-state" id="emptyState">
       <h3>No Unbilled Consumers Data Yet</h3>
-      <p>The published Google Sheet is currently empty. Run <code>scripts/unbilled_summary_dbvis.sql</code> in DbVisualizer and paste the result into your Unbilled sheet (or push it via <code>npm run sync:unbilled</code>), then tap <strong>Refresh</strong>.</p>
-      <button type="button" class="btn btn-primary" id="copySqlBtn"><i class="fas fa-code" aria-hidden="true"></i> Copy DbVisualizer SQL</button>
-      <pre class="sql-preview" id="sqlPreview"></pre>
+      <p>Authorized users can export from DbVisualizer and publish via the unified <strong>Upload Data</strong> page, then tap <strong>Refresh</strong> here.</p>
+      <a href="/upload.html" class="btn btn-primary" style="text-decoration:none;"><i class="fas fa-cloud-upload-alt" aria-hidden="true"></i> Open Upload Data</a>
     </section>
 
     <div id="reportContent" style="display:none;">
@@ -322,20 +291,6 @@
       'use strict';
 
       const DATASET_KEY = 'CACHE_UNBILLED';
-      const SQL_SNIPPET = [
-        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Monthly' AS BILL_CYCLE,",
-        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
-        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
-        "FROM ISUDATA.CURR_MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
-        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
-        "UNION ALL",
-        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Quarterly' AS BILL_CYCLE,",
-        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
-        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
-        "FROM ISUDATA.CURR_3MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
-        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
-        "ORDER BY CCC_CODE, BILL_CYCLE, BASE_CLASS;"
-      ].join('\n');
 
       let allRows = [];
       let activeKpi = 'all';
@@ -599,8 +554,7 @@
         if (!allRows.length) {
           el('reportContent').style.display = 'none';
           el('emptyState').classList.add('show');
-          el('sqlPreview').textContent = SQL_SNIPPET;
-          el('asOnLabel').textContent = 'Waiting for first sheet upload';
+          el('asOnLabel').textContent = 'Waiting for first upload';
           return;
         }
         el('emptyState').classList.remove('show');
@@ -664,12 +618,6 @@
         el('filterToggleBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
       });
       el('refreshBtn').addEventListener('click', () => loadData(true));
-      el('copySqlBtn').addEventListener('click', () => {
-        navigator.clipboard.writeText(SQL_SNIPPET).then(() => {
-          el('copySqlBtn').innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Copied SQL';
-          setTimeout(() => { el('copySqlBtn').innerHTML = '<i class="fas fa-code" aria-hidden="true"></i> Copy DbVisualizer SQL'; }, 1800);
-        }).catch(() => {});
-      });
       el('copySummaryBtn').addEventListener('click', () => {
         const t = window.__lastUnbilledTotals;
         const cccs = window.__lastUnbilledCccs || [];
@@ -701,124 +649,9 @@
           renderAll();
         });
       });
-      async function initUploadCard() {
-        try {
-          const res = await fetch('/api/unbilled/meta', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-          if (!res.ok) return;
-          const meta = await res.json();
-          if (!meta || !meta.canUpload) return;
-
-          el('uploadCard').classList.add('show');
-          if (!meta.configured) {
-            el('uploadHint').textContent = 'Server needs UNBILLED_SHEET_SCRIPT_URL + UNBILLED_SHEET_SECRET';
-          }
-          const params = new URLSearchParams(window.location.search);
-          if (params.get('handoff') === '1' && window.MzoUploadHandoff) {
-            try {
-              const item = await window.MzoUploadHandoff.take('unbilled');
-              if (item && item.file) {
-                window.MzoUploadHandoff.fillInput(el('unbilledFileInput'), item.file);
-                el('uploadStatus').textContent = 'Loaded from Upload Center: ' + item.file.name + ' — tap Publish to Sheet.';
-                el('uploadStatus').className = 'upload-status ok';
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-      }
-
-      function validateAndNormalizeCsv(text) {
-        const parsed = Papa.parse(String(text || '').replace(/^\uFEFF/, '').trim(), { header: true, skipEmptyLines: true });
-        const raw = parsed.data || [];
-        if (!raw.length) throw new Error('CSV contains no data rows.');
-        const firstKeys = Object.keys(raw[0]).map((k) => String(k).trim().toUpperCase());
-        if (!firstKeys.includes('CCC_CODE') || !firstKeys.includes('UNBILLED_COUNT')) {
-          throw new Error('CSV must contain CCC_CODE and UNBILLED_COUNT columns (from scripts/unbilled_summary_dbvis.sql).');
-        }
-        const accepted = [];
-        let rejected = 0;
-        const esc = (v) => /[,"\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
-        const today = new Date();
-        const fallbackDate = [String(today.getDate()).padStart(2, '0'), String(today.getMonth() + 1).padStart(2, '0'), today.getFullYear()].join('-');
-
-        for (let i = 0; i < raw.length; i++) {
-          const upper = {};
-          Object.keys(raw[i] || {}).forEach((k) => { upper[String(k).trim().toUpperCase()] = raw[i][k]; });
-          const ccc = pick(upper, ['CCC_CODE', 'CCC CODE']);
-          const cnt = parseInt(pick(upper, ['UNBILLED_COUNT', 'UNBILLED COUNT']).replace(/,/g, ''), 10);
-          if (!ccc || !ccc.startsWith('66') || !Number.isFinite(cnt) || cnt <= 0) {
-            rejected++;
-            continue;
-          }
-          const cyc = normCycle(pick(upper, ['BILL_CYCLE', 'BILL CYCLE']));
-          const cls = normClass(pick(upper, ['BASE_CLASS', 'CLASS', 'TARIFF_CLASS']));
-          const rd = pick(upper, ['REPORT_DATE', 'AS_ON']) || fallbackDate;
-          accepted.push([ccc, cyc, cls, cnt, rd].map(esc).join(','));
-        }
-        if (!accepted.length) throw new Error('No valid Malda Zone (66*) rows with positive UNBILLED_COUNT found.');
-        return {
-          csv: 'CCC_CODE,BILL_CYCLE,BASE_CLASS,UNBILLED_COUNT,REPORT_DATE\n' + accepted.join('\n'),
-          rowsRead: raw.length,
-          rowsAccepted: accepted.length,
-          rowsRejected: rejected
-        };
-      }
-
-      el('publishBtn').addEventListener('click', async () => {
-        const input = el('unbilledFileInput');
-        const statusEl = el('uploadStatus');
-        const file = input.files && input.files[0];
-        if (!file) {
-          statusEl.textContent = 'Select a CSV file first.';
-          statusEl.className = 'upload-status err';
-          return;
-        }
-        if (!/\.csv$/i.test(file.name)) {
-          statusEl.textContent = 'Only CSV files are accepted here (use Upload Center for Excel files).';
-          statusEl.className = 'upload-status err';
-          return;
-        }
-        if (file.size > 4 * 1024 * 1024) {
-          statusEl.textContent = 'File is larger than 4 MB. Export the grouped summary CSV instead.';
-          statusEl.className = 'upload-status err';
-          return;
-        }
-
-        el('publishBtn').disabled = true;
-        statusEl.textContent = 'Validating and publishing…';
-        statusEl.className = 'upload-status';
-        try {
-          const text = await file.text();
-          const checked = validateAndNormalizeCsv(text);
-          const res = await fetch('/api/unbilled/publish', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify({ csv: checked.csv })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || data.status !== 'success') {
-            throw new Error(data.message || ('Upload failed (HTTP ' + res.status + ')'));
-          }
-          statusEl.textContent = `Published: ${checked.rowsRead} read, ${checked.rowsAccepted} accepted, ${checked.rowsRejected} rejected · version ${data.version}`;
-          statusEl.className = 'upload-status ok';
-          if (window.mzoDataHub && typeof mzoDataHub.refresh === 'function') {
-            await mzoDataHub.refresh(DATASET_KEY);
-          }
-          await loadData(true);
-        } catch (err) {
-          statusEl.textContent = err.message || 'Upload failed.';
-          statusEl.className = 'upload-status err';
-        } finally {
-          el('publishBtn').disabled = false;
-        }
-      });
-
       window.addEventListener('online', () => el('offlineBar').classList.remove('show'));
       window.addEventListener('offline', () => el('offlineBar').classList.add('show'));
-      document.addEventListener('DOMContentLoaded', () => {
-        initUploadCard();
-        loadData(false);
-      });
+      document.addEventListener('DOMContentLoaded', () => loadData(false));
     })();
   </script>
 </body>
