@@ -107,7 +107,8 @@
 // v359: route Stock writes and allotments through Oracle VM PocketBase
 // v361: deploy complete Oracle VM Stock allotment and snapshot proxy
 // v362: hide Administration sidebar group for non-admins on desktop
-const CACHE_NAME = 'mzo-reports-cache-v362';
+// v363: homepage DD in next 7 days card (count + amount) via DataHub
+const CACHE_NAME = 'mzo-reports-cache-v363';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

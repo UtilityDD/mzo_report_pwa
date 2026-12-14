@@ -18,9 +18,9 @@
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
-  <script src="mzo_data_hub.js?v=90"></script>
+  <script src="mzo_data_hub.js?v=91"></script>
   <script src="mzo_scope.js?v=2"></script>
-  <script src="mzo_standing.js?v=3"></script>
+  <script src="mzo_standing.js?v=4"></script>
   <script src="mzo_presets_hub.js?v=87"></script>
   <script src="mzo_docket_briefing.js"></script>
   <script src="mzo_executive_briefing.js?v=256"></script>
@@ -506,7 +506,7 @@
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: minmax(0, 3fr) minmax(260px, 1fr);
+      grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
       gap: 14px;
       align-items: stretch;
     }
@@ -4650,6 +4650,7 @@
     body:not(.mzo-desk) #deskStanding .ds-card { scroll-snap-align: start; min-height: 96px; padding: 10px 12px; gap: 2px; }
     body:not(.mzo-desk) #deskStanding .ds-label { font-size: 10.5px; }
     body:not(.mzo-desk) #deskStanding .ds-value { font-size: 20px; }
+    body:not(.mzo-desk) #deskStanding .ds-amount { font-size: 12px; }
     body:not(.mzo-desk) #deskStanding .ds-rank { font-size: 12px; }
     body:not(.mzo-desk) #deskStanding .ds-note { font-size: 10px; }
     body.mzo-desk #deskStanding { display: block; margin: 0 0 24px; font-family: 'Inter', 'Segoe UI', Roboto, sans-serif; }
@@ -4671,6 +4672,7 @@
     .ds-card.tone-bad { --ds-tone: #ef4444; }
     .ds-label { min-width: 0; font-size: 12px; font-weight: 600; color: var(--desk-text-2); }
     .ds-value { font-size: 26px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .ds-amount { font-size: 13px; font-weight: 600; color: var(--desk-text); opacity: .88; font-variant-numeric: tabular-nums; }
     .ds-rank { font-size: 13px; font-weight: 600; color: var(--ds-tone, var(--desk-text-2)); }
     .ds-extremes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .ds-extreme { display: inline-flex; align-items: center; gap: 4px; color: var(--desk-text-2); font-size: 11px; }
@@ -4986,7 +4988,7 @@
                   <i class="fas fa-chevron-down chevron"></i>
                 </div>
                 <div class="sub-options">
-                  <a class="sub-option" data-page="dd/upcomingDD.html" href="#">
+                  <a class="sub-option" data-page="dd/upcomingDD.html" data-dataset="CACHE_UPCOMING_DD" href="#">
                     <div class="app-icon visits"><i class="fas fa-calendar-alt"></i></div>
                     <span class="app-label">Upcoming DD</span>
                   </a>
@@ -7689,6 +7691,7 @@
       if (!host) return;
       const { monthNames, maxYear, maxMonth, months, atc, td } = ctx;
       const curLabel = `${monthNames[maxMonth - 1]} '${String(maxYear).slice(-2)}`;
+      const lyLabel = `vs ${monthNames[maxMonth - 1]} '${String(maxYear - 1).slice(-2)}`;
       const curAtc = seriesPointAt(atc, months, maxYear, maxMonth);
       const curTd = seriesPointAt(td, months, maxYear, maxMonth);
       const lyAtc = seriesPointAt(atc, months, maxYear - 1, maxMonth);
@@ -7710,7 +7713,7 @@
 
       host.innerHTML =
         `<table class="loss-diff-table"><caption class="visually-hidden" style="position:absolute;left:-9999px">Latest loss compared with last year and March</caption>
-          <thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">vs LY</th><th scope="col">${marLabel}</th></tr></thead>
+          <thead><tr><th scope="col"></th><th scope="col">${curLabel}</th><th scope="col">${lyLabel}</th><th scope="col">${marLabel}</th></tr></thead>
           <tbody>${row('atc', 'AT&C', curAtc, lyAtc, marAtc)}${row('td', 'T&D', curTd, lyTd, marTd)}</tbody></table>` +
         `<p class="loss-chart-diff-note"><strong>pp</strong> = percentage points (difference between two % values)</p>`;
       host.dataset.curLabel = curLabel;
@@ -8369,7 +8372,8 @@
         { key: 'mc', ds: 'CACHE_PENDING_MC', asOn: ['Report Date'] },
         { key: 'defective', ds: 'CACHE_DEFECTIVE', asOn: ['REPORT_AS_ON'] },
         { key: 'cmo', ds: 'CACHE_CMO', asOn: ['Report Date'] },
-        { key: 'docket', ds: 'CACHE_DOCKET', asOn: ['doc_crn_dt'] }
+        { key: 'docket', ds: 'CACHE_DOCKET', asOn: ['doc_crn_dt'] },
+        { key: 'dd', ds: 'CACHE_UPCOMING_DD' }
       ];
       var standingBusy = false, standingAgain = false, standingTimer = null;
 
@@ -8435,7 +8439,7 @@
         if (!document.body.classList.contains('mzo-desk')) {
           // Home summary values also load on mobile; keep other datasets desktop-only.
           missing = missing.filter(function (s) {
-            return s.key === 'mc' || s.key === 'defective' || s.key === 'docket';
+            return s.key === 'mc' || s.key === 'defective' || s.key === 'docket' || s.key === 'dd';
           });
         }
         await Promise.all(missing.map(async function (source) {
@@ -8473,7 +8477,8 @@
         mc90: 'Master Card >3m',
         def10: 'Defective >10y',
         cmo: 'CMO pending',
-        docket: 'Docket calls'
+        docket: 'Docket calls',
+        dd7: 'DD next 7 days'
       };
 
       function renderStanding(cards, unit) {
@@ -8498,12 +8503,14 @@
           var label = standingCardLabels[c.key] || c.label;
           var rankText = c.missing ? 'Not synced yet' : (c.rankText || (c.best ? 'Best ' + c.best + ' · Worst ' + c.worst : ''));
           var ariaText = c.label + ': ' + c.display;
+          if (c.amountDisplay && !c.missing) ariaText += ', ' + c.amountDisplay;
           if (rankText) ariaText += ', ' + rankText;
           if (c.asOn && !c.missing) ariaText += ', as on ' + c.asOn;
           b.setAttribute('aria-label', ariaText);
-          b.title = c.label + (c.asOn && !c.missing ? ' · As on ' + c.asOn : '') + ' — Open ' + c.title;
+          b.title = c.label + (c.amountDisplay && !c.missing ? ' · ' + c.amountDisplay : '') + (c.asOn && !c.missing ? ' · As on ' + c.asOn : '') + ' — Open ' + c.title;
           b.appendChild(el('span', 'ds-label', label));
           b.appendChild(el('span', 'ds-value', c.display));
+          if (c.amountDisplay && !c.missing) b.appendChild(el('span', 'ds-amount', c.amountDisplay));
           if (c.best && c.worst) {
             var extremes = el('span', 'ds-rank ds-extremes');
             var best = el('span', 'ds-extreme ds-extreme-best');

@@ -26,9 +26,10 @@
     { key: 'mc90', label: 'Pending Master Card > 3 months', better: 'low', kind: 'count', page: 'pending_mc.html', title: 'Pending Master Card' },
     { key: 'def10', label: 'Defective meters > 10 years', better: 'low', kind: 'count', page: 'consumer/defective_meter.html', title: 'Defective Meter' },
     { key: 'cmo', label: 'CMO grievances pending', better: 'low', kind: 'count', page: 'cmo.html', title: 'CMO Grievances', regionOnly: true },
-    { key: 'docket', label: 'Docket calls pending', better: 'low', kind: 'count', page: 'docket.html', title: 'Docket Calls' }
+    { key: 'docket', label: 'Docket calls pending', better: 'low', kind: 'count', page: 'docket.html', title: 'Docket Calls' },
+    { key: 'dd7', label: 'DD in next 7 days', better: 'low', kind: 'count', page: 'dd/upcomingDD.html', title: 'Upcoming DD' }
   ];
-  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket'];
+  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7'];
 
   function str(v) { return v == null ? '' : String(v).trim(); }
   function num(v) {
@@ -155,6 +156,40 @@
 
   function docketFigures(scopeApi, rows) {
     return tally(scopeApi, rows, { codeKeys: ['ccc_code', 'CCC_CODE'], nameKeys: ['ccc_name'] });
+  }
+
+  // Upcoming DD: DISCON_DT (YYYYMMDD) + 180 days, uncleared (OUTSTANDING > 0), due today through +7 days.
+  function parseYmd8(v) {
+    var s = str(v).replace(/\.0+$/, '');
+    if (!/^\d{8}$/.test(s)) return null;
+    var d = new Date(parseInt(s.slice(0, 4), 10), parseInt(s.slice(4, 6), 10) - 1, parseInt(s.slice(6, 8), 10));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function dd7Figures(scopeApi, rows, now) {
+    var today = now ? new Date(now) : new Date();
+    today.setHours(0, 0, 0, 0);
+    var out = { ccc: {}, division: {}, region: {}, zone: 0 };
+    var amt = { ccc: {}, division: {}, region: {}, zone: 0 };
+    (rows || []).forEach(function (r) {
+      var osd = num(r && r.OUTSTANDING);
+      if (!osd || osd <= 0) return;
+      var discon = parseYmd8(r && r.DISCON_DT);
+      if (!discon) return;
+      var due = new Date(discon);
+      due.setDate(due.getDate() + 180);
+      var days = Math.ceil((due.getTime() - today.getTime()) / 86400000);
+      if (days < 0 || days > 7) return;
+      var p = resolveCcc(scopeApi, r, ['CCC_CODE', 'OFFICE_CODE'], ['CCC_NAME', 'CCC']);
+      if (!p || !p.region) return;
+      out.zone += 1;
+      amt.zone += osd;
+      if (p.ccc) { out.ccc[p.ccc] = (out.ccc[p.ccc] || 0) + 1; amt.ccc[p.ccc] = (amt.ccc[p.ccc] || 0) + osd; }
+      if (p.division) { out.division[p.division] = (out.division[p.division] || 0) + 1; amt.division[p.division] = (amt.division[p.division] || 0) + osd; }
+      out.region[p.region] = (out.region[p.region] || 0) + 1;
+      amt.region[p.region] = (amt.region[p.region] || 0) + osd;
+    });
+    out.amount = amt;
+    return out;
   }
 
   // CMO sheet has only a District; district = region. Pending = not disposed.
@@ -334,12 +369,13 @@
     if (sources.defective) figs.def10 = def10Figures(scopeApi, sources.defective);
     if (sources.cmo) figs.cmo = cmoFigures(scopeApi, sources.cmo);
     if (sources.docket) figs.docket = docketFigures(scopeApi, sources.docket);
+    if (sources.dd) figs.dd7 = dd7Figures(scopeApi, sources.dd, sources._now);
 
     var isRate = function (c) { return c.kind === 'pct'; };
     var list = keys ? CARDS.filter(function (c) { return keys.indexOf(c.key) >= 0; }) : CARDS;
     return list.map(function (c) {
       var f = figs[c.key];
-      var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective' }[c.key] || c.key;
+      var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd' }[c.key] || c.key;
       var card = { key: c.key, label: c.label, page: c.page, title: c.title, better: c.better, asOn: (asOn && (asOn[c.key] || asOn[srcKey])) || (f && f.asOn) || '' };
       // Region-only data (CMO): not shown to CCC or division logins.
       if (c.regionOnly && (unit.level === 'ccc' || unit.level === 'division')) { card.hidden = true; return card; }
@@ -377,6 +413,11 @@
       }
       card.value = value;
       card.display = fmt(value, c.kind);
+      if (f.amount) {
+        var amtVal = unit.level === 'zone' ? f.amount.zone : (f.amount[unit.level][unit.name] || 0);
+        card.amount = amtVal;
+        card.amountDisplay = fmt(amtVal, 'money');
+      }
       if (value == null) card.missing = true;
       return card;
     });
@@ -447,7 +488,7 @@
   }
 
   var api = { CARDS: CARDS, HOME_KEYS: HOME_KEYS, renderBrief: renderBrief, rankFor: rankFor, compute: compute, rankOf: rankOf, tone: tone, ordinal: ordinal, fmt: fmt, unitOfScope: unitOfScope,
-    _internals: { nsc30Figures: nsc30Figures, mc90Figures: mc90Figures, def10Figures: def10Figures, cmoFigures: cmoFigures, docketFigures: docketFigures, nscFigures: nscFigures, mcFigures: mcFigures, lossFigures: lossFigures, capexFigures: capexFigures, defectiveFigures: defectiveFigures, loadExtFigures: loadExtFigures } };
+    _internals: { nsc30Figures: nsc30Figures, mc90Figures: mc90Figures, def10Figures: def10Figures, cmoFigures: cmoFigures, docketFigures: docketFigures, dd7Figures: dd7Figures, nscFigures: nscFigures, mcFigures: mcFigures, lossFigures: lossFigures, capexFigures: capexFigures, defectiveFigures: defectiveFigures, loadExtFigures: loadExtFigures } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.MzoStanding = api;
 })(typeof window !== 'undefined' ? window : globalThis);

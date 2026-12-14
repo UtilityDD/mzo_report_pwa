@@ -15,7 +15,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
 
-  <!-- MZO Scope & Presentation -->
+  <!-- MZO DataHub, Scope & Presentation -->
+  <script src="../mzo_data_hub.js?v=91"></script>
   <script src="../mzo_present.js" defer></script>
   <script src="../mzo_scope.js"></script>
 
@@ -1156,8 +1157,23 @@
       loadingOverlay.style.display = 'flex';
 
       try {
-        const response = await fetch(CSV_URL);
-        const csvText = await response.text();
+        let csvText = '';
+        if (window.mzoDataHub) {
+          try {
+            await window.mzoDataHub.waitForDataset('CACHE_UPCOMING_DD');
+            const cached = await window.mzoDataHub.get('CACHE_UPCOMING_DD');
+            if (typeof cached === 'string' && cached.trim()) {
+              csvText = cached;
+            }
+          } catch (_) {}
+        }
+        if (!csvText && navigator.onLine !== false) {
+          const response = await fetch(CSV_URL);
+          csvText = await response.text();
+        }
+        if (!csvText) {
+          throw new Error(navigator.onLine === false ? 'Offline and no saved Upcoming DD copy' : 'Empty dataset');
+        }
 
         const parseResult = Papa.parse(csvText, { header: true, skipEmptyLines: true });
         const rawRows = parseResult.data || [];

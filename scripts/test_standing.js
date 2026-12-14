@@ -148,7 +148,7 @@ const cm = T.cmoFigures(Scope, [
 assert.strictEqual(cm.zone, 2);
 assert.strictEqual(cm.region.Malda, 1);
 assert.strictEqual(cm.region.Raiganj, 1);
-const homeSrc = { nsc: [{ APPL_NO: 'A1', CCC_CODE: '6611108', DelaySerial: '6' }], mc: [], defective: [], cmo: [{ District: 'Malda', 'Pending With': 'SE' }], docket: [] };
+const homeSrc = { nsc: [{ APPL_NO: 'A1', CCC_CODE: '6611108', DelaySerial: '6' }], mc: [], defective: [], cmo: [{ District: 'Malda', 'Pending With': 'SE' }], docket: [], dd: [] };
 const homeCcc = S.compute(Scope, cccScope, homeSrc, {}, S.HOME_KEYS);
 assert.deepStrictEqual(homeCcc.map((c) => c.key), S.HOME_KEYS);
 assert.strictEqual(card(homeCcc, 'cmo').hidden, true, 'CMO hidden for CCC logins');
@@ -159,5 +159,40 @@ assert.strictEqual(card(homeReg, 'cmo').value, 1);
 assert.strictEqual(card(homeReg, 'cmo').rankText, '3rd of 3');
 const homeZone = S.compute(Scope, { unscoped: true }, homeSrc, {}, S.HOME_KEYS);
 assert.strictEqual(card(homeZone, 'cmo').value, 1);
+
+// DD in next 7 days (Today + next 7 days, i.e. 0..7 days until DISCON_DT + 180d, OUTSTANDING > 0).
+const ddNow = new Date(2026, 11, 14); // 2026-12-14 local
+function disconForOffset(daysFromNow) {
+  const d = new Date(ddNow);
+  d.setDate(d.getDate() + daysFromNow - 180);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}${m}${day}`;
+}
+const ddRows = [
+  { CCC_CODE: '6611108', DISCON_DT: disconForOffset(-1), OUTSTANDING: '50000' },  // overdue: excluded
+  { CCC_CODE: '6611108', DISCON_DT: disconForOffset(0), OUTSTANDING: '120000' },  // due today: included (Fulbari)
+  { CCC_CODE: '6611108', DISCON_DT: disconForOffset(7), OUTSTANDING: '30000' },   // due +7d: included (Fulbari)
+  { CCC_CODE: '6611108', DISCON_DT: disconForOffset(8), OUTSTANDING: '90000' },   // due +8d: excluded
+  { CCC_CODE: '6611108', DISCON_DT: disconForOffset(3), OUTSTANDING: '0' },       // cleared: excluded
+  { CCC_CODE: '6621101', DISCON_DT: disconForOffset(2), OUTSTANDING: '200000' },  // Itahar (Raiganj): included
+  { CCC_CODE: '3445102', DISCON_DT: disconForOffset(1), OUTSTANDING: '999999' }   // other zone: excluded
+];
+const dd7 = T.dd7Figures(Scope, ddRows, ddNow);
+assert.strictEqual(dd7.zone, 3, 'counts 0..7d uncleared in Malda Zone only');
+assert.strictEqual(dd7.amount.zone, 350000);
+assert.strictEqual(dd7.ccc.Fulbari, 2);
+assert.strictEqual(dd7.amount.ccc.Fulbari, 150000);
+assert.strictEqual(dd7.division.Malda, 2);
+assert.strictEqual(dd7.region.Raiganj, 1);
+assert.strictEqual(dd7.amount.region.Raiganj, 200000);
+const ddHomeCcc = S.compute(Scope, cccScope, { dd: ddRows, _now: ddNow }, {}, ['dd7']);
+assert.strictEqual(ddHomeCcc[0].value, 2);
+assert.strictEqual(ddHomeCcc[0].amount, 150000);
+assert.strictEqual(ddHomeCcc[0].amountDisplay, '₹1.5 L');
+const ddHomeZone = S.compute(Scope, { unscoped: true }, { dd: ddRows, _now: ddNow }, {}, ['dd7']);
+assert.strictEqual(ddHomeZone[0].value, 3);
+assert.strictEqual(ddHomeZone[0].amountDisplay, '₹3.5 L');
 
 console.log('standing tests passed');
