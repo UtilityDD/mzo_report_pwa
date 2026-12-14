@@ -30,7 +30,7 @@
     { key: 'dd7', label: 'DD in next 7 days', better: 'low', kind: 'count', page: 'dd/upcomingDD.html', title: 'Upcoming DD' },
     { key: 'top20def', label: 'Top 20 Defaulters', better: 'low', kind: 'money', page: 'disconnection.html', title: 'Disconnection Tracker' }
   ];
-  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7', 'top20def'];
+  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7', 'top20def', 'capex'];
 
   function str(v) { return v == null ? '' : String(v).trim(); }
   function num(v) {
@@ -591,7 +591,7 @@
    * Filtered rows for a home KPI card modal, matching compute() exactly.
    * Returns { columns: [{ label, align }], rows: [[cell,...]], totalCount, totalAmount, note }.
    */
-  function rowsForCard(scopeApi, scope, cardKey, rawRows, now) {
+  function rowsForCard(scopeApi, scope, cardKey, rawRows, now, extra) {
     var list = Array.isArray(rawRows) ? rawRows : [];
     if (cardKey === 'nsc30') {
       var seen = Object.create(null);
@@ -841,6 +841,62 @@
         totalAmount: sumAmt,
         totalAmountDisplay: fmt(sumAmt, 'money'),
         note: 'Top 20 uncleared defaulters by OSD (excluding Fully Paid).'
+      };
+    }
+
+    if (cardKey === 'capex') {
+      var T = tree(scopeApi);
+      var costcenter = (extra && extra.costcenter) || [];
+      var vendors = (extra && extra.vendors) || [];
+      var unitOf = Object.create(null);
+      costcenter.forEach(function (e) {
+        if (e && e['Cost Cen_Code']) {
+          unitOf[str(e['Cost Cen_Code'])] = { unit: str(e['Unit Name']), division: str(e['Division Name']) };
+        }
+      });
+      var vendorNameOf = Object.create(null);
+      vendors.forEach(function (v) {
+        if (v && v.VENDOR_NO && v.NAME) vendorNameOf[str(v.VENDOR_NO)] = str(v.NAME);
+      });
+      var byVendor = Object.create(null);
+      var grandTotal = 0;
+      list.forEach(function (r) {
+        var val = num(r && r['Net Balance Value']);
+        if (!val) return;
+        var u = unitOf[str(r && r['Cost Centre'])];
+        if (!u) return;
+        var div = scopeApi.divisionNameOf ? scopeApi.divisionNameOf(u.division) : '';
+        var reg = div ? (T.divRegion[div] || '') : '';
+        var ccc = '';
+        var m = u.unit.match(/^(.*?)\s+CCC$/i);
+        if (m) {
+          var pc = scopeApi.parentOfCcc ? scopeApi.parentOfCcc(m[1]) : null;
+          if (pc) { ccc = pc.ccc; if (!div) div = pc.division; if (!reg) reg = pc.region; }
+        }
+        if (!inScope(scope, { region: reg, division: div, ccc: ccc })) return;
+        var vCode = str(r && r.Vendor);
+        var vName = (vCode && vendorNameOf[vCode]) || (vCode ? ('Vendor ' + vCode) : 'Unknown Vendor');
+        byVendor[vName] = (byVendor[vName] || 0) + val;
+        grandTotal += val;
+      });
+      var vList = Object.keys(byVendor)
+        .map(function (name) { return { name: name, value: byVendor[name] }; })
+        .filter(function (x) { return Math.abs(x.value) >= 0.01; })
+        .sort(function (a, b) { return b.value - a.value; });
+      return {
+        columns: [
+          { label: 'Vendor' },
+          { label: 'Advance (₹)', align: 'right' },
+          { label: 'Share', align: 'right' }
+        ],
+        rows: vList.map(function (x) {
+          var pct = grandTotal ? ((x.value / grandTotal) * 100).toFixed(1) + '%' : '—';
+          return [x.name, '₹' + Math.round(x.value).toLocaleString('en-IN'), pct];
+        }),
+        totalCount: vList.length,
+        totalAmount: grandTotal,
+        totalAmountDisplay: fmt(grandTotal, 'money'),
+        note: 'Vendor-wise net balance value (open Capex Summary for full details).'
       };
     }
 

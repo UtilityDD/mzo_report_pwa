@@ -112,7 +112,8 @@
 // v365: show lowest and highest AT&C loss Division and CCC under home loss table
 // v366: show Zone-wide lowest/highest AT&C loss Division and CCC for all users
 // v367: add Top 20 Defaulters home KPI card from Disconnection Tracker
-const CACHE_NAME = 'mzo-reports-cache-v367';
+// v368: add Advance to Vendor (Capex) home KPI card with vendor-wise drill-down
+const CACHE_NAME = 'mzo-reports-cache-v368';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

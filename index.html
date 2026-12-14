@@ -20,7 +20,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
   <script src="mzo_data_hub.js?v=91"></script>
   <script src="mzo_scope.js?v=2"></script>
-  <script src="mzo_standing.js?v=6"></script>
+  <script src="mzo_standing.js?v=7"></script>
   <script src="mzo_presets_hub.js?v=87"></script>
   <script src="mzo_docket_briefing.js"></script>
   <script src="mzo_executive_briefing.js?v=256"></script>
@@ -8546,7 +8546,10 @@
         { key: 'cmo', ds: 'CACHE_CMO', asOn: ['Report Date'] },
         { key: 'docket', ds: 'CACHE_DOCKET', asOn: ['doc_crn_dt'] },
         { key: 'dd', ds: 'CACHE_UPCOMING_DD' },
-        { key: 'disconnection', ds: 'CACHE_DISCONNECTION' }
+        { key: 'disconnection', ds: 'CACHE_DISCONNECTION' },
+        { key: 'capex', ds: 'CACHE_CAPEX', asOn: ['Reporting Date'] },
+        { key: 'costcenter', ds: 'CACHE_COSTCENTER' },
+        { key: 'vendors', ds: 'CACHE_VENDORS' }
       ];
       var standingBusy = false, standingAgain = false, standingTimer = null;
 
@@ -8612,7 +8615,7 @@
         if (!document.body.classList.contains('mzo-desk')) {
           // Home summary values also load on mobile; keep other datasets desktop-only.
           missing = missing.filter(function (s) {
-            return s.key === 'mc' || s.key === 'defective' || s.key === 'docket' || s.key === 'dd' || s.key === 'disconnection';
+            return s.key === 'mc' || s.key === 'defective' || s.key === 'docket' || s.key === 'dd' || s.key === 'disconnection' || s.key === 'capex' || s.key === 'costcenter' || s.key === 'vendors';
           });
         }
         await Promise.all(missing.map(async function (source) {
@@ -8652,7 +8655,8 @@
         cmo: 'CMO pending',
         docket: 'Docket calls',
         dd7: 'DD next 7 days',
-        top20def: 'Top 20 Defaulters'
+        top20def: 'Top 20 Defaulters',
+        capex: 'Advance to Vendor'
       };
       var lastStandingSources = {};
       var dsModal = null, dsModalReturnFocus = null;
@@ -8829,8 +8833,12 @@
         }
 
         var scope = window.MzoScope.getScope();
-        var data = window.MzoStanding.rowsForCard(window.MzoScope, scope, c.key, raw);
-        var parts = [data.totalCount.toLocaleString('en-IN') + (c.key === 'def10' ? ' meters' : ' items')];
+        var data = window.MzoStanding.rowsForCard(window.MzoScope, scope, c.key, raw, null, {
+          costcenter: lastStandingSources.costcenter,
+          vendors: lastStandingSources.vendors
+        });
+        var countUnit = c.key === 'def10' ? ' meters' : (c.key === 'capex' ? ' vendors' : ' items');
+        var parts = [data.totalCount.toLocaleString('en-IN') + countUnit];
         if (data.totalAmountDisplay) parts.push('Total ' + data.totalAmountDisplay);
         if (c.asOn) parts.push('As on ' + c.asOn);
         m.sub.textContent = parts.join(' · ');

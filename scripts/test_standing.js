@@ -264,4 +264,26 @@ assert.strictEqual(t20List.rows[0][0], 'DC1');
 assert.strictEqual(t20List.rows[1][0], 'PP1');
 assert.strictEqual(t20List.rows[1][4], 'Partially Paid');
 
+// Capex (Advance to Vendor) vendor-wise drill-down.
+const capexRows = [
+  { 'Cost Centre': 'C1', Vendor: 'V1', 'Net Balance Value': '1,00,000' },
+  { 'Cost Centre': 'C2', Vendor: 'V1', 'Net Balance Value': '50,000' },
+  { 'Cost Centre': 'C2', Vendor: 'V2', 'Net Balance Value': '2,00,000' },
+  { 'Cost Centre': 'C3', Vendor: 'V2', 'Net Balance Value': '75,000' }
+];
+const vendorRows = [
+  { VENDOR_NO: 'V1', NAME: 'Alpha Infra' },
+  { VENDOR_NO: 'V2', NAME: 'Beta Power' }
+];
+const capListDiv = S.rowsForCard(Scope, divScope, 'capex', capexRows, null, { costcenter, vendors: vendorRows });
+assert.strictEqual(capListDiv.totalCount, 2);
+assert.strictEqual(capListDiv.totalAmount, 350000);
+assert.strictEqual(capListDiv.rows[0][0], 'Beta Power', 'sorted by highest advance first');
+assert.strictEqual(capListDiv.rows[0][1], '₹2,00,000');
+assert.strictEqual(capListDiv.rows[1][0], 'Alpha Infra');
+assert.strictEqual(capListDiv.rows[1][1], '₹1,50,000');
+const capListCcc = S.rowsForCard(Scope, cccScope, 'capex', capexRows, null, { costcenter, vendors: vendorRows });
+assert.strictEqual(capListCcc.totalCount, 1);
+assert.strictEqual(capListCcc.totalAmount, 100000);
+
 console.log('standing tests passed');
