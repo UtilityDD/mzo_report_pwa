@@ -1191,26 +1191,66 @@
             return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
         }
 
+        function docketFingerprint(csvText) {
+            if (typeof csvText !== 'string') return '';
+            return csvText.length + ':' + csvText.slice(0, 80) + ':' + csvText.slice(-80);
+        }
+
+        async function peekCachedDocketCsv() {
+            if (typeof mzoDataHub === 'undefined' || typeof mzoDataHub._peek !== 'function') return null;
+            try {
+                const cached = await mzoDataHub._peek('CACHE_DOCKET');
+                return (typeof cached === 'string' && cached.trim()) ? cached : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        async function fetchLiveDocketCsv() {
+            if (typeof mzoDataHub === 'undefined') throw new Error('DataHub is unavailable.');
+            await mzoDataHub.waitForDataset('CACHE_DOCKET');
+            const csvText = await mzoDataHub.get('CACHE_DOCKET');
+            if (!csvText) throw new Error('No saved Docket Calls data is available.');
+            return csvText;
+        }
+
+        function applyDocketCsv(csvText, isRefresh) {
+            let parsed = parseCsv(csvText);
+            if (window.MzoScope) parsed = window.MzoScope.filterRows(parsed);
+            docketCallData = parsed;
+            loadingIndicator.style.display = 'none';
+
+            if (docketCallData.length === 0) {
+                if (errorMessage.dataset.loadFailed !== "true") {
+                    errorMessage.textContent = "No docket calls are available for your office scope right now.";
+                }
+                errorMessage.style.display = 'block';
+                return;
+            }
+            errorMessage.style.display = 'none';
+            probTypeCardsContainer.style.display = 'grid';
+            regionSummaryCardsContainer.style.display = 'flex';
+            updateDashboard();
+            if (!isRefresh && window.MzoScope) window.MzoScope.lockFilters();
+        }
+
         async function fetchCsvData() {
             loadingIndicator.style.display = 'block';
             errorMessage.style.display = 'none';
             locationFilterPanel.style.display = 'none';
             refineFilterPanel.style.display = 'none';
             probTypeCardsContainer.style.display = 'none';
-            regionSummaryCardsContainer.style.display = 'none'; // Hide region summary on load
+            regionSummaryCardsContainer.style.display = 'none';
 
             try {
-                if (typeof mzoDataHub === 'undefined') throw new Error('DataHub is unavailable.');
-                await mzoDataHub.waitForDataset('CACHE_DOCKET');
-                const csvText = await mzoDataHub.get('CACHE_DOCKET');
-                if (!csvText) throw new Error('No saved Docket Calls data is available.');
+                const csvText = await fetchLiveDocketCsv();
                 return parseCsv(csvText);
             } catch (error) {
                 console.error("Error fetching or parsing CSV:", error);
                 errorMessage.textContent = "Could not load Docket Calls. Check your connection and try again.";
                 errorMessage.dataset.loadFailed = "true";
                 errorMessage.style.display = 'block';
-                return []; // Return empty array on error
+                return [];
             } finally {
                 loadingIndicator.style.display = 'none';
             }
@@ -1218,57 +1258,51 @@
 
         /**
          * Parses CSV text into an array of objects, handling commas within double quotes.
-         * Assumes the first row is the header.
-         * @param {string} csvText - The CSV data as a string.
-         * @returns {Array} An array of objects.
+         * Fast-paths unquoted lines for speed.
          */
         function parseCsv(csvText) {
-            const lines = csvText.trim().split('\n');
+            const lines = String(csvText || '').trim().split(/\r?\n/);
             if (lines.length === 0) return [];
 
-            const headers = lines[0].split(',').map(header => header.trim());
+            const headers = lines[0].split(',').map(header => header.trim().replace(/^"|"$/g, ''));
+            const colCount = headers.length;
             const data = [];
 
             for (let i = 1; i < lines.length; i++) {
                 const line = lines[i];
-                const values = [];
-                let inQuote = false;
-                let currentField = '';
-
-                for (let j = 0; j < line.length; j++) {
-                    const char = line[j];
-                    if (char === '"') {
-                        // Handle escaped quotes within a quoted field (e.g., "abc""def")
-                        if (inQuote && line[j + 1] === '"') {
-                            currentField += '"';
-                            j++; // Skip the next quote as it's an escape
+                if (!line) continue;
+                let values;
+                if (line.indexOf('"') === -1) {
+                    values = line.split(',');
+                } else {
+                    values = [];
+                    let inQuote = false;
+                    let currentField = '';
+                    for (let j = 0; j < line.length; j++) {
+                        const char = line[j];
+                        if (char === '"') {
+                            if (inQuote && line[j + 1] === '"') {
+                                currentField += '"';
+                                j++;
+                            } else {
+                                inQuote = !inQuote;
+                            }
+                        } else if (char === ',' && !inQuote) {
+                            values.push(currentField);
+                            currentField = '';
                         } else {
-                            inQuote = !inQuote;
+                            currentField += char;
                         }
-                    } else if (char === ',' && !inQuote) {
-                        values.push(currentField);
-                        currentField = '';
-                    } else {
-                        currentField += char;
                     }
+                    values.push(currentField);
                 }
-                values.push(currentField); // Add the last field
 
-                // Trim all values after parsing
-                const trimmedValues = values.map(val => val.trim());
-
-                if (trimmedValues.length !== headers.length) {
-                    console.warn(`Skipping malformed row due to incorrect number of fields: ${line}`);
-                    console.warn(`Expected ${headers.length} fields, got ${trimmedValues.length} fields.`);
-                    console.warn(`Headers: ${headers}`);
-                    console.warn(`Parsed Values: ${trimmedValues}`);
-                    continue;
-                }
+                if (values.length !== colCount) continue;
 
                 const row = {};
-                headers.forEach((header, index) => {
-                    row[header] = trimmedValues[index];
-                });
+                for (let k = 0; k < colCount; k++) {
+                    row[headers[k]] = values[k].trim();
+                }
                 data.push(row);
             }
             return data;
@@ -1279,57 +1313,31 @@
          * @returns {Array} The filtered data.
          */
         function getFilteredData() {
-            let filtered = docketCallData; // Start with all data
-            console.log("--- Filtering Process Started ---");
-            console.log("Initial data length:", filtered.length);
+            let filtered = docketCallData;
 
-            // Filter by Region
             if (selectedRegion && selectedRegion !== "All") {
                 const regionCodePrefix = regionData[selectedRegion].code.substring(0, 3);
-                filtered = filtered.filter(d => {
-                    // Check if Divn_code exists and starts with the region code prefix
-                    const matches = d.Divn_code && d.Divn_code.startsWith(regionCodePrefix);
-                    console.log(`Region filter: d.Divn_code='${d.Divn_code}', prefix='${regionCodePrefix}', matches=${matches}`);
-                    return matches;
-                });
-                console.log(`Filtered by Region (${selectedRegion}, prefix ${regionCodePrefix}): ${filtered.length} records`);
+                filtered = filtered.filter(d => d.Divn_code && d.Divn_code.startsWith(regionCodePrefix));
             }
 
-            // Filter by Division (dependent on Region selection)
             if (selectedDivision && selectedDivision !== "All") {
                 const divisionCodeFull = regionData[selectedRegion]?.divisions[selectedDivision]?.code;
                 if (divisionCodeFull) {
-                    // Use the first 4 characters of the full division code for comparison with CSV's Divn_code
                     const divisionCodeCsvFormat = divisionCodeFull.substring(0, 4);
-                    filtered = filtered.filter(d => {
-                        // Check if Divn_code exists and matches the 4-digit division code
-                        const matches = d.Divn_code === divisionCodeCsvFormat;
-                        console.log(`Division filter: d.Divn_code='${d.Divn_code}', targetCode='${divisionCodeCsvFormat}' (from ${divisionCodeFull}), matches=${matches}`);
-                        return matches;
-                    });
-                    console.log(`Filtered by Division (${selectedDivision}, code ${divisionCodeFull}): ${filtered.length} records`);
+                    filtered = filtered.filter(d => d.Divn_code === divisionCodeCsvFormat);
                 } else {
-                    filtered = []; // If selectedDivision doesn't map to a code, no data matches
-                    console.log(`Division code not found for ${selectedDivision}. Filtered length: ${filtered.length}`);
+                    filtered = [];
                 }
             }
 
-            // Filter by CCC (dependent on Division selection)
             if (selectedCCC && selectedCCC !== "All") {
                 const cccCode = regionData[selectedRegion]?.divisions[selectedDivision]?.cccs[selectedCCC];
                 if (cccCode) {
-                    filtered = filtered.filter(d => {
-                        const matches = d.ccc_code === cccCode;
-                        console.log(`CCC filter: d.ccc_code='${d.ccc_code}', targetCode='${cccCode}', matches=${matches}`);
-                        return matches;
-                    });
-                    console.log(`Filtered by CCC (${selectedCCC}, code ${cccCode}): ${filtered.length} records`);
+                    filtered = filtered.filter(d => d.ccc_code === cccCode);
                 } else {
-                    filtered = []; // If selectedCCC doesn't map to a code, no data matches
-                    console.log(`CCC code not found for ${selectedCCC}. Filtered length: ${filtered.length}`);
+                    filtered = [];
                 }
             }
-            console.log("--- Filtering Process End ---");
             return filtered;
         }
 
@@ -1984,36 +1992,52 @@ ${dockets
             updateDashboard();
         });
 
-        // Initial load of the dashboard: fetch data then update
+        // Initial load: paint immediately from IndexedDB cache if present, revalidate in background.
         document.addEventListener('DOMContentLoaded', async () => {
-            docketCallData = await fetchCsvData();
-            if (window.MzoScope) docketCallData = window.MzoScope.filterRows(docketCallData);
-
-            // If live data fetch fails or returns empty, show error
-            if (docketCallData.length === 0) {
-                if (errorMessage.dataset.loadFailed !== "true") {
-                    errorMessage.textContent = "No docket calls are available for your office scope right now.";
+            const cachedCsv = await peekCachedDocketCsv();
+            if (cachedCsv) {
+                const fpBefore = docketFingerprint(cachedCsv);
+                applyDocketCsv(cachedCsv, false);
+                if (navigator.onLine !== false) {
+                    fetchLiveDocketCsv().then(freshCsv => {
+                        if (docketFingerprint(freshCsv) !== fpBefore) {
+                            applyDocketCsv(freshCsv, true);
+                        }
+                    }).catch(() => {});
                 }
+                return;
+            }
+
+            loadingIndicator.style.display = 'block';
+            errorMessage.style.display = 'none';
+            locationFilterPanel.style.display = 'none';
+            refineFilterPanel.style.display = 'none';
+            probTypeCardsContainer.style.display = 'none';
+            regionSummaryCardsContainer.style.display = 'none';
+            try {
+                const liveCsv = await fetchLiveDocketCsv();
+                applyDocketCsv(liveCsv, false);
+            } catch (error) {
+                console.error("Error fetching or parsing CSV:", error);
+                loadingIndicator.style.display = 'none';
+                errorMessage.textContent = "Could not load Docket Calls. Check your connection and try again.";
+                errorMessage.dataset.loadFailed = "true";
                 errorMessage.style.display = 'block';
-            } else {
-                errorMessage.style.display = 'none'; // Hide error if live data loaded
-                probTypeCardsContainer.style.display = 'grid'; // Show cards grid
-                regionSummaryCardsContainer.style.display = 'flex'; // Changed to flex to align with new CSS
-                updateDashboard(); // Initial render of filters and data
-                if (window.MzoScope) window.MzoScope.lockFilters();
             }
         });
+        let cccCodeToNameCache = null;
         function getCCCNameByCode(code) {
-            for (const region of Object.values(regionData)) {
-                for (const division of Object.values(region.divisions)) {
-                    for (const [name, cccCode] of Object.entries(division.cccs)) {
-                        if (cccCode === code) {
-                            return name;
+            if (!cccCodeToNameCache) {
+                cccCodeToNameCache = Object.create(null);
+                for (const region of Object.values(regionData)) {
+                    for (const division of Object.values(region.divisions)) {
+                        for (const [name, cccCode] of Object.entries(division.cccs)) {
+                            cccCodeToNameCache[cccCode] = name;
                         }
                     }
                 }
             }
-            return null;
+            return cccCodeToNameCache[code] || null;
         }
         /**
          * Displays detailed information about a docket, or multiple dockets if a duplicate Con ID is clicked.
