@@ -453,7 +453,7 @@
     if (sources.disconnection) figs.top20def = top20defFigures(scopeApi, sources.disconnection);
 
     var isRate = function (c) { return c.kind === 'pct'; };
-    var list = keys ? CARDS.filter(function (c) { return keys.indexOf(c.key) >= 0; }) : CARDS;
+    var list = keys ? keys.map(function (k) { return CARDS.find(function (c) { return c.key === k; }); }).filter(Boolean) : CARDS;
     return list.map(function (c) {
       var f = figs[c.key];
       var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd', top20def: 'disconnection' }[c.key] || c.key;
