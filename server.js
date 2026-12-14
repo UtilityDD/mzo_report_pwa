@@ -2343,6 +2343,48 @@ function stockAllotmentScriptUrl_() {
     );
 }
 
+const STOCK_ALLOTMENT_VM_URL = String(
+    process.env.STOCK_ALLOTMENT_VM_URL || ''
+).trim().replace(/\/+$/, '').replace(/\/api\/stock-vm$/, '');
+const STOCK_ALLOTMENT_VM_SECRET = String(process.env.STOCK_ALLOTMENT_VM_SECRET || '').trim();
+
+function stockAllotmentVmConfigured_() {
+    return STOCK_ALLOTMENT_VM_URL.length > 0 && STOCK_ALLOTMENT_VM_SECRET.length >= 32;
+}
+
+async function proxyStockAllotmentVm_(payload, res) {
+    if (!stockAllotmentVmConfigured_()) return null;
+    try {
+        const response = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/stock-vm/allotments', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify(payload),
+            redirect: 'follow'
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.status === 'error') {
+            res.status(response.ok ? 400 : response.status).json({
+                status: 'error',
+                error: data.error || data.message || 'VM Stock Allotment request failed.'
+            });
+            return true;
+        }
+        res.json(Object.assign({}, data, { source: 'oracle_vm_pocketbase' }));
+        return true;
+    } catch (err) {
+        res.status(502).json({
+            status: 'error',
+            error: 'Oracle VM Stock Allotment bridge is unavailable.',
+            detail: err.message
+        });
+        return true;
+    }
+}
+
 function isPortalAdmin_(user) {
     if (!user) return false;
     return String(user.role || user.Role || '').trim().toLowerCase() === 'admin';
@@ -3163,6 +3205,11 @@ app.get('/api/stock/allotment', async (req, res) => {
     try {
         if (!requireStockAllotmentLogin_(req, res)) return;
         const action = req.query.action || 'listAllotments';
+        if (stockAllotmentVmConfigured_() && (action === 'listAllotments' || action === 'getAllotment')) {
+            const payload = { action, ...req.query };
+            const proxied = await proxyStockAllotmentVm_(payload, res);
+            if (proxied) return;
+        }
         if (action === 'listAllotments') {
             const force = String(req.query.force || '') === '1' || String(req.query.refresh || '') === '1';
             const loaded = await loadAllotmentRowsCached_(force);
@@ -3194,6 +3241,12 @@ app.post('/api/stock/allotment', async (req, res) => {
             if (!(await requireStockAllotmentCancelAccess_(req, res))) return;
         } else if (!requireStockAllotmentLogin_(req, res)) {
             return;
+        }
+
+        if (stockAllotmentVmConfigured_() &&
+            (action === 'createAllotment' || action === 'cancelAllotment' || action === 'listAllotments' || action === 'getAllotment')) {
+            const proxied = await proxyStockAllotmentVm_(payload, res);
+            if (proxied) return;
         }
 
         if (action === 'createAllotment') {
@@ -4386,6 +4439,44 @@ app.post('/api/stock/publish', (req, res) => {
                     status: 'error',
                     message: 'Report date is required (shown as stock as-of date).'
                 });
+            }
+
+            if (stockAllotmentVmConfigured_() && csv) {
+                try {
+                    const vmResponse = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/stock-vm/snapshot', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'text/csv',
+                            'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET,
+                            'X-Report-Date': reportDateRaw,
+                            'X-Published-Rows': String(body.publishedRows || clientStats.publishedRows || ''),
+                            'X-Uploaded-By': uploadUser.Username || uploadUser.username || req.user.Username || 'user',
+                            'X-Original-Name': originalName
+                        },
+                        body: csv,
+                        redirect: 'follow'
+                    });
+                    const vmData = await vmResponse.json().catch(() => ({}));
+                    if (!vmResponse.ok || vmData.status === 'error') {
+                        return res.status(vmResponse.ok ? 400 : 502).json({
+                            status: 'error',
+                            message: vmData.error || 'Stock VM snapshot publish failed.'
+                        });
+                    }
+                    return res.json({
+                        status: 'success',
+                        message: `Published ${body.publishedRows || vmData.meta?.publishedRows || clientStats.publishedRows || 0} stock rows to Oracle VM.`,
+                        meta: vmData.meta,
+                        version: snapshotVersion_(vmData.meta) || null,
+                        source: 'oracle_vm'
+                    });
+                } catch (e) {
+                    return res.status(502).json({
+                        status: 'error',
+                        message: 'Oracle VM stock snapshot bridge is unavailable.',
+                        detail: e.message
+                    });
+                }
             }
 
             if (sheetMirror || storagePublished) {

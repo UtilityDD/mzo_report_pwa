@@ -36,7 +36,7 @@ That copies `portal_users`, logs, unbilled months, allotments, and `snapshot.csv
 
 ## Allot Material / View Allotments
 
-- **Create / View / Cancel** → `/api/stock/allotment` → `mzo_insight.stock_allotments` on the **insight** project (old until `INSIGHT_*` is set)
+- **Create / View / Cancel** → `/api/stock/allotment` → Oracle VM PocketBase `ds_stock_allotments` when `STOCK_ALLOTMENT_VM_URL` and `STOCK_ALLOTMENT_VM_SECRET` are set on Vercel
 - Auth: **Stock Allot Create** / **Stock Allot Cancel** in User Management
 
 ## Admin UI
