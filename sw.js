@@ -100,7 +100,8 @@
 // v352: stop shared report failures from creating global overlays on every page
 // v353: disable generic report error cards with Home/Retry
 // v354: CMO cache-first loading with no full-screen or stacked spinners
-const CACHE_NAME = 'mzo-reports-cache-v354';
+// v355: reorder New Service Connection menu priority reports
+const CACHE_NAME = 'mzo-reports-cache-v355';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
