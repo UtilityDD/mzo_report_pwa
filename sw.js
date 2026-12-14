@@ -97,7 +97,9 @@
 // v349: fix desktop report refresh iframe reload and live DataHub refresh
 // v350: remove Install App control from login screen
 // v351: keep data failures page-local and use saved CMO data without an error card
-const CACHE_NAME = 'mzo-reports-cache-v351';
+// v352: stop shared report failures from creating global overlays on every page
+// v353: disable generic report error cards with Home/Retry
+const CACHE_NAME = 'mzo-reports-cache-v353';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

@@ -193,50 +193,9 @@
     }
 
     function showErrorCard(opts) {
-        var options = opts || {};
-        var doc;
-        try { doc = displayDocument(); } catch (e) { doc = document; }
-        if (!doc) return;
-        ensureStyle(doc);
-        var title = options.title || failureTitle();
-        var saved = formatSaved(options.savedOn);
-        whenReady(doc, function () {
-            var card = doc.getElementById('mzo-error-card');
-            if (!card) {
-                card = doc.createElement('div');
-                card.id = 'mzo-error-card';
-                card.setAttribute('role', 'alert');
-                (doc.body || doc.documentElement).appendChild(card);
-            }
-            card.textContent = '';
-            var heading = doc.createElement('h2');
-            heading.textContent = title;
-            card.appendChild(heading);
-            if (saved) {
-                var when = doc.createElement('p');
-                when.className = 'mzo-saved';
-                when.textContent = 'Saved ' + saved;
-                card.appendChild(when);
-            }
-            var row = doc.createElement('div');
-            row.className = 'mzo-actions';
-            addAction(doc, row, {
-                label: 'Retry',
-                primary: true,
-                onClick: function () {
-                    if (card.parentNode) card.parentNode.removeChild(card);
-                    if (options.onRetry) options.onRetry();
-                    else {
-                        try { hostWindow().location.reload(); }
-                        catch (e) { window.location.reload(); }
-                    }
-                }
-            });
-            if (options.home) {
-                addAction(doc, row, { label: 'Home', href: '/index.html' });
-            }
-            card.appendChild(row);
-        });
+        // Report data failures are handled by each report's saved/offline state.
+        // Do not create a repeated app-wide overlay or a misleading Home/Retry card.
+        return;
     }
 
     function showErrorBar() {
@@ -393,14 +352,6 @@
         if (onLoginPage() && res.status === 401) return res;
         if (res.status === 401 && sameOriginApi(input) && !skipAuthRedirect(input) && !isBackgroundApi(input)) {
             showSessionExpired();
-        } else if (res.status >= 500 && sameOriginApi(input) && !isSessionCheck(input) && !isBackgroundApi(input)) {
-            showErrorCard({
-                home: true,
-                onRetry: function () {
-                    try { hostWindow().location.reload(); }
-                    catch (e) { window.location.reload(); }
-                }
-            });
         }
         return res;
     }
@@ -429,18 +380,12 @@
                     return handleResponse(input, res);
                 }, function (err) {
                     clearTimeout(timer);
-                    if ((sameOriginApi(input) || report) && !isSessionCheck(input) && !isBackgroundApi(input)) {
-                        showErrorCard({ home: true, onRetry: retryFailedDatasets });
-                    }
                     throw err;
                 });
             }
             return orig(input, options).then(function (res) {
                 return handleResponse(input, res);
             }, function (err) {
-                if ((sameOriginApi(input) || report) && !isSessionCheck(input) && !isBackgroundApi(input)) {
-                    showErrorCard({ home: true, onRetry: retryFailedDatasets });
-                }
                 throw err;
             });
         }
@@ -485,20 +430,6 @@
 
     function install() {
         installFetch();
-        window.addEventListener('error', function (event) {
-            var message = event && event.message;
-            var source = event && event.filename;
-            if (isNoise(message, source)) return;
-            console.error('[MZO]', message, source, event && event.error);
-            showErrorBar();
-        });
-        window.addEventListener('unhandledrejection', function (event) {
-            var reason = event && event.reason;
-            var message = reason && reason.message ? reason.message : reason;
-            if (isNoise(message, '')) return;
-            console.error('[MZO]', reason);
-            showErrorBar();
-        });
         window.addEventListener('mzo-data-error', onDataError);
         window.addEventListener('offline', function () { showConnectionState(false); });
         window.addEventListener('online', function () { showConnectionState(true); });
