@@ -99,7 +99,8 @@
 // v351: keep data failures page-local and use saved CMO data without an error card
 // v352: stop shared report failures from creating global overlays on every page
 // v353: disable generic report error cards with Home/Retry
-const CACHE_NAME = 'mzo-reports-cache-v353';
+// v354: CMO cache-first loading with no full-screen or stacked spinners
+const CACHE_NAME = 'mzo-reports-cache-v354';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

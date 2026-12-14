@@ -563,36 +563,6 @@
       font-weight: 500;
     }
 
-    /* Loading state */
-    .loading {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 200px;
-      width: 100%;
-      /* Ensure loading spinner is centered in its container */
-    }
-
-    .loading::after {
-      content: "";
-      width: 32px;
-      height: 32px;
-      border: 3px solid var(--divider);
-      border-top: 3px solid var(--primary);
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-    }
-
-    @keyframes spin {
-      0% {
-        transform: rotate(0deg);
-      }
-
-      100% {
-        transform: rotate(360deg);
-      }
-    }
-
     /* Empty state */
     .empty-state {
       text-align: center;
@@ -666,41 +636,6 @@
 
     tr[id^="ps-"] td>div .details-icon:hover {
       background: rgba(255, 87, 34, 0.12);
-    }
-
-    /* New Loading Modal Styles */
-    #loading-modal {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(255, 255, 255, 0.9);
-      /* Semi-transparent white overlay */
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      z-index: 5000;
-      /* Highest z-index for loading modal */
-      color: var(--text-primary);
-      font-size: 1.1rem;
-      font-weight: 500;
-      gap: 20px;
-    }
-
-    #loading-modal .loading::after {
-      /* Use the existing spinner style */
-      border: 4px solid var(--divider);
-      border-top: 4px solid var(--primary);
-      width: 50px;
-      height: 50px;
-    }
-
-    #loading-message {
-      margin-top: 10px;
-      font-size: 1.1em;
-      color: var(--text-secondary);
     }
 
     /* Mobile optimizations */
@@ -968,7 +903,6 @@
     html[data-mzo-theme] #modal-live-since { background: var(--mzo-bad-soft); }
     html[data-mzo-theme] .phone-icon { background: var(--mzo-ok); color: var(--mzo-bg); }
     html[data-mzo-theme] .phone-icon:hover { background: var(--mzo-ok); filter: brightness(1.1); }
-    html[data-mzo-theme] #loading-modal { background: var(--mzo-overlay); color: var(--mzo-text); }
     html[data-mzo-theme] .breadcrumb-item a:hover { background-color: var(--mzo-brand-soft); }
 
     /* CMO focus view */
@@ -1068,8 +1002,7 @@
 
       <!-- New section for District-wise summary cards -->
       <div id="district-summary-cards" class="card-container">
-        <!-- District cards will be dynamically generated here -->
-        <div class="loading"></div>
+        <div class="empty-state">Preparing district summary…</div>
       </div>
 
       <!-- Replaced slider with time filter buttons -->
@@ -1080,7 +1013,7 @@
       <div id="card-sections-container">
         <!-- The pending-with-cards div will now contain a table directly -->
         <div id="pending-with-cards" class="table-container">
-          <div class="loading"></div>
+          <div class="empty-state">Preparing pending details…</div>
         </div>
       </div>
     </div>
@@ -1167,21 +1100,11 @@
     </div>
   </div>
 
-  <!-- Loading Modal Structure (New) -->
-  <div id="loading-modal" style="display:none;">
-    <div class="loading"></div>
-    <div id="loading-message">Loading...</div>
-  </div>
-
   <!-- Include PapaParse library -->
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script src="mzo_data_hub.js"></script>
   <script>
     const sheetURL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv";
-
-    // Constants for retry logic
-    const MAX_RETRIES = 3;
-    const INITIAL_RETRY_DELAY_MS = 1000; // 1 second
 
     let originalData = []; // Stores the full, unfiltered data from CSV
     let data = []; // Stores the currently filtered data (by age and district)
@@ -1195,51 +1118,28 @@
       policeStation: null // Track selected policeStation in navigation
     };
 
-    // --- Loading Modal Functions (New) ---
-    function showLoadingModal(message) {
-      const loadingModal = document.getElementById('loading-modal');
-      const loadingMessage = document.getElementById('loading-message');
-      if (loadingModal && loadingMessage) {
-        loadingMessage.textContent = message;
-        loadingModal.style.display = 'flex';
-        document.body.style.overflow = 'hidden';
-      }
-    }
-
-    function updateLoadingMessage(message) {
-      const loadingMessage = document.getElementById('loading-message');
-      if (loadingMessage) {
-        loadingMessage.textContent = message;
-      }
-    }
-
-    function hideLoadingModal() {
-      const loadingModal = document.getElementById('loading-modal');
-      if (loadingModal) {
-        loadingModal.style.display = 'none';
-        document.body.style.overflow = 'auto';
-      }
-    }
-
     /**
      * Fetches CSV data from the provided URL with retry logic (exponential backoff).
      * @param {string} url - The URL of the CSV file.
      * @returns {Promise<Array|null>} A promise that resolves with the parsed CSV data or null if fetching fails.
      */
     async function fetchCSV(url) {
-      showLoadingModal('Loading data from source...');
-      document.getElementById('district-summary-cards').innerHTML = '<div class="loading"></div>';
-      document.getElementById('pending-with-cards').innerHTML = '<div class="loading"></div>';
-
-      // Try Data Hub first
+      // Paint the saved body immediately, then revalidate once in the background.
       try {
-        if (typeof mzoDataHub !== 'undefined') {
-          await mzoDataHub.waitForDataset('CACHE_CMO', { forceCheck: true });
-          const cachedData = await mzoDataHub.get('CACHE_CMO');
-          if (cachedData) {
-            console.log("Successfully fetched CMO Grievances from DataHub.");
-            updateLoadingMessage('Processing cached data...');
-            const parsed = Papa.parse(cachedData, {
+        if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.peekThenRevalidate === 'function') {
+          const peek = await mzoDataHub.peekThenRevalidate('CACHE_CMO', { forceCheck: true });
+          const applyFresh = async (result) => {
+            if (result !== 'updated') return;
+            try {
+              const fresh = await mzoDataHub.get('CACHE_CMO');
+              if (!fresh) return;
+              const freshRows = Papa.parse(fresh, { header: true, skipEmptyLines: true }).data;
+              applyLoadedData(freshRows);
+            } catch (_) {}
+          };
+          Promise.resolve(peek.revalidate).then(applyFresh).catch(function () {});
+          if (peek.fromCache && peek.cached) {
+            const parsed = Papa.parse(peek.cached, {
               header: true,
               skipEmptyLines: true
             });
@@ -1247,56 +1147,17 @@
           }
         }
       } catch (e) {
-        console.warn("DataHub fetch failed, falling back to network.", e);
-        try {
-          const cachedData = await mzoDataHub.get('CACHE_CMO');
-          if (cachedData) {
-            updateLoadingMessage('Using saved CMO data...');
-            const parsed = Papa.parse(cachedData, {
-              header: true,
-              skipEmptyLines: true
-            });
-            return parsed.data;
-          }
-        } catch (_) {}
+        console.warn("CMO saved data check failed.", e);
       }
 
-      console.log("Downloading CMO Grievances data from network...");
-
-      for (let i = 0; i < MAX_RETRIES; i++) {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) {
-            throw new Error(`HTTP error! status: ${res.status}`);
-          }
-          const csvText = await res.text();
-          if (window.MzoErrors && MzoErrors.sheetProblem(csvText)) throw new Error('bad sheet');
-          updateLoadingMessage('Processing raw data...');
-          const parsed = Papa.parse(csvText, {
-            header: true,
-            skipEmptyLines: true
-          });
-          return parsed.data; // Success, return data
-        } catch (error) {
-          console.error(`Attempt ${i + 1} failed to fetch CSV:`, error);
-          if (i < MAX_RETRIES - 1) {
-            const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, i);
-            updateLoadingMessage(`Retrying in ${delay / 1000} seconds...`);
-            await new Promise(resolve => setTimeout(resolve, delay));
-          } else {
-            // Last attempt failed, show error message
-            if (window.MzoErrors && MzoErrors.showErrorCard) {
-              MzoErrors.showErrorCard({
-                home: true,
-                onRetry: function () { window.location.reload(); }
-              });
-            }
-            document.getElementById('district-summary-cards').innerHTML = '';
-            document.getElementById('pending-with-cards').innerHTML = '';
-            hideLoadingModal();
-            return null; // Return null to indicate failure
-          }
-        }
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+        const csvText = await res.text();
+        if (window.MzoErrors && MzoErrors.sheetProblem(csvText)) throw new Error('bad sheet');
+        return Papa.parse(csvText, { header: true, skipEmptyLines: true }).data;
+      } catch (error) {
+        console.error("CMO data load failed:", error);
       }
       return null; // Should not be reached, but good practice
     }
@@ -1956,7 +1817,6 @@
 
     // New: Central function to apply all filters (age, district) and trigger rendering (from cmo.html)
     function filterDataAndRender() {
-      showLoadingModal('Processing data...'); // Show loading modal during filtering
       let tempFilteredData = [...originalData];
 
       // 1. Apply the selected age-band filter using calendar days.
@@ -1975,14 +1835,10 @@
       // Update the global `data` variable with the final filtered set
       data = tempFilteredData;
 
-      updateLoadingMessage('Visualizing data...');
-
       updateReportDate();
       renderBreadcrumb();
       renderDistrictSummaryCards(); // Render new district cards
       renderCards(); // Render Pending With categories in a table
-
-      hideLoadingModal(); // Hide loading modal after rendering
     }
 
     // --- Event Listeners and Initial Load ---
@@ -2023,18 +1879,19 @@
       }
     });
 
-    // Initial data fetch and setup
-    fetchCSV(sheetURL).then(res => {
-      if (res) {
-        // Filter originalData immediately after fetching to only include desired districts
-        originalData = res.filter(d =>
-          ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"].includes(d["District"]?.trim())
-        );
-
-        setupTimeFilterButtons(); // Initialize time filter buttons
-        filterDataAndRender(); // Initial render with all data (now filtered by district)
+    function applyLoadedData(rows) {
+      if (!rows) return;
+      originalData = rows.filter(d =>
+        ["Uttar Dinajpur", "Malda", "Dakshin Dinajpur"].includes(d["District"]?.trim())
+      );
+      if (!document.querySelector('#time-filter-buttons button')) {
+        setupTimeFilterButtons();
       }
-    });
+      filterDataAndRender();
+    }
+
+    // Initial data fetch and setup
+    fetchCSV(sheetURL).then(applyLoadedData);
 
   </script>
 
