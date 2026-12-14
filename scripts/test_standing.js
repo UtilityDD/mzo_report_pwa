@@ -195,4 +195,50 @@ const ddHomeZone = S.compute(Scope, { unscoped: true }, { dd: ddRows, _now: ddNo
 assert.strictEqual(ddHomeZone[0].value, 3);
 assert.strictEqual(ddHomeZone[0].amountDisplay, '₹3.5 L');
 
+// rowsForCard() drill-down tests (counts match compute() and respect office scope).
+const ddListCcc = S.rowsForCard(Scope, cccScope, 'dd7', ddRows, ddNow);
+assert.strictEqual(ddListCcc.totalCount, 2);
+assert.strictEqual(ddListCcc.rows.length, 2);
+assert.strictEqual(ddListCcc.totalAmountDisplay, '₹1.5 L');
+assert.strictEqual(ddListCcc.rows[0][4], '₹1,20,000', 'sorted by highest OSD first');
+
+const nscListCcc = S.rowsForCard(Scope, cccScope, 'nsc30', [
+  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45' },
+  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45' },
+  { APPL_NO: 'A2', NAME: 'Beta', CCC_CODE: '6611108', DelaySerial: '4', DelayInSC: '20' },
+  { APPL_NO: 'A3', NAME: 'Gamma', CCC_CODE: '6621101', DelaySerial: '7', DelayInSC: '90' }
+]);
+assert.strictEqual(nscListCcc.totalCount, 1);
+assert.strictEqual(nscListCcc.rows[0][0], 'A1');
+
+const mcListCcc = S.rowsForCard(Scope, cccScope, 'mc90', [
+  { APPL_NO: 'M1', FNAME: 'Ravi', LNAME: 'Das', CCC_CODE: '6611108', 'Report Date': '01-12-2026', 'Meter Installation Date': '01-09-2026' },
+  { APPL_NO: 'M2', FNAME: 'Skip', CCC_CODE: '6611108', 'Report Date': '01-12-2026', 'Meter Installation Date': '10-10-2026' }
+]);
+assert.strictEqual(mcListCcc.totalCount, 1);
+assert.strictEqual(mcListCcc.rows[0][1], 'Ravi Das');
+
+const defListZone = S.rowsForCard(Scope, { unscoped: true }, 'def10', [
+  { CCC_CODE: '6611108', over10: '4', total: '9' },
+  { CCC_CODE: '6621101', over10: '0', total: '5' },
+  { CCC_CODE: '3445102', over10: '7', total: '10' }
+]);
+assert.strictEqual(defListZone.totalCount, 4);
+assert.strictEqual(defListZone.rows.length, 1);
+
+const cmoListReg = S.rowsForCard(Scope, { level: 'region', cccs: new Set(), divisions: new Set(), regions: new Set(['Malda']) }, 'cmo', [
+  { Name: 'P1', District: 'Malda', 'Pending With': 'SE', 'Grievance Since': '12' },
+  { Name: 'P2', District: 'Malda', 'Pending With': 'Disposed / pending with HQ' },
+  { Name: 'P3', District: 'Uttar Dinajpur', 'Pending With': 'DE' }
+]);
+assert.strictEqual(cmoListReg.totalCount, 1);
+assert.strictEqual(cmoListReg.rows[0][0], 'P1');
+
+const dkListCcc = S.rowsForCard(Scope, cccScope, 'docket', [
+  { doc_no: 'D1', con_id: 'C1', PARTY_NAME: 'User1', ccc_code: '6611108', prob_type: 'No Power' },
+  { doc_no: 'D2', con_id: 'C2', PARTY_NAME: 'User2', ccc_code: '6621101', prob_type: 'No Power' }
+]);
+assert.strictEqual(dkListCcc.totalCount, 1);
+assert.strictEqual(dkListCcc.rows[0][0], 'D1');
+
 console.log('standing tests passed');

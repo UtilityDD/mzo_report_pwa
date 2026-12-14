@@ -24,7 +24,7 @@
     // Home "At a glance" cards (HOME_KEYS). Counting matches each report page.
     { key: 'nsc30', label: 'Pending NSC > 30 days', better: 'low', kind: 'count', page: 'nsc.html', title: 'Pending NSC' },
     { key: 'mc90', label: 'Pending Master Card > 3 months', better: 'low', kind: 'count', page: 'pending_mc.html', title: 'Pending Master Card' },
-    { key: 'def10', label: 'Defective meters > 10 years', better: 'low', kind: 'count', page: 'consumer/defective_meter.html', title: 'Defective Meter' },
+    { key: 'def10', label: 'Def Meter>10y', better: 'low', kind: 'count', page: 'consumer/defective_meter.html', title: 'Defective Meter' },
     { key: 'cmo', label: 'CMO grievances pending', better: 'low', kind: 'count', page: 'cmo.html', title: 'CMO Grievances', regionOnly: true },
     { key: 'docket', label: 'Docket calls pending', better: 'low', kind: 'count', page: 'docket.html', title: 'Docket Calls' },
     { key: 'dd7', label: 'DD in next 7 days', better: 'low', kind: 'count', page: 'dd/upcomingDD.html', title: 'Upcoming DD' }
@@ -487,7 +487,251 @@
     return null;
   }
 
-  var api = { CARDS: CARDS, HOME_KEYS: HOME_KEYS, renderBrief: renderBrief, rankFor: rankFor, compute: compute, rankOf: rankOf, tone: tone, ordinal: ordinal, fmt: fmt, unitOfScope: unitOfScope,
+  function inScope(scope, p) {
+    if (!p || !p.region) return false;
+    if (!scope || scope.unscoped || scope.level === 'zone') return true;
+    if (scope.level === 'region') return !!(scope.regions && scope.regions.has(p.region));
+    if (scope.level === 'division') return !!(p.division && scope.divisions && scope.divisions.has(p.division));
+    if (scope.level === 'ccc') return !!(p.ccc && scope.cccs && scope.cccs.has(p.ccc));
+    return false;
+  }
+
+  function fmtDateDmy(d) {
+    if (!d || isNaN(d.getTime())) return '—';
+    return String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear();
+  }
+
+  /**
+   * Filtered rows for a home KPI card modal, matching compute() exactly.
+   * Returns { columns: [{ label, align }], rows: [[cell,...]], totalCount, totalAmount, note }.
+   */
+  function rowsForCard(scopeApi, scope, cardKey, rawRows, now) {
+    var list = Array.isArray(rawRows) ? rawRows : [];
+    if (cardKey === 'nsc30') {
+      var seen = Object.create(null);
+      var out = [];
+      list.forEach(function (r) {
+        var s = parseInt(r && (r._delaySerial != null ? r._delaySerial : r.DelaySerial), 10);
+        if (!(s >= 5 && s <= 8)) return;
+        var a = str(r && r.APPL_NO);
+        var ak = a.toLowerCase();
+        if (!ak || seen[ak]) return;
+        seen[ak] = true;
+        var p = resolveCcc(scopeApi, r, ['CCC_CODE', 'CCC CODE'], ['SUPP_OFF', 'CCC']);
+        if (!inScope(scope, p)) return;
+        var delayDays = num(r && (r.DelayInSC || r.DELAY_IN_SC || r.Delay));
+        var delayLabel = pick(r, ['DelayRange', 'DELAY_RANGE']) || (delayDays != null ? (Math.round(delayDays) + ' d') : ('Band ' + s));
+        out.push({
+          sortKey: delayDays != null ? delayDays : s * 1000,
+          cells: [
+            a,
+            pick(r, ['NAME', 'CON_NAME', 'CONSUMER_NAME']) || '—',
+            p.ccc || p.division || pick(r, ['SUPP_OFF', 'CCC']) || '—',
+            pick(r, ['CONN_CLASS', 'CLASS', 'BASE_CLASS']) || '—',
+            delayLabel
+          ]
+        });
+      });
+      out.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      return {
+        columns: [
+          { label: 'Appl No' },
+          { label: 'Consumer' },
+          { label: 'Office' },
+          { label: 'Class' },
+          { label: 'Delay', align: 'right' }
+        ],
+        rows: out.map(function (x) { return x.cells; }),
+        totalCount: out.length
+      };
+    }
+
+    if (cardKey === 'mc90') {
+      var mcOut = [];
+      list.forEach(function (r) {
+        var a = mcDate(r && r['Report Date']), b = mcDate(r && r['Meter Installation Date']);
+        if (!a || !b) return;
+        var days = Math.round((a - b) / 86400000);
+        if (days < 90) return;
+        var p = resolveCcc(scopeApi, r, ['SUBSTR(A.SUPP_OFF,-7,7)', 'CCC_CODE'], ['CCC', 'SUPP_OFF']);
+        if (!inScope(scope, p)) return;
+        var fullName = [str(r && r.FNAME), str(r && r.LNAME)].filter(Boolean).join(' ') || pick(r, ['NAME', 'CONSUMER_NAME']) || '—';
+        mcOut.push({
+          sortKey: days,
+          cells: [
+            pick(r, ['APPL_NO', 'CON_ID']) || '—',
+            fullName,
+            p.ccc || p.division || pick(r, ['CCC', 'SUPP_OFF']) || '—',
+            str(r && r['Meter Installation Date']) || '—',
+            days.toLocaleString('en-IN') + ' d'
+          ]
+        });
+      });
+      mcOut.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      return {
+        columns: [
+          { label: 'Appl No' },
+          { label: 'Consumer' },
+          { label: 'Office' },
+          { label: 'Installed' },
+          { label: 'Delay', align: 'right' }
+        ],
+        rows: mcOut.map(function (x) { return x.cells; }),
+        totalCount: mcOut.length
+      };
+    }
+
+    if (cardKey === 'def10') {
+      var byOff = Object.create(null);
+      var totalOver10 = 0;
+      list.forEach(function (r) {
+        var o10 = num(r && r.over10) || 0;
+        if (o10 <= 0) return;
+        var p = resolveCcc(scopeApi, r, ['CCC_CODE'], []);
+        if (!inScope(scope, p)) return;
+        var tot = num(r && r.total) || 0;
+        var offName = p.ccc || p.division || p.region;
+        var key = (p.division || '') + '|' + offName;
+        if (!byOff[key]) byOff[key] = { office: offName, division: p.division || p.region, over10: 0, total: 0 };
+        byOff[key].over10 += o10;
+        byOff[key].total += tot;
+        totalOver10 += o10;
+      });
+      var defRows = Object.keys(byOff).map(function (k) { return byOff[k]; });
+      defRows.sort(function (x, y) { return y.over10 - x.over10; });
+      return {
+        columns: [
+          { label: 'Office' },
+          { label: 'Division' },
+          { label: '>10y Def', align: 'right' },
+          { label: 'Total Def', align: 'right' }
+        ],
+        rows: defRows.map(function (x) {
+          return [x.office, x.division, Math.round(x.over10).toLocaleString('en-IN'), Math.round(x.total).toLocaleString('en-IN')];
+        }),
+        totalCount: Math.round(totalOver10),
+        note: 'Office-wise summary (open Defective Meter for full details).'
+      };
+    }
+
+    if (cardKey === 'cmo') {
+      var unit = unitOfScope(scope);
+      if (unit.level === 'ccc' || unit.level === 'division') {
+        return { columns: [], rows: [], totalCount: 0 };
+      }
+      var H = (scopeApi && scopeApi.HIERARCHY) || {};
+      var cmoOut = [];
+      list.forEach(function (r) {
+        if (str(r && r['Pending With']) === 'Disposed / pending with HQ') return;
+        var d = str(r && r.District).toLowerCase();
+        if (!d) return;
+        var reg = Object.keys(H).filter(function (k) {
+          return k.toLowerCase() === d || (H[k].aliases || []).indexOf(d) >= 0;
+        })[0];
+        if (!inScope(scope, { region: reg })) return;
+        var since = pick(r, ['Grievance Since', 'Pending Since', 'Live Since', 'Days', 'Age']);
+        var sinceNum = num(since);
+        cmoOut.push({
+          sortKey: sinceNum != null ? sinceNum : -1,
+          cells: [
+            pick(r, ['Name', 'Applicant Name', 'Complainant']) || '—',
+            str(r && r.District) || reg,
+            str(r && r['Pending With']) || '—',
+            since ? (sinceNum != null ? Math.round(sinceNum) + ' d' : since) : '—',
+            pick(r, ['Grievance Description', 'Description', 'Subject', 'Category']) || '—'
+          ]
+        });
+      });
+      cmoOut.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      return {
+        columns: [
+          { label: 'Name' },
+          { label: 'District' },
+          { label: 'Pending With' },
+          { label: 'Age', align: 'right' },
+          { label: 'Details' }
+        ],
+        rows: cmoOut.map(function (x) { return x.cells; }),
+        totalCount: cmoOut.length
+      };
+    }
+
+    if (cardKey === 'docket') {
+      var dkOut = [];
+      list.forEach(function (r) {
+        var p = resolveCcc(scopeApi, r, ['ccc_code', 'CCC_CODE'], ['ccc_name']);
+        if (!inScope(scope, p)) return;
+        dkOut.push([
+          pick(r, ['doc_no', 'DOCKET_NO']) || '—',
+          pick(r, ['con_id', 'CON_ID']) || '—',
+          pick(r, ['PARTY_NAME', 'NAME']) || '—',
+          p.ccc || p.division || pick(r, ['ccc_name']) || '—',
+          pick(r, ['prob_type', 'PROB_TYPE']) || '—',
+          pick(r, ['doc_crn_dt', 'CREATED_AT']) || '—'
+        ]);
+      });
+      return {
+        columns: [
+          { label: 'Doc No' },
+          { label: 'Con ID' },
+          { label: 'Party' },
+          { label: 'Office' },
+          { label: 'Problem' },
+          { label: 'Created' }
+        ],
+        rows: dkOut,
+        totalCount: dkOut.length
+      };
+    }
+
+    if (cardKey === 'dd7') {
+      var today = now ? new Date(now) : new Date();
+      today.setHours(0, 0, 0, 0);
+      var ddOut = [];
+      var totalAmt = 0;
+      list.forEach(function (r) {
+        var osd = num(r && r.OUTSTANDING);
+        if (!osd || osd <= 0) return;
+        var discon = parseYmd8(r && r.DISCON_DT);
+        if (!discon) return;
+        var due = new Date(discon);
+        due.setDate(due.getDate() + 180);
+        var days = Math.ceil((due.getTime() - today.getTime()) / 86400000);
+        if (days < 0 || days > 7) return;
+        var p = resolveCcc(scopeApi, r, ['CCC_CODE', 'OFFICE_CODE'], ['CCC_NAME', 'CCC']);
+        if (!inScope(scope, p)) return;
+        totalAmt += osd;
+        ddOut.push({
+          sortKey: osd,
+          cells: [
+            pick(r, ['CON_ID', 'CONSUMER_ID', 'CON_NO']) || '—',
+            pick(r, ['NAME', 'CONSUMER_NAME']) || '—',
+            p.ccc || p.division || pick(r, ['CCC_NAME', 'CCC_CODE']) || '—',
+            fmtDateDmy(due) + (days === 0 ? ' (Today)' : ' (+' + days + 'd)'),
+            '₹' + Math.round(osd).toLocaleString('en-IN')
+          ]
+        });
+      });
+      ddOut.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      return {
+        columns: [
+          { label: 'Con ID' },
+          { label: 'Consumer' },
+          { label: 'Office' },
+          { label: 'DD Due' },
+          { label: 'OSD', align: 'right' }
+        ],
+        rows: ddOut.map(function (x) { return x.cells; }),
+        totalCount: ddOut.length,
+        totalAmount: totalAmt,
+        totalAmountDisplay: fmt(totalAmt, 'money')
+      };
+    }
+
+    return { columns: [], rows: [], totalCount: 0 };
+  }
+
+  var api = { CARDS: CARDS, HOME_KEYS: HOME_KEYS, renderBrief: renderBrief, rankFor: rankFor, rowsForCard: rowsForCard, compute: compute, rankOf: rankOf, tone: tone, ordinal: ordinal, fmt: fmt, unitOfScope: unitOfScope,
     _internals: { nsc30Figures: nsc30Figures, mc90Figures: mc90Figures, def10Figures: def10Figures, cmoFigures: cmoFigures, docketFigures: docketFigures, dd7Figures: dd7Figures, nscFigures: nscFigures, mcFigures: mcFigures, lossFigures: lossFigures, capexFigures: capexFigures, defectiveFigures: defectiveFigures, loadExtFigures: loadExtFigures } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.MzoStanding = api;

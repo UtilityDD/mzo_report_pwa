@@ -108,7 +108,8 @@
 // v361: deploy complete Oracle VM Stock allotment and snapshot proxy
 // v362: hide Administration sidebar group for non-admins on desktop
 // v363: homepage DD in next 7 days card (count + amount) via DataHub
-const CACHE_NAME = 'mzo-reports-cache-v363';
+// v364: home KPI cards open paginated drill-down modal with report link; rename Def Meter>10y
+const CACHE_NAME = 'mzo-reports-cache-v364';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
