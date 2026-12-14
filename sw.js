@@ -109,7 +109,8 @@
 // v362: hide Administration sidebar group for non-admins on desktop
 // v363: homepage DD in next 7 days card (count + amount) via DataHub
 // v364: home KPI cards open paginated drill-down modal with report link; rename Def Meter>10y
-const CACHE_NAME = 'mzo-reports-cache-v364';
+// v365: show lowest and highest AT&C loss Division and CCC under home loss table
+const CACHE_NAME = 'mzo-reports-cache-v365';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

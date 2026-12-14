@@ -577,6 +577,57 @@
     }
     body.light-theme .loss-chart-diff-note { color: #64748b; }
     .loss-chart-diff-note strong { color: inherit; font-weight: 700; }
+    .loss-extremes {
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    body.light-theme .loss-extremes { border-top-color: rgba(15, 23, 42, 0.1); }
+    .loss-extremes-row {
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      line-height: 1.25;
+    }
+    .loss-extremes-tag {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #94a3b8;
+    }
+    body.light-theme .loss-extremes-tag { color: #64748b; }
+    .loss-extremes-item {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 4px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .loss-extremes-item .le-dot { font-size: 9px; flex: 0 0 auto; }
+    .loss-extremes-item.low .le-dot,
+    .loss-extremes-item.low .le-val { color: #10b981; }
+    .loss-extremes-item.high .le-dot,
+    .loss-extremes-item.high .le-val { color: #ef4444; }
+    body.light-theme .loss-extremes-item.low .le-dot,
+    body.light-theme .loss-extremes-item.low .le-val { color: #047857; }
+    body.light-theme .loss-extremes-item.high .le-dot,
+    body.light-theme .loss-extremes-item.high .le-val { color: #b91c1c; }
+    .loss-extremes-item .le-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    body.light-theme .loss-extremes-item .le-name { color: var(--mobile-text-primary); }
+    .loss-extremes-item .le-val { font-weight: 700; flex: 0 0 auto; }
 
     .chart-loader {
       position: absolute;
@@ -7772,10 +7823,70 @@
       return `<td class="${fmt.kind}">${fmt.text}</td>`;
     }
 
+    function computeLossExtremes(validRows) {
+      const S = window.MzoStanding;
+      const Scope = window.MzoScope;
+      if (!S || !S._internals || !S._internals.lossFigures || !Scope || !Array.isArray(validRows) || !validRows.length) {
+        return { div: null, ccc: null };
+      }
+      const fig = S._internals.lossFigures(Scope, validRows, 'CUM. AT&C LOSS');
+      const scope = Scope.getScope ? Scope.getScope() : { unscoped: true, level: 'zone' };
+      const H = Scope.HIERARCHY || {};
+
+      let allowedDivs = null;
+      let allowedCccs = null;
+      if (scope && !scope.unscoped && scope.level !== 'zone') {
+        if (scope.level === 'region' && scope.regions && scope.regions.size) {
+          allowedDivs = new Set();
+          allowedCccs = new Set();
+          scope.regions.forEach((reg) => {
+            const divs = (H[reg] && H[reg].divisions) || {};
+            Object.keys(divs).forEach((d) => {
+              allowedDivs.add(d);
+              (divs[d].cccs || []).forEach((c) => allowedCccs.add(c));
+            });
+          });
+        } else if (scope.level === 'division' && scope.divisions && scope.divisions.size) {
+          allowedDivs = scope.divisions;
+          allowedCccs = new Set();
+          Object.keys(H).forEach((reg) => {
+            const divs = (H[reg] && H[reg].divisions) || {};
+            Object.keys(divs).forEach((d) => {
+              if (scope.divisions.has(d)) (divs[d].cccs || []).forEach((c) => allowedCccs.add(c));
+            });
+          });
+        } else if (scope.level === 'ccc' && scope.cccs && scope.cccs.size) {
+          // For a single-CCC login, show peer CCCs within its parent division.
+          allowedDivs = new Set();
+          allowedCccs = new Set();
+          scope.cccs.forEach((c) => {
+            const p = Scope.parentOfCcc ? Scope.parentOfCcc(c) : null;
+            if (p && p.region && p.division && H[p.region] && H[p.region].divisions[p.division]) {
+              (H[p.region].divisions[p.division].cccs || []).forEach((peer) => allowedCccs.add(peer));
+            }
+          });
+        }
+      }
+
+      const pickPair = (map, allowed) => {
+        const entries = Object.keys(map || {})
+          .filter((name) => (!allowed || allowed.has(name)) && map[name] != null && isFinite(Number(map[name])))
+          .map((name) => ({ name, value: Number(map[name]) }));
+        if (entries.length < 2) return null;
+        entries.sort((a, b) => a.value - b.value);
+        return { low: entries[0], high: entries[entries.length - 1] };
+      };
+
+      return {
+        div: pickPair(fig.division, allowedDivs),
+        ccc: pickPair(fig.ccc, allowedCccs)
+      };
+    }
+
     function renderHomepageLossDiffs(ctx) {
       const host = document.getElementById('homepageLossDiff');
       if (!host) return;
-      const { monthNames, maxYear, maxMonth, months, atc, td } = ctx;
+      const { monthNames, maxYear, maxMonth, months, atc, td, validRows } = ctx;
       const curLabel = `${monthNames[maxMonth - 1]} '${String(maxYear).slice(-2)}`;
       const lyLabel = `vs ${monthNames[maxMonth - 1]} '${String(maxYear - 1).slice(-2)}`;
       const curAtc = seriesPointAt(atc, months, maxYear, maxMonth);
@@ -7797,10 +7908,22 @@
           ${lossDiffCell(cur && cur.value, mar && mar.value)}
         </tr>`;
 
+      const ext = computeLossExtremes(validRows);
+      const esc = (s) => String(s || '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+      const extRow = (tag, pair) => pair ? `<div class="loss-extremes-row">
+          <span class="loss-extremes-tag">${tag}</span>
+          <span class="loss-extremes-item low" title="Lowest AT&amp;C loss (${curLabel}): ${esc(pair.low.name)} ${formatLossPct(pair.low.value)}"><span class="le-dot" aria-hidden="true">▼</span><span class="le-name">${esc(pair.low.name)}</span><span class="le-val">${formatLossPct(pair.low.value)}</span></span>
+          <span class="loss-extremes-item high" title="Highest AT&amp;C loss (${curLabel}): ${esc(pair.high.name)} ${formatLossPct(pair.high.value)}"><span class="le-dot" aria-hidden="true">▲</span><span class="le-name">${esc(pair.high.name)}</span><span class="le-val">${formatLossPct(pair.high.value)}</span></span>
+        </div>` : '';
+      const extHtml = (ext.div || ext.ccc)
+        ? `<div class="loss-extremes" aria-label="Lowest and highest AT&amp;C loss">${extRow('Div', ext.div)}${extRow('CCC', ext.ccc)}</div>`
+        : '';
+
       host.innerHTML =
         `<table class="loss-diff-table"><caption class="visually-hidden" style="position:absolute;left:-9999px">Latest loss compared with last year and March</caption>
           <thead><tr><th scope="col"></th><th scope="col">${curLabel}</th><th scope="col">${lyLabel}</th><th scope="col">${marLabel}</th></tr></thead>
           <tbody>${row('atc', 'AT&C', curAtc, lyAtc, marAtc)}${row('td', 'T&D', curTd, lyTd, marTd)}</tbody></table>` +
+        extHtml +
         `<p class="loss-chart-diff-note"><strong>pp</strong> = percentage points (difference between two % values)</p>`;
       host.dataset.curLabel = curLabel;
     }
@@ -7895,7 +8018,8 @@
         maxMonth,
         months: chartMonths,
         atc: trimmedATC,
-        td: trimmedTD
+        td: trimmedTD,
+        validRows
       });
 
       const ctxElem = document.getElementById('homepageLossChart');
