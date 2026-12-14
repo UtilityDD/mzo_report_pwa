@@ -178,6 +178,7 @@ Rules for any upload change:
   rules there must match each report page; rows from other zones' offices are
   left out. On phones and tablets the same cards show as a swipe row under the
   loss chart; only desktop downloads datasets that are not saved yet.
+- **Desktop loss card** (`index.html`): header, then `.loss-chart-body`, a two-column grid (chart 3/4, AT&C and T&D comparison table 1/4, equal height). A container query on the card (max 820px) stacks the table under the chart. Phones hide the card. The table is built by `renderHomepageLossDiffs()`.
 - **One theme for report pages** (UI overhaul, batch 1: `nsc.html`,
   `disconnection.html`, `loss.html`, `pending_mc.html`; then most report pages).
   A page opts in with `<html data-mzo-ui>`: `mzo_errors.js` (first script on

@@ -105,8 +105,8 @@
 // v357: Stock View Allotments GET route and robust CSV/download controls
 // v358: clarify Stock allotment empty state and Supabase quota fallback
 // v359: route Stock writes and allotments through Oracle VM PocketBase
-// v360: deploy complete Oracle VM Stock allotment and snapshot proxy
-const CACHE_NAME = 'mzo-reports-cache-v360';
+// v361: deploy complete Oracle VM Stock allotment and snapshot proxy
+const CACHE_NAME = 'mzo-reports-cache-v361';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
