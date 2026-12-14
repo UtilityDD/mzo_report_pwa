@@ -222,4 +222,13 @@ test('CMO upload accepts an optional valid report date and rejects invalid dates
   );
 });
 
+// 15. Unbilled Consumers summary CSV is uniquely detected and routed to /billing/unbilled.html.
+test('Unbilled Consumers summary CSV matches unbilled without colliding', () => {
+  const scored = D.matchHeaders(['CCC_CODE', 'BILL_CYCLE', 'BASE_CLASS', 'UNBILLED_COUNT', 'REPORT_DATE']);
+  assert.strictEqual(scored[0].key, 'unbilled');
+  assert.strictEqual(scored[0].missing.length, 0);
+  const otherFull = scored.slice(1).filter((s) => s.missing.length === 0);
+  assert.strictEqual(otherFull.length, 0, 'must not fully match any other source');
+});
+
 console.log('upload detect tests passed (' + passed + ')');

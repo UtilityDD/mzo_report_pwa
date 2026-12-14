@@ -116,7 +116,8 @@
 // v369: speed up capex_all.html initial load (parallel cache-first + O(N) filter totals + deferred xlsx)
 // v370: speed up docket.html load (cache-first paint, remove per-row console.log, fast CSV parse)
 // v371: add Billing sidebar tab and Unbilled Consumers report + DbVisualizer pipeline
-const CACHE_NAME = 'mzo-reports-cache-v371';
+// v372: add Upload Center detection, handoff, and gated upload card for Unbilled Consumers
+const CACHE_NAME = 'mzo-reports-cache-v372';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

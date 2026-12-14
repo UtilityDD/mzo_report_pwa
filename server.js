@@ -3551,6 +3551,101 @@ function canUploadCmo_(user) {
     return username === 'dm1';
 }
 
+const UNBILLED_SHEET_SCRIPT_URL = String(process.env.UNBILLED_SHEET_SCRIPT_URL || '').trim();
+const UNBILLED_SHEET_SECRET = String(process.env.UNBILLED_SHEET_SECRET || '').trim();
+
+function unbilledScriptUrl_() {
+    if (!UNBILLED_SHEET_SCRIPT_URL) return null;
+    try {
+        const u = new URL(UNBILLED_SHEET_SCRIPT_URL);
+        if (u.protocol === 'https:' && /(?:^|\.)script\.google\.com$|googleusercontent\.com$/i.test(u.hostname)) {
+            return u;
+        }
+    } catch (_) {}
+    return null;
+}
+
+function canUploadUnbilled_(user) {
+    if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
+    const username = String((user.Username || user.username) || '').trim().toLowerCase();
+    if (username === 'dm1') return true;
+    return flagAuthoYes_(
+        user['unbilled-upload-autho'] != null ? user['unbilled-upload-autho'] : user.unbilled_upload_autho
+    );
+}
+
+app.get('/api/unbilled/meta', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) {
+        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    return res.json({
+        status: 'success',
+        canUpload: canUploadUnbilled_(req.user),
+        configured: Boolean(unbilledScriptUrl_() && UNBILLED_SHEET_SECRET)
+    });
+});
+
+app.post('/api/unbilled/publish', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) {
+        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    if (!canUploadUnbilled_(req.user)) {
+        return res.status(403).json({ status: 'error', message: 'Forbidden: Unbilled upload access required.' });
+    }
+    const scriptUrl = unbilledScriptUrl_();
+    if (!scriptUrl || !UNBILLED_SHEET_SECRET) {
+        return res.status(503).json({
+            status: 'error',
+            message: 'Unbilled upload is not configured on the server (set UNBILLED_SHEET_SCRIPT_URL and UNBILLED_SHEET_SECRET).'
+        });
+    }
+    const csv = String((req.body && req.body.csv) || '').trim();
+    if (!csv) {
+        return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
+    }
+    if (csv.length > 4 * 1024 * 1024) {
+        return res.status(413).json({ status: 'error', message: 'Unbilled CSV exceeds 4 MB limit.' });
+    }
+    const firstLine = csv.split(/\r?\n/)[0].toUpperCase();
+    if (!firstLine.includes('CCC_CODE') || !firstLine.includes('UNBILLED_COUNT')) {
+        return res.status(400).json({ status: 'error', message: 'CSV must include CCC_CODE and UNBILLED_COUNT headers.' });
+    }
+    try {
+        const response = await fetch(scriptUrl.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ secret: UNBILLED_SHEET_SECRET, csv }),
+            redirect: 'follow'
+        });
+        const text = await response.text();
+        let data = {};
+        try { data = JSON.parse(text); } catch (_) {
+            return res.status(502).json({ status: 'error', message: 'Apps Script returned a non-JSON response.' });
+        }
+        if (!response.ok || data.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: data.error || 'Apps Script publish failed.' });
+        }
+        const version = 'u:' + Date.now();
+        await logActivity({
+            username: req.user.Username || req.user.username || 'user',
+            name: req.user.Name || req.user.name || '',
+            type: 'unbilled_upload',
+            details: `Published ${data.rows || 0} unbilled summary rows (${version})`
+        });
+        return res.json({
+            status: 'success',
+            rows: data.rows || 0,
+            updatedAt: data.updatedAt || new Date().toISOString(),
+            version
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Unbilled Apps Script bridge error: ' + err.message });
+    }
+});
+
 function requireCmoUpload(req, res, next) {
     if (!canUploadCmo_(req.user)) {
         if (req.xhr || req.headers.accept?.includes('application/json')) {
