@@ -6,7 +6,7 @@
   <script src="/mzo_errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Advance to Vendor</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
@@ -1373,16 +1373,54 @@
             }
         }
 
-        // Load data from the CSV file
+        let unitToDivision = {};
+        let unitTotals = Object.create(null);
+        let vendorTotals = Object.create(null);
+        let materialTotals = Object.create(null);
+        let divisionTotals = Object.create(null);
+        let filtersInitialized = false;
+
+        function rebuildFilterTotals() {
+            unitTotals = Object.create(null);
+            vendorTotals = Object.create(null);
+            materialTotals = Object.create(null);
+            divisionTotals = Object.create(null);
+            for (let i = 0; i < allData.length; i++) {
+                const item = allData[i];
+                const v = item["Net Balance Value"] || 0;
+                if (!v) continue;
+                const u = item.Unit;
+                if (u) {
+                    unitTotals[u] = (unitTotals[u] || 0) + v;
+                    const div = unitToDivision[u];
+                    if (div) divisionTotals[div] = (divisionTotals[div] || 0) + v;
+                }
+                if (item.Vendor) vendorTotals[item.Vendor] = (vendorTotals[item.Vendor] || 0) + v;
+                const mat = item["Material description"];
+                if (mat) materialTotals[mat] = (materialTotals[mat] || 0) + v;
+            }
+        }
+
+        // Load data from DataHub (cache-first parallel load + background refresh)
         async function loadData() {
-            function parseVendorRows(data) {
+            function parseCsvRows(data) {
                 if (typeof data === 'string') {
                     data = Papa.parse(data.trim(), { header: true, skipEmptyLines: true }).data;
                 }
                 return Array.isArray(data) ? data : [];
             }
 
-            async function getDataset(key, label) {
+            async function peekDataset(key) {
+                if (!window.mzoDataHub || typeof mzoDataHub._peek !== 'function') return null;
+                try {
+                    const cached = await mzoDataHub._peek(key);
+                    return (cached != null && cached !== '') ? cached : null;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            async function fetchDataset(key, label) {
                 const result = await mzoDataHub.waitForDataset(key);
                 if (result === false) throw new Error('Could not load ' + label + ' from DataHub.');
                 const data = await mzoDataHub.get(key);
@@ -1390,49 +1428,48 @@
                 return data;
             }
 
-            try {
-                // 1. Load Vendor Mapping
-                showLoading("Loading vendor map...");
-                const vendorData = parseVendorRows(await getDataset('CACHE_VENDORS', 'Vendor Map'));
+            function fingerprint(raw) {
+                if (typeof raw === 'string') return raw.length + ':' + raw.slice(0, 64) + ':' + raw.slice(-64);
+                if (Array.isArray(raw)) return 'arr:' + raw.length;
+                return '';
+            }
+
+            function hydrateFromRaw(rawVendors, rawCostCenter, rawCapex, isRefresh) {
+                const vendorData = parseCsvRows(rawVendors);
                 if (!vendorData.length) throw new Error('Vendor Map contains no rows.');
 
                 vendorNameMap = {};
-                vendorData.forEach(item => {
+                for (let i = 0; i < vendorData.length; i++) {
+                    const item = vendorData[i];
                     if (item.VENDOR_NO && item.NAME) {
                         vendorNameMap[item.VENDOR_NO.trim()] = item.NAME.trim();
                     }
-                });
+                }
 
-                // 2. Load Cost Center Mapping
-                showLoading("Loading cost center mapping...");
-                const costCenterData = await getDataset('CACHE_COSTCENTER', 'Cost Center Map');
-                if (!Array.isArray(costCenterData) || !costCenterData.length) {
+                const costCenterData = Array.isArray(rawCostCenter) ? rawCostCenter : [];
+                if (!costCenterData.length) {
                     throw new Error('Cost Center Map is empty or invalid.');
                 }
 
                 costCenterMap = {};
                 divisionUnitMap = {};
-                costCenterData.forEach(entry => {
+                unitToDivision = {};
+                for (let i = 0; i < costCenterData.length; i++) {
+                    const entry = costCenterData[i];
                     if (entry["Cost Cen_Code"] && entry["Unit Name"] && entry["Division Name"]) {
-                        costCenterMap[entry["Cost Cen_Code"]] = entry["Unit Name"];
-
                         const division = entry["Division Name"];
                         const unit = entry["Unit Name"];
+                        costCenterMap[entry["Cost Cen_Code"]] = unit;
+                        unitToDivision[unit] = division;
                         if (!divisionUnitMap[division]) {
                             divisionUnitMap[division] = new Set();
                         }
                         divisionUnitMap[division].add(unit);
                     }
-                });
-
-
-                // 3. Load Main Data
-                showLoading("Loading main data...");
-                let rawData = await getDataset('CACHE_CAPEX', 'Capex Sheet');
-                if (typeof rawData === 'string') {
-                    rawData = Papa.parse(rawData.trim(), { header: true, skipEmptyLines: true }).data;
                 }
-                if (!Array.isArray(rawData) || !rawData.length) throw new Error('Capex Sheet is empty or invalid.');
+
+                const rawData = parseCsvRows(rawCapex);
+                if (!rawData.length) throw new Error('Capex Sheet is empty or invalid.');
                 const requiredColumns = ['Reporting Date', 'Cost Centre', 'Net Balance Value'];
                 if (!requiredColumns.every(column => Object.prototype.hasOwnProperty.call(rawData[0], column))) {
                     throw new Error('Capex Sheet is missing required columns.');
@@ -1440,45 +1477,78 @@
 
                 allData = cleanData(rawData, costCenterMap);
                 filteredData = [...allData];
+                rebuildFilterTotals();
 
-                // Parse dates manually assuming format is dd.mm.yyyy
-                const reportingDates = rawData
-                    .map(item => item["Reporting Date"])
-                    .filter(Boolean)
-                    .map(dateStr => {
-                        const parts = dateStr.split('.');
-                        const day = parseInt(parts[0], 10);
-                        const month = parseInt(parts[1], 10) - 1;
-                        const year = parseInt(parts[2], 10);
-                        return new Date(year, month, day);
-                    });
-
-                const maxDate = _.max(reportingDates);
-
-                if (maxDate instanceof Date && !isNaN(maxDate)) {
+                // Parse latest reporting date in one pass (dd.mm.yyyy)
+                let maxMs = -Infinity;
+                for (let i = 0; i < rawData.length; i++) {
+                    const dateStr = rawData[i]["Reporting Date"];
+                    if (!dateStr) continue;
+                    const parts = dateStr.split('.');
+                    if (parts.length !== 3) continue;
+                    const ms = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10)).getTime();
+                    if (!isNaN(ms) && ms > maxMs) maxMs = ms;
+                }
+                if (maxMs > -Infinity) {
+                    const maxDate = new Date(maxMs);
                     const day = String(maxDate.getDate()).padStart(2, '0');
                     const month = String(maxDate.getMonth() + 1).padStart(2, '0');
                     const year = maxDate.getFullYear();
-                    const formattedDate = `${day}/${month}/${year}`;
-                    document.getElementById('reportDate').textContent = `Report updated on: ${formattedDate}`;
+                    document.getElementById('reportDate').textContent = `Report updated on: ${day}/${month}/${year}`;
                 }
 
-                // Initialize and render
                 initializeFilters();
                 updateTables();
                 updateCapexTotal();
-                showTab('divisionTab');
-                // Highlights modal: at most once a day on load.
-                let capexSeenToday = false;
-                try { capexSeenToday = localStorage.getItem('mzo_capex_notice_day') === new Date().toDateString(); } catch (_) {}
-                if (!capexSeenToday) {
-                    showSummaryModal();
-                    try { localStorage.setItem('mzo_capex_notice_day', new Date().toDateString()); } catch (_) {}
+                if (!isRefresh) {
+                    showTab('divisionTab');
+                    let capexSeenToday = false;
+                    try { capexSeenToday = localStorage.getItem('mzo_capex_notice_day') === new Date().toDateString(); } catch (_) {}
+                    if (!capexSeenToday) {
+                        showSummaryModal();
+                        try { localStorage.setItem('mzo_capex_notice_day', new Date().toDateString()); } catch (_) {}
+                    }
+                }
+                Object.keys(sortStates).forEach(tableId => updateSortIcons(tableId));
+            }
+
+            showLoading("Loading Capex data...");
+            try {
+                // Fast path: read all 3 datasets from IndexedDB in parallel for instant paint.
+                const [pVendors, pCostCenter, pCapex] = await Promise.all([
+                    peekDataset('CACHE_VENDORS'),
+                    peekDataset('CACHE_COSTCENTER'),
+                    peekDataset('CACHE_CAPEX')
+                ]);
+
+                if (pVendors && pCostCenter && pCapex) {
+                    const fpBefore = [fingerprint(pVendors), fingerprint(pCostCenter), fingerprint(pCapex)].join('|');
+                    hydrateFromRaw(pVendors, pCostCenter, pCapex, false);
+                    hideLoading();
+
+                    // Revalidate in background without blocking initial render.
+                    if (navigator.onLine !== false) {
+                        Promise.all([
+                            fetchDataset('CACHE_VENDORS', 'Vendor Map'),
+                            fetchDataset('CACHE_COSTCENTER', 'Cost Center Map'),
+                            fetchDataset('CACHE_CAPEX', 'Capex Sheet')
+                        ]).then(([freshV, freshC, freshX]) => {
+                            const fpAfter = [fingerprint(freshV), fingerprint(freshC), fingerprint(freshX)].join('|');
+                            if (fpAfter !== fpBefore) {
+                                hydrateFromRaw(freshV, freshC, freshX, true);
+                            }
+                        }).catch(() => {});
+                    }
+                    return;
                 }
 
-                // Initialize sort icons
-                Object.keys(sortStates).forEach(tableId => updateSortIcons(tableId));
-
+                // Cold cache: fetch any missing datasets in parallel.
+                const [rawVendors, rawCostCenter, rawCapex] = await Promise.all([
+                    pVendors ? Promise.resolve(pVendors) : fetchDataset('CACHE_VENDORS', 'Vendor Map'),
+                    pCostCenter ? Promise.resolve(pCostCenter) : fetchDataset('CACHE_COSTCENTER', 'Cost Center Map'),
+                    pCapex ? Promise.resolve(pCapex) : fetchDataset('CACHE_CAPEX', 'Capex Sheet')
+                ]);
+                hydrateFromRaw(rawVendors, rawCostCenter, rawCapex, false);
             } catch (errorMessage) {
                 console.error(errorMessage);
                 if (window.MzoErrors && MzoErrors.showErrorCard) {
@@ -1534,15 +1604,11 @@
 
 
 
-        // Initialize filter dropdowns
+        // Initialize filter dropdowns (O(N) using precomputed totals)
         function initializeFilters() {
-            // Division Filter
             divisionFilter.innerHTML = '<option value="all">All Divisions</option>';
             Object.keys(divisionUnitMap).sort().forEach(division => {
-                const units = Array.from(divisionUnitMap[division]);
-                const divisionTotal = _.sumBy(filteredData.filter(item => units.includes(item.Unit)), 'Net Balance Value');
-
-                if (divisionTotal > 0) {
+                if ((divisionTotals[division] || 0) > 0) {
                     const option = document.createElement('option');
                     option.value = division;
                     option.textContent = division;
@@ -1550,19 +1616,21 @@
                 }
             });
 
+            if (!filtersInitialized) {
+                filtersInitialized = true;
+                divisionFilter.addEventListener('change', () => {
+                    updateUnitFilter();
+                    updateVendorFilter();
+                    updateMaterialFilter();
+                    applyFilters();
+                });
 
-            divisionFilter.addEventListener('change', () => {
-                updateUnitFilter();
-                updateVendorFilter();
-                updateMaterialFilter();
-                applyFilters();
-            });
-
-            document.getElementById('unitFilter').addEventListener('change', () => {
-                updateVendorFilter();
-                updateMaterialFilter();
-                applyFilters();
-            });
+                document.getElementById('unitFilter').addEventListener('change', () => {
+                    updateVendorFilter();
+                    updateMaterialFilter();
+                    applyFilters();
+                });
+            }
 
             // Initial load of filters
             updateUnitFilter();
@@ -1576,54 +1644,44 @@
             unitFilter.innerHTML = '<option value="all">All Units</option>';
 
             let units = [];
-
             if (selectedDivision === 'all') {
-                // All units across all divisions
-                const unitSet = new Set();
-                Object.values(divisionUnitMap).forEach(unitList => {
-                    unitList.forEach(unit => unitSet.add(unit));
-                });
-                units = Array.from(unitSet);
+                units = Object.keys(unitToDivision);
             } else {
                 units = Array.from(divisionUnitMap[selectedDivision] || []);
             }
 
-            // Only include units where total Net Balance Value > 0
-            const nonZeroUnits = units.filter(unit => {
-                return _.sumBy(allData.filter(item => item.Unit === unit), 'Net Balance Value') > 0;
-            });
-
-            nonZeroUnits.sort().forEach(unit => {
+            const nonZeroUnits = units.filter(unit => (unitTotals[unit] || 0) > 0).sort();
+            const frag = document.createDocumentFragment();
+            nonZeroUnits.forEach(unit => {
                 const option = document.createElement('option');
                 option.value = unit;
                 option.textContent = unit;
-                unitFilter.appendChild(option);
+                frag.appendChild(option);
             });
+            unitFilter.appendChild(frag);
         }
-
-
 
         function updateVendorFilter() {
             const unitValue = document.getElementById('unitFilter').value;
             const vendorFilter = document.getElementById('vendorFilter');
             vendorFilter.innerHTML = '<option value="all">All Vendors</option>';
 
-            const filteredVendors = allData
-                .filter(item => unitValue === 'all' || item.Unit === unitValue)
-                .map(item => item.Vendor)
-                .filter(Boolean);
+            const seen = new Set();
+            for (let i = 0; i < allData.length; i++) {
+                const item = allData[i];
+                if (unitValue !== 'all' && item.Unit !== unitValue) continue;
+                const v = item.Vendor;
+                if (v && (vendorTotals[v] || 0) > 0) seen.add(v);
+            }
 
-            const uniqueVendors = [...new Set(filteredVendors)].filter(vendor =>
-                _.sumBy(allData.filter(item => item.Vendor === vendor), 'Net Balance Value') > 0
-            ).sort();
-
-            uniqueVendors.forEach(vendor => {
-
+            const frag = document.createDocumentFragment();
+            Array.from(seen).sort().forEach(vendor => {
                 const option = document.createElement('option');
                 option.value = vendor;
                 option.textContent = vendor;
-                vendorFilter.appendChild(option);
+                frag.appendChild(option);
             });
+            vendorFilter.appendChild(frag);
         }
 
         function updateMaterialFilter() {
@@ -1633,23 +1691,25 @@
             const currentSelection = materialFilter.value;
             materialFilter.innerHTML = '<option value="all">All Materials</option>';
 
-            const filteredMaterials = allData
-                .filter(item => (unitValue === 'all' || item.Unit === unitValue) && (vendorValue === 'all' || item.Vendor === vendorValue))
-                .map(item => item["Material description"])
-                .filter(Boolean);
+            const seen = new Set();
+            for (let i = 0; i < allData.length; i++) {
+                const item = allData[i];
+                if (unitValue !== 'all' && item.Unit !== unitValue) continue;
+                if (vendorValue !== 'all' && item.Vendor !== vendorValue) continue;
+                const mat = item["Material description"];
+                if (mat && (materialTotals[mat] || 0) > 0) seen.add(mat);
+            }
 
-            const uniqueMaterials = [...new Set(filteredMaterials)].filter(material =>
-                _.sumBy(allData.filter(item => item["Material description"] === material), 'Net Balance Value') > 0
-            ).sort();
-
+            const uniqueMaterials = Array.from(seen).sort();
+            const frag = document.createDocumentFragment();
             uniqueMaterials.forEach(material => {
                 const option = document.createElement('option');
                 option.value = material;
                 option.textContent = material;
-                materialFilter.appendChild(option);
+                frag.appendChild(option);
             });
+            materialFilter.appendChild(frag);
 
-            // Restore selection if it still exists in the new list
             if (uniqueMaterials.includes(currentSelection)) {
                 materialFilter.value = currentSelection;
             }
@@ -1847,9 +1907,7 @@
             tableBody.innerHTML = '';
 
             divisionAggregatedData = _.chain(filteredData)
-                .groupBy(item => {
-                    return Object.entries(divisionUnitMap).find(([, units]) => units.has(item.Unit))?.[0] || 'Unknown';
-                })
+                .groupBy(item => unitToDivision[item.Unit] || 'Unknown')
                 .map((items, division) => {
                     const value = _.sumBy(items, 'Net Balance Value');
                     return {
@@ -2039,7 +2097,7 @@
 
             // Find top performers using allData
             const topDivision = _.chain(allData)
-                .groupBy(item => Object.entries(divisionUnitMap).find(([, units]) => units.has(item.Unit))?.[0] || 'Unknown')
+                .groupBy(item => unitToDivision[item.Unit] || 'Unknown')
                 .map((items, division) => ({ name: division, value: _.sumBy(items, 'Net Balance Value') }))
                 .orderBy(['value'], ['desc'])
                 .first()
