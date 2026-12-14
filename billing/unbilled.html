@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+
+<head>
+  <meta charset="UTF-8" />
+  <script src="/mzo_errors.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Unbilled Consumers - MZO Reports</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/mzo_data_hub.js?v=92"></script>
+  <script src="/mzo_scope.js?v=2"></script>
+  <script src="/mzo_present.js" defer></script>
+  <script src="/home-button.js" defer></script>
+  <script src="/auth.js" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--mzo-bg, #0f172a);
+      color: var(--mzo-text, #f1f5f9);
+      line-height: 1.45;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      min-height: 52px; padding: 8px 16px;
+      background: var(--mzo-surface, #1e293b);
+      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-title { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-sub { font-size: 11.5px; color: var(--mzo-text-2, #94a3b8); white-space: nowrap; }
+    .topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 38px; padding: 0 12px; border-radius: 8px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: var(--mzo-surface-2, rgba(255, 255, 255, 0.04));
+      color: var(--mzo-text, #f1f5f9);
+      font: 600 12.5px/1 'Inter', sans-serif; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--mzo-brand, #6366f1); color: var(--mzo-brand, #818cf8); }
+    .btn-primary {
+      background: var(--mzo-brand-solid, #4f46e5); color: #ffffff; border-color: transparent;
+    }
+    .btn-primary:hover { opacity: 0.92; color: #ffffff; }
+    .filter-toggle { display: none; }
+
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 14px 16px 64px; }
+
+    .offline-bar {
+      display: none; align-items: center; gap: 8px; margin-bottom: 12px;
+      padding: 8px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      background: var(--mzo-warn-soft, rgba(245, 158, 11, 0.16));
+      color: var(--mzo-warn, #fbbf24);
+      border: 1px solid var(--mzo-warn, rgba(245, 158, 11, 0.35));
+    }
+    .offline-bar.show { display: flex; }
+
+    .filters {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
+      padding: 12px; margin-bottom: 14px; border-radius: 12px;
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11px; font-weight: 600; color: var(--mzo-text-2, #94a3b8); text-transform: uppercase; letter-spacing: 0.03em; }
+    .field select, .field input {
+      min-height: 38px; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: var(--mzo-bg, #0f172a); color: var(--mzo-text, #f1f5f9);
+      font: 500 13px 'Inter', sans-serif;
+    }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px;
+      margin-bottom: 14px;
+    }
+    .kpi {
+      text-align: left; padding: 12px 14px; border-radius: 12px; cursor: pointer;
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+      border-left: 4px solid var(--kpi-accent, var(--mzo-brand, #6366f1));
+      color: inherit; font: inherit; transition: border-color 0.15s, transform 0.12s;
+    }
+    .kpi:hover { border-color: var(--mzo-brand, #6366f1); }
+    .kpi.is-active { background: var(--mzo-brand-soft, rgba(99, 102, 241, 0.15)); border-color: var(--mzo-brand, #6366f1); }
+    .kpi.warn { --kpi-accent: var(--mzo-warn, #f59e0b); }
+    .kpi.bad { --kpi-accent: var(--mzo-bad, #ef4444); }
+    .kpi.ok { --kpi-accent: var(--mzo-ok, #10b981); }
+    .kpi-label { font-size: 11.5px; font-weight: 600; color: var(--mzo-text-2, #94a3b8); }
+    .kpi-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .kpi-val { font-size: 24px; font-weight: 700; line-height: 1.15; }
+    .kpi-pct { font-size: 12px; font-weight: 700; color: var(--mzo-text-2, #94a3b8); }
+
+    .grid-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); gap: 14px; margin-bottom: 14px; }
+    .card {
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+      border-radius: 12px; padding: 14px;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .card-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; }
+    .chart-box { position: relative; height: 260px; }
+
+    .table-wrap { overflow-x: auto; max-height: 540px; border-radius: 10px; border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.16)); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    thead th {
+      position: sticky; top: 0; z-index: 2;
+      padding: 10px 10px; text-align: left; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap;
+      background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #cbd5e1);
+      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
+      cursor: pointer; user-select: none;
+    }
+    tbody td, tfoot td {
+      padding: 9px 10px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.12));
+      white-space: nowrap;
+    }
+    tbody tr:hover td { background: var(--mzo-surface-2, rgba(148, 163, 184, 0.08)); }
+    tfoot td { font-weight: 700; background: var(--mzo-surface-2, rgba(148, 163, 184, 0.1)); border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28)); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .strong { font-weight: 700; }
+
+    .empty-state {
+      display: none; padding: 28px 18px; text-align: center; border-radius: 12px;
+      background: var(--mzo-surface, #1e293b);
+      border: 1px dashed var(--mzo-line, rgba(148, 163, 184, 0.35));
+    }
+    .empty-state.show { display: block; }
+    .empty-state h3 { margin: 0 0 8px; font-size: 16px; }
+    .empty-state p { margin: 0 auto 14px; max-width: 560px; font-size: 13px; color: var(--mzo-text-2, #94a3b8); }
+    .sql-preview {
+      max-width: 720px; margin: 12px auto 0; padding: 12px; border-radius: 10px;
+      text-align: left; font: 12px/1.45 ui-monospace, Consolas, monospace;
+      background: var(--mzo-bg, #0f172a); color: var(--mzo-text, #e2e8f0);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+      overflow-x: auto; white-space: pre;
+    }
+
+    @media (max-width: 900px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 680px) {
+      .topbar { min-height: 46px; padding: 6px 12px; }
+      .topbar-sub { display: none; }
+      .btn { min-height: 44px; padding: 0 10px; }
+      .btn .btn-lbl { display: none; }
+      .filter-toggle { display: inline-flex; }
+      .filters { display: none; }
+      .filters.is-open { display: grid; grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <i class="fas fa-receipt" aria-hidden="true" style="color: var(--mzo-brand, #818cf8);"></i>
+      <div>
+        <h1 class="topbar-title">Unbilled Consumers</h1>
+        <div class="topbar-sub" id="asOnLabel">Loading saved summary…</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn filter-toggle" id="filterToggleBtn" aria-expanded="false">
+        <i class="fas fa-sliders-h" aria-hidden="true"></i><span class="btn-lbl">Filters</span>
+      </button>
+      <button type="button" class="btn" id="copySummaryBtn" title="Copy summary for WhatsApp">
+        <i class="fas fa-copy" aria-hidden="true"></i><span class="btn-lbl">Copy</span>
+      </button>
+      <button type="button" class="btn" id="exportCsvBtn" title="Download CSV">
+        <i class="fas fa-download" aria-hidden="true"></i><span class="btn-lbl">CSV</span>
+      </button>
+      <button type="button" class="btn btn-primary" id="refreshBtn" title="Refresh from Google Sheet">
+        <i class="fas fa-sync-alt" aria-hidden="true"></i><span class="btn-lbl">Refresh</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="offline-bar" id="offlineBar" role="status">
+      <i class="fas fa-wifi-slash" aria-hidden="true"></i>
+      <span>Offline — showing last saved Unbilled Consumers snapshot.</span>
+    </div>
+
+    <section class="filters" id="filterBar" aria-label="Filters">
+      <div class="field">
+        <label for="regionFilter">Region</label>
+        <select id="regionFilter"><option value="all">All Regions</option></select>
+      </div>
+      <div class="field">
+        <label for="divisionFilter">Division</label>
+        <select id="divisionFilter"><option value="all">All Divisions</option></select>
+      </div>
+      <div class="field">
+        <label for="cccFilter">CCC</label>
+        <select id="cccFilter"><option value="all">All CCCs</option></select>
+      </div>
+      <div class="field">
+        <label for="cycleFilter">Billing Cycle</label>
+        <select id="cycleFilter">
+          <option value="all">All Cycles</option>
+          <option value="Monthly">Monthly</option>
+          <option value="Quarterly">Quarterly (3-Mon)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="classFilter">Class</label>
+        <select id="classFilter"><option value="all">All Classes</option></select>
+      </div>
+      <div class="field">
+        <label for="searchInput">Search Office</label>
+        <input type="search" id="searchInput" placeholder="Type CCC or division…" />
+      </div>
+    </section>
+
+    <section class="empty-state" id="emptyState">
+      <h3>No Unbilled Consumers Data Yet</h3>
+      <p>The published Google Sheet is currently empty. Run <code>scripts/unbilled_summary_dbvis.sql</code> in DbVisualizer and paste the result into your Unbilled sheet (or push it via <code>npm run sync:unbilled</code>), then tap <strong>Refresh</strong>.</p>
+      <button type="button" class="btn btn-primary" id="copySqlBtn"><i class="fas fa-code" aria-hidden="true"></i> Copy DbVisualizer SQL</button>
+      <pre class="sql-preview" id="sqlPreview"></pre>
+    </section>
+
+    <div id="reportContent" style="display:none;">
+      <section class="kpi-grid" id="kpiGrid" aria-label="Unbilled KPIs"></section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>Division-wise Unbilled</h2>
+            <span class="topbar-sub" id="divChartNote">Monthly vs Quarterly</span>
+          </div>
+          <div class="chart-box"><canvas id="divisionChart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Class-wise Breakdown</h2>
+            <span class="topbar-sub" id="classTableNote"></span>
+          </div>
+          <div class="table-wrap" style="max-height: 260px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th class="num">Monthly</th>
+                  <th class="num">Quarterly</th>
+                  <th class="num">Total</th>
+                  <th class="num">%</th>
+                </tr>
+              </thead>
+              <tbody id="classTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>CCC-wise Unbilled Summary</h2>
+          <span class="topbar-sub" id="cccCountNote"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="cccTable">
+            <thead>
+              <tr>
+                <th data-sort="ccc">CCC</th>
+                <th data-sort="division">Division</th>
+                <th class="num" data-sort="monthly">Monthly</th>
+                <th class="num" data-sort="quarterly">Quarterly</th>
+                <th class="num" data-sort="Dom">Dom</th>
+                <th class="num" data-sort="Com">Com</th>
+                <th class="num" data-sort="Ind">Ind</th>
+                <th class="num" data-sort="Agri">Agri</th>
+                <th class="num" data-sort="Misc">Misc</th>
+                <th class="num" data-sort="total">Total</th>
+              </tr>
+            </thead>
+            <tbody id="cccTableBody"></tbody>
+            <tfoot id="cccTableFoot"></tfoot>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const DATASET_KEY = 'CACHE_UNBILLED';
+      const SQL_SNIPPET = [
+        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Monthly' AS BILL_CYCLE,",
+        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
+        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
+        "FROM ISUDATA.CURR_MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
+        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
+        "UNION ALL",
+        "SELECT TRIM(CCC_CODE) AS CCC_CODE, 'Quarterly' AS BILL_CYCLE,",
+        "  CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END AS BASE_CLASS,",
+        "  COUNT(*) AS UNBILLED_COUNT, TO_CHAR(SYSDATE,'DD-MM-YYYY') AS REPORT_DATE",
+        "FROM ISUDATA.CURR_3MON_UNBIL_REPORT WHERE CCC_CODE LIKE '66%'",
+        "GROUP BY TRIM(CCC_CODE), CASE UPPER(TRIM(NVL(BASE_CLASS,'Misc'))) WHEN 'D' THEN 'Dom' WHEN 'C' THEN 'Com' WHEN 'I' THEN 'Ind' WHEN 'A' THEN 'Agri' ELSE NVL(TRIM(BASE_CLASS),'Misc') END",
+        "ORDER BY CCC_CODE, BILL_CYCLE, BASE_CLASS;"
+      ].join('\n');
+
+      let allRows = [];
+      let activeKpi = 'all';
+      let sortCol = 'total';
+      let sortDir = 'desc';
+      let divChart = null;
+      let reportDateStr = '';
+
+      const el = (id) => document.getElementById(id);
+      const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+      function normClass(raw) {
+        const s = String(raw || '').trim();
+        const u = s.toUpperCase();
+        if (!u) return 'Misc';
+        if (u === 'D' || u === 'DOM' || u.startsWith('DOMESTIC')) return 'Dom';
+        if (u === 'C' || u === 'COM' || u.startsWith('COMMERCIAL')) return 'Com';
+        if (u === 'I' || u === 'IND' || u.startsWith('INDUSTRIAL')) return 'Ind';
+        if (u === 'A' || u === 'AGRI' || u.startsWith('AGRI')) return 'Agri';
+        return 'Misc';
+      }
+
+      function normCycle(raw) {
+        const u = String(raw || '').trim().toUpperCase();
+        if (u.includes('3MON') || u.includes('QUART') || u.includes('QTR')) return 'Quarterly';
+        return 'Monthly';
+      }
+
+      function pick(row, keys) {
+        for (let i = 0; i < keys.length; i++) {
+          const v = row[keys[i]];
+          if (v != null && String(v).trim() !== '') return String(v).trim();
+        }
+        return '';
+      }
+
+      function parseRows(csvText) {
+        if (typeof csvText !== 'string' || !csvText.trim()) return [];
+        const parsed = Papa.parse(csvText.trim(), { header: true, skipEmptyLines: true });
+        const raw = parsed.data || [];
+        const out = [];
+        reportDateStr = '';
+        for (let i = 0; i < raw.length; i++) {
+          const r = raw[i] || {};
+          const upper = {};
+          Object.keys(r).forEach((k) => { upper[String(k).trim().toUpperCase()] = r[k]; });
+          const cccCode = pick(upper, ['CCC_CODE', 'OFFICE_CODE', 'SUPP_OFF_CODE', 'CCC']);
+          if (!cccCode) continue;
+          const cntRaw = pick(upper, ['UNBILLED_COUNT', 'COUNT', 'CNT', 'TOTAL']);
+          const count = cntRaw !== '' ? (parseInt(cntRaw.replace(/,/g, ''), 10) || 0) : 1;
+          if (count <= 0) continue;
+          const rd = pick(upper, ['REPORT_DATE', 'AS_ON', 'DATE']);
+          if (rd && !reportDateStr) reportDateStr = rd;
+
+          const p = (window.MzoScope && MzoScope.parentOfCcc) ? MzoScope.parentOfCcc(cccCode) : null;
+          out.push({
+            CCC_CODE: cccCode,
+            CCC: (p && p.ccc) || cccCode,
+            Division: (p && p.division) || 'Unknown',
+            Region: (p && p.region) || 'Unknown',
+            cycle: normCycle(pick(upper, ['BILL_CYCLE', 'CYCLE', 'BILL_TYPE'])),
+            cls: normClass(pick(upper, ['BASE_CLASS', 'CLASS', 'CONN_CLASS', 'TARIFF_CLASS', 'CATEGORY'])),
+            count
+          });
+        }
+        return window.MzoScope && MzoScope.filterRows ? MzoScope.filterRows(out) : out;
+      }
+
+      function populateDropdowns() {
+        const regSel = el('regionFilter');
+        const divSel = el('divisionFilter');
+        const cccSel = el('cccFilter');
+        const clsSel = el('classFilter');
+
+        const fill = (sel, values, allLabel) => {
+          const prev = sel.value;
+          sel.innerHTML = `<option value="all">${allLabel}</option>`;
+          Array.from(new Set(values)).filter(Boolean).sort().forEach((v) => {
+            const opt = document.createElement('option');
+            opt.value = v; opt.textContent = v;
+            sel.appendChild(opt);
+          });
+          if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+        };
+
+        fill(regSel, allRows.map((r) => r.Region), 'All Regions');
+        const divRows = regSel.value === 'all' ? allRows : allRows.filter((r) => r.Region === regSel.value);
+        fill(divSel, divRows.map((r) => r.Division), 'All Divisions');
+        const cccRows = divSel.value === 'all' ? divRows : divRows.filter((r) => r.Division === divSel.value);
+        fill(cccSel, cccRows.map((r) => r.CCC), 'All CCCs');
+        fill(clsSel, allRows.map((r) => r.cls), 'All Classes');
+      }
+
+      function officeFilteredRows() {
+        const reg = el('regionFilter').value;
+        const div = el('divisionFilter').value;
+        const ccc = el('cccFilter').value;
+        const q = el('searchInput').value.trim().toLowerCase();
+        return allRows.filter((r) => {
+          if (reg !== 'all' && r.Region !== reg) return false;
+          if (div !== 'all' && r.Division !== div) return false;
+          if (ccc !== 'all' && r.CCC !== ccc) return false;
+          if (q && !(r.CCC.toLowerCase().includes(q) || r.Division.toLowerCase().includes(q) || r.CCC_CODE.includes(q))) return false;
+          return true;
+        });
+      }
+
+      function fullyFilteredRows(base) {
+        const cyc = el('cycleFilter').value;
+        const cls = el('classFilter').value;
+        return base.filter((r) => {
+          if (cyc !== 'all' && r.cycle !== cyc) return false;
+          if (cls !== 'all' && r.cls !== cls) return false;
+          if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
+          if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
+          if (['Dom', 'Com', 'Ind', 'Agri', 'Misc'].includes(activeKpi) && r.cls !== activeKpi) return false;
+          return true;
+        });
+      }
+
+      function renderKpis(base) {
+        let total = 0, monthly = 0, quarterly = 0;
+        const byCls = { Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0 };
+        base.forEach((r) => {
+          total += r.count;
+          if (r.cycle === 'Quarterly') quarterly += r.count;
+          else monthly += r.count;
+          byCls[r.cls] = (byCls[r.cls] || 0) + r.count;
+        });
+        const pct = (v) => total ? ((v / total) * 100).toFixed(1) + '%' : '0%';
+        const cards = [
+          { key: 'all', label: 'Total Unbilled', val: total, pct: '100%', tone: '' },
+          { key: 'Monthly', label: 'Monthly Unbilled', val: monthly, pct: pct(monthly), tone: 'bad' },
+          { key: 'Quarterly', label: 'Quarterly (3-Mon)', val: quarterly, pct: pct(quarterly), tone: 'warn' },
+          { key: 'Dom', label: 'Domestic (Dom)', val: byCls.Dom, pct: pct(byCls.Dom), tone: 'ok' },
+          { key: 'Com', label: 'Commercial (Com)', val: byCls.Com, pct: pct(byCls.Com), tone: '' },
+          { key: 'Ind', label: 'Industrial (Ind)', val: byCls.Ind, pct: pct(byCls.Ind), tone: 'warn' },
+          { key: 'Agri', label: 'Agriculture (Agri)', val: byCls.Agri, pct: pct(byCls.Agri), tone: '' }
+        ];
+        const host = el('kpiGrid');
+        host.innerHTML = '';
+        cards.forEach((c) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'kpi' + (c.tone ? ' ' + c.tone : '') + (activeKpi === c.key ? ' is-active' : '');
+          btn.innerHTML = `<div class="kpi-label">${c.label}</div><div class="kpi-row"><span class="kpi-val">${fmtInt(c.val)}</span><span class="kpi-pct">${c.pct}</span></div>`;
+          btn.addEventListener('click', () => {
+            activeKpi = activeKpi === c.key ? 'all' : c.key;
+            renderAll();
+          });
+          host.appendChild(btn);
+        });
+      }
+
+      function renderChartsAndTables(rows) {
+        // Division chart
+        const divMap = new Map();
+        const clsMap = new Map();
+        const cccMap = new Map();
+        let grandTotal = 0;
+
+        rows.forEach((r) => {
+          grandTotal += r.count;
+          if (!divMap.has(r.Division)) divMap.set(r.Division, { monthly: 0, quarterly: 0, total: 0 });
+          const dv = divMap.get(r.Division);
+          if (r.cycle === 'Quarterly') dv.quarterly += r.count; else dv.monthly += r.count;
+          dv.total += r.count;
+
+          if (!clsMap.has(r.cls)) clsMap.set(r.cls, { cls: r.cls, monthly: 0, quarterly: 0, total: 0 });
+          const cv = clsMap.get(r.cls);
+          if (r.cycle === 'Quarterly') cv.quarterly += r.count; else cv.monthly += r.count;
+          cv.total += r.count;
+
+          const ck = r.CCC_CODE + '|' + r.CCC;
+          if (!cccMap.has(ck)) {
+            cccMap.set(ck, { ccc: r.CCC, division: r.Division, monthly: 0, quarterly: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
+          }
+          const oc = cccMap.get(ck);
+          if (r.cycle === 'Quarterly') oc.quarterly += r.count; else oc.monthly += r.count;
+          oc[r.cls] = (oc[r.cls] || 0) + r.count;
+          oc.total += r.count;
+        });
+
+        // Division Bar Chart
+        const divs = Array.from(divMap.entries()).sort((a, b) => b[1].total - a[1].total);
+        const isLight = document.documentElement.getAttribute('data-mzo-theme') === 'light';
+        const tickColor = isLight ? '#475569' : '#94a3b8';
+        const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.14)';
+        if (divChart) divChart.destroy();
+        divChart = new Chart(el('divisionChart').getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: divs.map((d) => d[0]),
+            datasets: [
+              { label: 'Monthly', data: divs.map((d) => d[1].monthly), backgroundColor: '#ef4444', borderRadius: 4 },
+              { label: 'Quarterly', data: divs.map((d) => d[1].quarterly), backgroundColor: '#f59e0b', borderRadius: 4 }
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+              x: { stacked: true, ticks: { color: tickColor }, grid: { display: false } },
+              y: { stacked: true, ticks: { color: tickColor }, grid: { color: gridColor } }
+            },
+            plugins: { legend: { labels: { color: tickColor } } }
+          }
+        });
+
+        // Class table
+        const classes = Array.from(clsMap.values()).sort((a, b) => b.total - a.total);
+        el('classTableNote').textContent = fmtInt(grandTotal) + ' total';
+        el('classTableBody').innerHTML = classes.map((c) => `<tr>
+          <td class="strong">${c.cls}</td>
+          <td class="num">${fmtInt(c.monthly)}</td>
+          <td class="num">${fmtInt(c.quarterly)}</td>
+          <td class="num strong">${fmtInt(c.total)}</td>
+          <td class="num">${grandTotal ? ((c.total / grandTotal) * 100).toFixed(1) + '%' : '—'}</td>
+        </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--mzo-text-2)">No rows</td></tr>';
+
+        // CCC table
+        const cccs = Array.from(cccMap.values()).sort((a, b) => {
+          const av = a[sortCol], bv = b[sortCol];
+          if (typeof av === 'string') return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
+          return sortDir === 'asc' ? (av - bv) : (bv - av);
+        });
+        el('cccCountNote').textContent = cccs.length + ' CCCs';
+        const totals = { monthly: 0, quarterly: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
+        el('cccTableBody').innerHTML = cccs.map((o) => {
+          Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
+          return `<tr>
+            <td class="strong">${o.ccc}</td>
+            <td>${o.division}</td>
+            <td class="num">${fmtInt(o.monthly)}</td>
+            <td class="num">${fmtInt(o.quarterly)}</td>
+            <td class="num">${fmtInt(o.Dom)}</td>
+            <td class="num">${fmtInt(o.Com)}</td>
+            <td class="num">${fmtInt(o.Ind)}</td>
+            <td class="num">${fmtInt(o.Agri)}</td>
+            <td class="num">${fmtInt(o.Misc)}</td>
+            <td class="num strong">${fmtInt(o.total)}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--mzo-text-2)">No matching CCCs</td></tr>';
+
+        el('cccTableFoot').innerHTML = cccs.length ? `<tr>
+          <td>Total (${cccs.length})</td><td></td>
+          <td class="num">${fmtInt(totals.monthly)}</td>
+          <td class="num">${fmtInt(totals.quarterly)}</td>
+          <td class="num">${fmtInt(totals.Dom)}</td>
+          <td class="num">${fmtInt(totals.Com)}</td>
+          <td class="num">${fmtInt(totals.Ind)}</td>
+          <td class="num">${fmtInt(totals.Agri)}</td>
+          <td class="num">${fmtInt(totals.Misc)}</td>
+          <td class="num">${fmtInt(totals.total)}</td>
+        </tr>` : '';
+
+        window.__lastUnbilledCccs = cccs;
+        window.__lastUnbilledTotals = totals;
+      }
+
+      function renderAll() {
+        if (!allRows.length) {
+          el('reportContent').style.display = 'none';
+          el('emptyState').classList.add('show');
+          el('sqlPreview').textContent = SQL_SNIPPET;
+          el('asOnLabel').textContent = 'Waiting for first sheet upload';
+          return;
+        }
+        el('emptyState').classList.remove('show');
+        el('reportContent').style.display = 'block';
+        el('asOnLabel').textContent = (reportDateStr ? 'As on ' + reportDateStr + ' · ' : '') + allRows.length + ' summary rows';
+        const base = officeFilteredRows();
+        renderKpis(base);
+        renderChartsAndTables(fullyFilteredRows(base));
+      }
+
+      function hydrate(csvText, isRefresh) {
+        allRows = parseRows(csvText);
+        populateDropdowns();
+        if (!isRefresh && window.MzoScope && MzoScope.lockFilters) MzoScope.lockFilters();
+        renderAll();
+      }
+
+      async function loadData(forceRefresh) {
+        el('offlineBar').classList.toggle('show', navigator.onLine === false);
+        if (!window.mzoDataHub) { renderAll(); return; }
+
+        if (!forceRefresh && typeof mzoDataHub._peek === 'function') {
+          try {
+            const cached = await mzoDataHub._peek(DATASET_KEY);
+            if (typeof cached === 'string' && cached.trim()) {
+              hydrate(cached, false);
+              if (navigator.onLine !== false) {
+                mzoDataHub.waitForDataset(DATASET_KEY).then(() => mzoDataHub.get(DATASET_KEY)).then((fresh) => {
+                  if (typeof fresh === 'string' && fresh.trim() && fresh !== cached) hydrate(fresh, true);
+                }).catch(() => {});
+              }
+              return;
+            }
+          } catch (_) {}
+        }
+
+        try {
+          if (forceRefresh && typeof mzoDataHub.refresh === 'function') {
+            await mzoDataHub.refresh(DATASET_KEY);
+          } else {
+            await mzoDataHub.waitForDataset(DATASET_KEY);
+          }
+          const csvText = await mzoDataHub.get(DATASET_KEY);
+          hydrate(csvText || '', !!forceRefresh);
+        } catch (err) {
+          console.warn('[Unbilled]', err && err.message);
+          renderAll();
+        }
+      }
+
+      // Wire controls
+      ['regionFilter', 'divisionFilter', 'cccFilter', 'cycleFilter', 'classFilter'].forEach((id) => {
+        el(id).addEventListener('change', () => {
+          if (id === 'regionFilter' || id === 'divisionFilter') populateDropdowns();
+          renderAll();
+        });
+      });
+      el('searchInput').addEventListener('input', renderAll);
+      el('filterToggleBtn').addEventListener('click', () => {
+        const open = el('filterBar').classList.toggle('is-open');
+        el('filterToggleBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      el('refreshBtn').addEventListener('click', () => loadData(true));
+      el('copySqlBtn').addEventListener('click', () => {
+        navigator.clipboard.writeText(SQL_SNIPPET).then(() => {
+          el('copySqlBtn').innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Copied SQL';
+          setTimeout(() => { el('copySqlBtn').innerHTML = '<i class="fas fa-code" aria-hidden="true"></i> Copy DbVisualizer SQL'; }, 1800);
+        }).catch(() => {});
+      });
+      el('copySummaryBtn').addEventListener('click', () => {
+        const t = window.__lastUnbilledTotals;
+        const cccs = window.__lastUnbilledCccs || [];
+        if (!t || !cccs.length) return;
+        const top = cccs.slice(0, 5).map((o, i) => `${i + 1}. ${o.ccc} (${o.division}): ${fmtInt(o.total)}`).join('\n');
+        const txt = `*Unbilled Consumers*${reportDateStr ? ' (As on ' + reportDateStr + ')' : ''}\nTotal: ${fmtInt(t.total)} | Monthly: ${fmtInt(t.monthly)} | Quarterly: ${fmtInt(t.quarterly)}\nDom: ${fmtInt(t.Dom)} | Com: ${fmtInt(t.Com)} | Ind: ${fmtInt(t.Ind)} | Agri: ${fmtInt(t.Agri)}\n\nTop CCCs:\n${top}`;
+        navigator.clipboard.writeText(txt).then(() => {
+          el('copySummaryBtn').innerHTML = '<i class="fas fa-check" aria-hidden="true"></i><span class="btn-lbl">Copied</span>';
+          setTimeout(() => { el('copySummaryBtn').innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i><span class="btn-lbl">Copy</span>'; }, 1800);
+        }).catch(() => {});
+      });
+      el('exportCsvBtn').addEventListener('click', () => {
+        const cccs = window.__lastUnbilledCccs || [];
+        if (!cccs.length) return;
+        const lines = ['CCC,Division,Monthly,Quarterly,Dom,Com,Ind,Agri,Misc,Total'];
+        cccs.forEach((o) => lines.push([o.ccc, o.division, o.monthly, o.quarterly, o.Dom, o.Com, o.Ind, o.Agri, o.Misc, o.total].join(',')));
+        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'unbilled_consumers_summary.csv';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      document.querySelectorAll('#cccTable thead th[data-sort]').forEach((th) => {
+        th.addEventListener('click', () => {
+          const col = th.getAttribute('data-sort');
+          if (sortCol === col) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+          else { sortCol = col; sortDir = (col === 'ccc' || col === 'division') ? 'asc' : 'desc'; }
+          renderAll();
+        });
+      });
+      window.addEventListener('online', () => el('offlineBar').classList.remove('show'));
+      window.addEventListener('offline', () => el('offlineBar').classList.add('show'));
+      document.addEventListener('DOMContentLoaded', () => loadData(false));
+    })();
+  </script>
+</body>
+
+</html>

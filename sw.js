@@ -115,7 +115,8 @@
 // v368: add Advance to Vendor (Capex) home KPI card with vendor-wise drill-down
 // v369: speed up capex_all.html initial load (parallel cache-first + O(N) filter totals + deferred xlsx)
 // v370: speed up docket.html load (cache-first paint, remove per-row console.log, fast CSV parse)
-const CACHE_NAME = 'mzo-reports-cache-v370';
+// v371: add Billing sidebar tab and Unbilled Consumers report + DbVisualizer pipeline
+const CACHE_NAME = 'mzo-reports-cache-v371';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -225,6 +226,7 @@ function isNetworkFirstPath(pathname) {
   return (
     pathname === '/dd/upcomingDD.html' ||
     pathname === '/dd/dd_visit.html' ||
+    pathname === '/billing/unbilled.html' ||
     pathname === '/puja.html' ||
     pathname === '/nsc.html' ||
     pathname === '/login.html' ||
