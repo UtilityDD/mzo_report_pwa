@@ -27,9 +27,10 @@
     { key: 'def10', label: 'Def Meter>10y', better: 'low', kind: 'count', page: 'consumer/defective_meter.html', title: 'Defective Meter' },
     { key: 'cmo', label: 'CMO grievances pending', better: 'low', kind: 'count', page: 'cmo.html', title: 'CMO Grievances', regionOnly: true },
     { key: 'docket', label: 'Docket calls pending', better: 'low', kind: 'count', page: 'docket.html', title: 'Docket Calls' },
-    { key: 'dd7', label: 'DD in next 7 days', better: 'low', kind: 'count', page: 'dd/upcomingDD.html', title: 'Upcoming DD' }
+    { key: 'dd7', label: 'DD in next 7 days', better: 'low', kind: 'count', page: 'dd/upcomingDD.html', title: 'Upcoming DD' },
+    { key: 'top20def', label: 'Top 20 Defaulters', better: 'low', kind: 'money', page: 'disconnection.html', title: 'Disconnection Tracker' }
   ];
-  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7'];
+  var HOME_KEYS = ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7', 'top20def'];
 
   function str(v) { return v == null ? '' : String(v).trim(); }
   function num(v) {
@@ -189,6 +190,85 @@
       amt.region[p.region] = (amt.region[p.region] || 0) + osd;
     });
     out.amount = amt;
+    return out;
+  }
+
+  // Disconnection Tracker: active defaulters (excluding Fully Paid), top 20 by NOTOSD/NOTOSD_UPD.
+  function parseDisconRow(scopeApi, r) {
+    if (!r) return null;
+    var osd = num(r.NOTOSD);
+    if (osd == null || osd <= 0) osd = num(r.NOTOSD_UPD);
+    if (!osd || osd <= 0) return null;
+    var paidRaw = str(r['FINAL PAID AMOUNT']);
+    var paid = num(paidRaw) || 0;
+    var hasPaid = paidRaw !== '' && paidRaw.toLowerCase() !== '#n/a' && paidRaw !== '0';
+    var dateStr = str(r['PAID/DISCON DATE']);
+    var hasDate = false;
+    if (dateStr && dateStr.toLowerCase() !== '#n/a' && dateStr !== '0') {
+      var dp = dateStr.split('.');
+      if (dp.length === 3) {
+        var dt = new Date(parseInt(dp[2], 10), parseInt(dp[1], 10) - 1, parseInt(dp[0], 10));
+        hasDate = !isNaN(dt.getTime());
+      }
+    }
+    var status = 'No Action Taken';
+    if (hasDate) {
+      if (!hasPaid) status = 'Disconnected';
+      else status = paid >= osd ? 'Fully Paid' : 'Partially Paid';
+    }
+    if (status === 'Fully Paid') return null;
+    var unitName = str(r.UNIT_NAME).replace(/\s+CCC$/i, '').trim();
+    var p = resolveCcc(scopeApi, { CCC_CODE: r.CCC_CODE, UNIT_NAME: unitName }, ['CCC_CODE'], ['UNIT_NAME']);
+    if (!p || !p.region) return null;
+    return {
+      id: str(r.CON_ID) || '—',
+      name: str(r.NAME) || '—',
+      office: p.ccc || p.division || unitName || '—',
+      cls: str(r.CLASS_DESC || r['TARIFF CLASS']) || '—',
+      status: status,
+      osd: osd,
+      p: p
+    };
+  }
+
+  function sumTop20(arr) {
+    if (!arr || !arr.length) return { total: 0, count: 0, noAction: 0 };
+    var sorted = arr.slice().sort(function (a, b) { return b.osd - a.osd; }).slice(0, 20);
+    var total = 0, noAction = 0;
+    for (var i = 0; i < sorted.length; i++) {
+      total += sorted[i].osd;
+      if (sorted[i].status === 'No Action Taken') noAction++;
+    }
+    return { total: total, count: sorted.length, noAction: noAction };
+  }
+
+  function top20defFigures(scopeApi, rows) {
+    var buckets = { zone: [], region: {}, division: {}, ccc: {} };
+    (rows || []).forEach(function (r) {
+      var d = parseDisconRow(scopeApi, r);
+      if (!d) return;
+      var item = { osd: d.osd, status: d.status };
+      buckets.zone.push(item);
+      if (!buckets.region[d.p.region]) buckets.region[d.p.region] = [];
+      buckets.region[d.p.region].push(item);
+      if (d.p.division) {
+        if (!buckets.division[d.p.division]) buckets.division[d.p.division] = [];
+        buckets.division[d.p.division].push(item);
+      }
+      if (d.p.ccc) {
+        if (!buckets.ccc[d.p.ccc]) buckets.ccc[d.p.ccc] = [];
+        buckets.ccc[d.p.ccc].push(item);
+      }
+    });
+    var z = sumTop20(buckets.zone);
+    var out = { ccc: {}, division: {}, region: {}, zone: z.total, meta: { ccc: {}, division: {}, region: {}, zone: z } };
+    ['region', 'division', 'ccc'].forEach(function (lvl) {
+      Object.keys(buckets[lvl]).forEach(function (name) {
+        var s = sumTop20(buckets[lvl][name]);
+        out[lvl][name] = s.total;
+        out.meta[lvl][name] = s;
+      });
+    });
     return out;
   }
 
@@ -370,12 +450,13 @@
     if (sources.cmo) figs.cmo = cmoFigures(scopeApi, sources.cmo);
     if (sources.docket) figs.docket = docketFigures(scopeApi, sources.docket);
     if (sources.dd) figs.dd7 = dd7Figures(scopeApi, sources.dd, sources._now);
+    if (sources.disconnection) figs.top20def = top20defFigures(scopeApi, sources.disconnection);
 
     var isRate = function (c) { return c.kind === 'pct'; };
     var list = keys ? CARDS.filter(function (c) { return keys.indexOf(c.key) >= 0; }) : CARDS;
     return list.map(function (c) {
       var f = figs[c.key];
-      var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd' }[c.key] || c.key;
+      var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd', top20def: 'disconnection' }[c.key] || c.key;
       var card = { key: c.key, label: c.label, page: c.page, title: c.title, better: c.better, asOn: (asOn && (asOn[c.key] || asOn[srcKey])) || (f && f.asOn) || '' };
       // Region-only data (CMO): not shown to CCC or division logins.
       if (c.regionOnly && (unit.level === 'ccc' || unit.level === 'division')) { card.hidden = true; return card; }
@@ -417,6 +498,11 @@
         var amtVal = unit.level === 'zone' ? f.amount.zone : (f.amount[unit.level][unit.name] || 0);
         card.amount = amtVal;
         card.amountDisplay = fmt(amtVal, 'money');
+      } else if (f.meta) {
+        var mVal = unit.level === 'zone' ? f.meta.zone : (f.meta[unit.level][unit.name] || { count: 0, noAction: 0 });
+        if (mVal.count) {
+          card.amountDisplay = mVal.count + ' consumers' + (mVal.noAction ? ' · ' + mVal.noAction + ' no action' : '');
+        }
       }
       if (value == null) card.missing = true;
       return card;
@@ -728,11 +814,41 @@
       };
     }
 
+    if (cardKey === 'top20def') {
+      var topOut = [];
+      list.forEach(function (r) {
+        var d = parseDisconRow(scopeApi, r);
+        if (!d || !inScope(scope, d.p)) return;
+        topOut.push(d);
+      });
+      topOut.sort(function (x, y) { return y.osd - x.osd; });
+      var slice = topOut.slice(0, 20);
+      var sumAmt = 0;
+      slice.forEach(function (d) { sumAmt += d.osd; });
+      return {
+        columns: [
+          { label: 'Con ID' },
+          { label: 'Consumer' },
+          { label: 'Office' },
+          { label: 'Class' },
+          { label: 'Status' },
+          { label: 'OSD', align: 'right' }
+        ],
+        rows: slice.map(function (d) {
+          return [d.id, d.name, d.office, d.cls, d.status, '₹' + Math.round(d.osd).toLocaleString('en-IN')];
+        }),
+        totalCount: slice.length,
+        totalAmount: sumAmt,
+        totalAmountDisplay: fmt(sumAmt, 'money'),
+        note: 'Top 20 uncleared defaulters by OSD (excluding Fully Paid).'
+      };
+    }
+
     return { columns: [], rows: [], totalCount: 0 };
   }
 
   var api = { CARDS: CARDS, HOME_KEYS: HOME_KEYS, renderBrief: renderBrief, rankFor: rankFor, rowsForCard: rowsForCard, compute: compute, rankOf: rankOf, tone: tone, ordinal: ordinal, fmt: fmt, unitOfScope: unitOfScope,
-    _internals: { nsc30Figures: nsc30Figures, mc90Figures: mc90Figures, def10Figures: def10Figures, cmoFigures: cmoFigures, docketFigures: docketFigures, dd7Figures: dd7Figures, nscFigures: nscFigures, mcFigures: mcFigures, lossFigures: lossFigures, capexFigures: capexFigures, defectiveFigures: defectiveFigures, loadExtFigures: loadExtFigures } };
+    _internals: { nsc30Figures: nsc30Figures, mc90Figures: mc90Figures, def10Figures: def10Figures, cmoFigures: cmoFigures, docketFigures: docketFigures, dd7Figures: dd7Figures, top20defFigures: top20defFigures, nscFigures: nscFigures, mcFigures: mcFigures, lossFigures: lossFigures, capexFigures: capexFigures, defectiveFigures: defectiveFigures, loadExtFigures: loadExtFigures } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.MzoStanding = api;
 })(typeof window !== 'undefined' ? window : globalThis);

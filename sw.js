@@ -111,7 +111,8 @@
 // v364: home KPI cards open paginated drill-down modal with report link; rename Def Meter>10y
 // v365: show lowest and highest AT&C loss Division and CCC under home loss table
 // v366: show Zone-wide lowest/highest AT&C loss Division and CCC for all users
-const CACHE_NAME = 'mzo-reports-cache-v366';
+// v367: add Top 20 Defaulters home KPI card from Disconnection Tracker
+const CACHE_NAME = 'mzo-reports-cache-v367';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

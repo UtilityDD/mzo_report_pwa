@@ -241,4 +241,27 @@ const dkListCcc = S.rowsForCard(Scope, cccScope, 'docket', [
 assert.strictEqual(dkListCcc.totalCount, 1);
 assert.strictEqual(dkListCcc.rows[0][0], 'D1');
 
+// Top 20 Defaulters (Disconnection Tracker): excludes Fully Paid, takes top 20 by OSD per office.
+const disconRows = [
+  { CON_ID: 'FP1', NAME: 'Paid', CCC_CODE: '6611108', NOTOSD: '500000', 'PAID/DISCON DATE': '10.12.2026', 'FINAL PAID AMOUNT': '500000' }, // Fully Paid: excluded
+  { CON_ID: 'DC1', NAME: 'Discon', CCC_CODE: '6611108', NOTOSD: '200000', 'PAID/DISCON DATE': '10.12.2026', 'FINAL PAID AMOUNT': '0' },    // Disconnected
+  { CON_ID: 'PP1', NAME: 'Partial', CCC_CODE: '6611108', NOTOSD_UPD: '150000', 'PAID/DISCON DATE': '11.12.2026', 'FINAL PAID AMOUNT': '20000' }, // Partially Paid
+  { CON_ID: 'OT1', NAME: 'OtherZone', CCC_CODE: '3445102', NOTOSD: '999999' } // Other zone: excluded
+];
+for (let i = 1; i <= 20; i++) {
+  disconRows.push({ CON_ID: 'NA' + i, NAME: 'NoAct ' + i, CCC_CODE: '6611108', NOTOSD: String(i * 1000) });
+}
+const t20 = T.top20defFigures(Scope, disconRows);
+// Top 20 in Fulbari: DC1 (200000) + PP1 (150000) + NA20..NA3 (20000+19000+...+3000 = 207000) = 557000
+assert.strictEqual(t20.ccc.Fulbari, 557000, 'sums top 20 uncleared OSD only');
+assert.strictEqual(t20.zone, 557000, 'other zone and Fully Paid excluded');
+const t20Card = S.compute(Scope, cccScope, { disconnection: disconRows }, {}, ['top20def'])[0];
+assert.strictEqual(t20Card.display, '₹5.6 L');
+assert.strictEqual(t20Card.amountDisplay, '20 consumers · 18 no action');
+const t20List = S.rowsForCard(Scope, cccScope, 'top20def', disconRows);
+assert.strictEqual(t20List.totalCount, 20);
+assert.strictEqual(t20List.rows[0][0], 'DC1');
+assert.strictEqual(t20List.rows[1][0], 'PP1');
+assert.strictEqual(t20List.rows[1][4], 'Partially Paid');
+
 console.log('standing tests passed');
