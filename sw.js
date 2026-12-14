@@ -103,7 +103,8 @@
 // v355: reorder New Service Connection menu priority reports
 // v356: harden Stock View Allotments binding and cache versions
 // v357: Stock View Allotments GET route and robust CSV/download controls
-const CACHE_NAME = 'mzo-reports-cache-v357';
+// v358: clarify Stock allotment empty state and Supabase quota fallback
+const CACHE_NAME = 'mzo-reports-cache-v358';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

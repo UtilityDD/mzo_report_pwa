@@ -3007,7 +3007,11 @@ async function migrateAllotmentsFromLegacy_() {
 async function loadAllotmentRowsCached_(force = false) {
     const now = Date.now();
     if (!force && allotListCache_.rows && now - allotListCache_.at < ALLOT_LIST_TTL_MS) {
-        return { rows: allotListCache_.rows, source: allotListCache_.source || 'cache' };
+        return {
+            rows: allotListCache_.rows,
+            source: allotListCache_.source || 'cache',
+            quotaRestricted: !!allotListCache_.quotaRestricted
+        };
     }
 
     // 1) Supabase is source of truth once reachable (even if empty — do not fall back to Excel)
@@ -3015,10 +3019,11 @@ async function loadAllotmentRowsCached_(force = false) {
         const rows = await fetchAllotmentsFromSupabase_();
         if (Array.isArray(rows)) {
             allotListCache_ = { at: now, rows, source: 'supabase' };
-            return { rows, source: 'supabase' };
+            return { rows, source: 'supabase', quotaRestricted: false };
         }
     } catch (err) {
         console.warn('[stock/allotment] Supabase list failed, trying legacy sheet:', err.message);
+        allotListCache_.quotaRestricted = /402|restricted|egress|quota/i.test(err.message || '');
     }
 
     try {
@@ -3028,9 +3033,14 @@ async function loadAllotmentRowsCached_(force = false) {
             allotListCache_ = {
                 at: now,
                 rows,
-                source: process.env.STOCK_ALLOTMENTS_CSV_URL ? 'csv' : 'apps-script-csv'
+                source: process.env.STOCK_ALLOTMENTS_CSV_URL ? 'csv' : 'apps-script-csv',
+                quotaRestricted: allotListCache_.quotaRestricted
             };
-            return { rows, source: allotListCache_.source };
+            return {
+                rows,
+                source: allotListCache_.source,
+                quotaRestricted: !!allotListCache_.quotaRestricted
+            };
         }
     } catch (err) {
         console.warn('[stock/allotment] CSV list failed, falling back to JSON:', err.message);
@@ -3054,8 +3064,17 @@ async function loadAllotmentRowsCached_(force = false) {
         throw new Error(data.error || data.message || 'Failed to list allotments');
     }
     const rows = Array.isArray(data.rows) ? data.rows : [];
-    allotListCache_ = { at: now, rows, source: 'apps-script-json' };
-    return { rows, source: 'apps-script-json' };
+    allotListCache_ = {
+        at: now,
+        rows,
+        source: 'apps-script-json',
+        quotaRestricted: !!allotListCache_.quotaRestricted
+    };
+    return {
+        rows,
+        source: 'apps-script-json',
+        quotaRestricted: !!allotListCache_.quotaRestricted
+    };
 }
 
 async function proxyStockAllotment_(payload, res) {
@@ -3152,7 +3171,8 @@ app.get('/api/stock/allotment', async (req, res) => {
                 status: 'success',
                 rows,
                 count: rows.length,
-                source: loaded.source
+                source: loaded.source,
+                quotaRestricted: !!loaded.quotaRestricted
             });
         }
         const payload = { action, ...req.query };
@@ -3248,7 +3268,8 @@ app.post('/api/stock/allotment', async (req, res) => {
                 status: 'success',
                 rows,
                 count: rows.length,
-                source: loaded.source
+                source: loaded.source,
+                quotaRestricted: !!loaded.quotaRestricted
             });
         }
 

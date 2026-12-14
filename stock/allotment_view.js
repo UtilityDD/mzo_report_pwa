@@ -970,7 +970,16 @@
                 source: clientListCache.source
             });
             if (!allRows.length) {
-                showStatus('No allotments saved yet.', 'info');
+                const source = String(data.source || '').trim();
+                if (data.quotaRestricted) {
+                    showStatus('Supabase allotment ledger is temporarily restricted by the project quota. Existing orders remain saved; restore the project to reload them.', 'error');
+                } else if (source === 'supabase') {
+                    showStatus('No allotments are saved in the active ledger yet.', 'info');
+                } else if (/apps-script|csv/.test(source)) {
+                    showStatus('No allotments found in the fallback ledger source.', 'info');
+                } else {
+                    showStatus('No allotments saved yet.', 'info');
+                }
             } else {
                 showStatus('');
             }
