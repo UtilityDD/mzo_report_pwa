@@ -8,7 +8,6 @@
   <title>Unbilled Consumers - MZO Reports</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
   <script src="/mzo_scope.js?v=2"></script>
   <script src="/mzo_present.js" defer></script>
@@ -304,17 +303,9 @@
       </div>
       <section class="kpi-grid" id="kpiGrid" aria-label="Unbilled KPIs"></section>
 
-      <section class="card" style="margin-bottom: 14px;">
-        <div class="card-head">
-          <h2>Division-wise Unbilled</h2>
-          <span class="topbar-sub" id="divChartNote">Monthly vs Quarterly</span>
-        </div>
-        <div class="chart-box"><canvas id="divisionChart"></canvas></div>
-      </section>
-
       <section class="card">
         <div class="card-head">
-          <h2 id="summaryTabTitle">CCC-wise Unbilled Summary</h2>
+          <h2>Detail Analysis</h2>
           <div class="card-head-right">
             <span class="topbar-sub" id="summaryCountNote"></span>
             <button type="button" class="btn-mini-dl" id="dlTabCsvBtn" title="Download current tab CSV" aria-label="Download current tab CSV">
@@ -322,11 +313,12 @@
             </button>
           </div>
         </div>
-        <div class="tab-bar" id="summaryTabBar" role="tablist" aria-label="Summary view">
+        <div class="tab-bar" id="summaryTabBar" role="tablist" aria-label="Detail analysis view">
           <button type="button" class="tab-btn" data-tab="region" role="tab" aria-selected="false">Region-wise</button>
           <button type="button" class="tab-btn" data-tab="division" role="tab" aria-selected="false">Division-wise</button>
           <button type="button" class="tab-btn is-active" data-tab="ccc" role="tab" aria-selected="true">CCC-wise</button>
           <button type="button" class="tab-btn" data-tab="class" role="tab" aria-selected="false">Class-wise</button>
+          <button type="button" class="tab-btn" data-tab="parent" role="tab" aria-selected="false">Parent-wise</button>
         </div>
         <div class="table-wrap">
           <table id="summaryTable">
@@ -376,9 +368,8 @@
       let allRows = [];
       let activeKpi = 'all';
       let activeTab = 'ccc';
-      let sortCol = 'total';
-      let sortDir = 'desc';
-      let divChart = null;
+      let sortCol = 'cccCode';
+      let sortDir = 'asc';
       let reportDateStr = '';
       let mrPeriodStr = '';
 
@@ -442,7 +433,7 @@
             CCC: (p && p.ccc) || cccCode,
             Division: (p && p.division) || 'Unknown',
             Region: (p && p.region) || 'Unknown',
-            portion: pick(upper, ['PORTION', 'MRU']).toUpperCase(),
+            parent: pick(upper, ['PARENT', 'PARENT_TYPE', 'NAT_OF_CONN']),
             cycle: normCycle(pick(upper, ['BILL_CYCLE', 'CYCLE', 'BILL_TYPE'])),
             cls: normClass(pick(upper, ['BASE_CLASS', 'CLASS', 'CONN_CLASS', 'TARIFF_CLASS', 'CATEGORY'])),
             isSmart,
@@ -546,11 +537,11 @@
       }
 
       function renderChartsAndTables(rows) {
-        const divChartMap = new Map();
         const regionMap = new Map();
         const divMap = new Map();
         const cccMap = new Map();
         const clsMap = new Map();
+        const parentMap = new Map();
         let grandTotal = 0;
 
         const addMetrics = (bucket, r) => {
@@ -563,10 +554,6 @@
 
         rows.forEach((r) => {
           grandTotal += r.count;
-          if (!divChartMap.has(r.Division)) divChartMap.set(r.Division, { monthly: 0, quarterly: 0, total: 0 });
-          const dc = divChartMap.get(r.Division);
-          if (r.cycle === 'Quarterly') dc.quarterly += r.count; else dc.monthly += r.count;
-          dc.total += r.count;
 
           if (!regionMap.has(r.Region)) regionMap.set(r.Region, { name: r.Region, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
           addMetrics(regionMap.get(r.Region), r);
@@ -575,49 +562,34 @@
           addMetrics(divMap.get(r.Division), r);
 
           const ck = r.CCC_CODE + '|' + r.CCC;
-          if (!cccMap.has(ck)) cccMap.set(ck, { name: r.CCC, sub: r.Division, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
+          if (!cccMap.has(ck)) cccMap.set(ck, { cccCode: r.CCC_CODE, codeNum: parseInt(r.CCC_CODE, 10) || 0, name: r.CCC, sub: r.Division, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
           addMetrics(cccMap.get(ck), r);
 
           if (!clsMap.has(r.cls)) clsMap.set(r.cls, { name: r.cls, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
           addMetrics(clsMap.get(r.cls), r);
-        });
 
-        // Division Bar Chart
-        const divs = Array.from(divChartMap.entries()).sort((a, b) => b[1].total - a[1].total);
-        const isLight = document.documentElement.getAttribute('data-mzo-theme') === 'light';
-        const tickColor = isLight ? '#475569' : '#94a3b8';
-        const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.14)';
-        if (divChart) divChart.destroy();
-        divChart = new Chart(el('divisionChart').getContext('2d'), {
-          type: 'bar',
-          data: {
-            labels: divs.map((d) => d[0]),
-            datasets: [
-              { label: 'Monthly', data: divs.map((d) => d[1].monthly), backgroundColor: '#ef4444', borderRadius: 4 },
-              { label: 'Quarterly', data: divs.map((d) => d[1].quarterly), backgroundColor: '#f59e0b', borderRadius: 4 }
-            ]
-          },
-          options: {
-            responsive: true, maintainAspectRatio: false,
-            scales: {
-              x: { stacked: true, ticks: { color: tickColor }, grid: { display: false } },
-              y: { stacked: true, ticks: { color: tickColor }, grid: { color: gridColor } }
-            },
-            plugins: { legend: { labels: { color: tickColor } } }
+          if (r.parent) {
+            if (!parentMap.has(r.parent)) parentMap.set(r.parent, { name: r.parent, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
+            addMetrics(parentMap.get(r.parent), r);
           }
         });
 
         // Active Tabbed Summary Table
         const TAB_META = {
-          region:   { title: 'Region-wise Unbilled Summary', col1: 'Region', col2: '', map: regionMap, filename: 'unbilled_region_wise.csv', hint: '' },
-          division: { title: 'Division-wise Unbilled Summary', col1: 'Division', col2: 'Region', map: divMap, filename: 'unbilled_division_wise.csv', hint: '' },
-          ccc:      { title: 'CCC-wise Unbilled Summary', col1: 'CCC', col2: 'Division', map: cccMap, filename: 'unbilled_ccc_wise.csv', hint: ' · click CCC (<1,000) to drill down' },
-          class:    { title: 'Class-wise Unbilled Summary', col1: 'Class', col2: '', map: clsMap, filename: 'unbilled_class_wise.csv', hint: ' · click class to drill down' }
+          region:   { col1: 'Region', col2: '', map: regionMap, filename: 'unbilled_region_wise.csv', hint: '' },
+          division: { col1: 'Division', col2: 'Region', map: divMap, filename: 'unbilled_division_wise.csv', hint: '' },
+          ccc:      { col1: 'CCC', col2: 'Division', map: cccMap, filename: 'unbilled_ccc_wise.csv', hint: ' · click CCC (<1,000) to drill down' },
+          class:    { col1: 'Class', col2: '', map: clsMap, filename: 'unbilled_class_wise.csv', hint: ' · click class to drill down' },
+          parent:   { col1: 'Parent', col2: '', map: parentMap, filename: 'unbilled_parent_wise.csv', hint: ' · click parent to drill down' }
         };
         const meta = TAB_META[activeTab] || TAB_META.ccc;
-        el('summaryTabTitle').textContent = meta.title;
 
         const list = Array.from(meta.map.values()).sort((a, b) => {
+          if (sortCol === 'cccCode') {
+            return sortDir === 'asc'
+              ? ((a.codeNum || 0) - (b.codeNum || 0)) || String(a.cccCode || '').localeCompare(String(b.cccCode || ''))
+              : ((b.codeNum || 0) - (a.codeNum || 0)) || String(b.cccCode || '').localeCompare(String(a.cccCode || ''));
+          }
           const av = a[sortCol], bv = b[sortCol];
           if (typeof av === 'string') return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
           return sortDir === 'asc' ? ((av || 0) - (bv || 0)) : ((bv || 0) - (av || 0));
@@ -625,6 +597,9 @@
         el('summaryCountNote').textContent = list.length + ' row(s)' + meta.hint;
 
         const isClassTab = activeTab === 'class';
+        const isCccTab = activeTab === 'ccc';
+        const isParentTab = activeTab === 'parent';
+        const parentTotal = isParentTab ? list.reduce((s, o) => s + (o.total || 0), 0) : grandTotal;
         const headCols = isClassTab
           ? [
               { k: 'name', lbl: meta.col1 },
@@ -636,6 +611,7 @@
               { k: 'pct', lbl: '%', num: true }
             ]
           : [
+              ...(isCccTab ? [{ k: 'cccCode', lbl: 'Code' }] : []),
               { k: 'name', lbl: meta.col1 },
               ...(meta.col2 ? [{ k: 'sub', lbl: meta.col2 }] : []),
               { k: 'monthly', lbl: 'Monthly', num: true },
@@ -647,7 +623,8 @@
               { k: 'Ind', lbl: 'Ind', num: true },
               { k: 'Agri', lbl: 'Agri', num: true },
               { k: 'Misc', lbl: 'Misc', num: true },
-              { k: 'total', lbl: 'Total', num: true }
+              { k: 'total', lbl: 'Total', num: true },
+              ...(isParentTab ? [{ k: 'pct', lbl: '%', num: true }] : [])
             ];
 
         el('summaryTableHead').innerHTML = '<tr>' + headCols.map((c) =>
@@ -655,14 +632,19 @@
         ).join('') + '</tr>';
 
         const totals = { monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
+        const emptyMsg = isParentTab
+          ? 'No Parent data in current snapshot — re-run MZO_Unbilled_Processor.exe and upload Unbilled_Summary_Upload.csv.'
+          : 'No matching rows';
 
         el('summaryTableBody').innerHTML = list.map((o) => {
           Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
-          const drillAttr = activeTab === 'ccc'
+          const drillAttr = isCccTab
             ? `class="is-clickable" data-drill-ccc="${o.name}" data-drill-total="${o.total}"`
-            : activeTab === 'class'
+            : isClassTab
               ? `class="is-clickable" data-drill-class="${o.name}"`
-              : '';
+              : isParentTab
+                ? `class="is-clickable" data-drill-parent="${o.name}"`
+                : '';
           if (isClassTab) {
             return `<tr ${drillAttr}>
               <td class="strong">${o.name}</td>
@@ -675,6 +657,7 @@
             </tr>`;
           }
           return `<tr ${drillAttr}>
+            ${isCccTab ? `<td style="font-variant-numeric:tabular-nums;color:var(--mzo-text-2);">${o.cccCode}</td>` : ''}
             <td class="strong">${o.name}</td>
             ${meta.col2 ? `<td>${o.sub}</td>` : ''}
             <td class="num">${fmtInt(o.monthly)}</td>
@@ -687,18 +670,20 @@
             <td class="num">${fmtInt(o.Agri)}</td>
             <td class="num">${fmtInt(o.Misc)}</td>
             <td class="num strong">${fmtInt(o.total)}</td>
+            ${isParentTab ? `<td class="num">${parentTotal ? ((o.total / parentTotal) * 100).toFixed(1) + '%' : '—'}</td>` : ''}
           </tr>`;
-        }).join('') || `<tr><td colspan="${headCols.length}" style="text-align:center;color:var(--mzo-text-2);padding:18px;">No matching rows</td></tr>`;
+        }).join('') || `<tr><td colspan="${headCols.length}" style="text-align:center;color:var(--mzo-text-2);padding:18px;">${emptyMsg}</td></tr>`;
 
         el('summaryTableFoot').innerHTML = list.length ? (isClassTab
           ? `<tr><td>Total (${list.length})</td><td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.total)}</td><td class="num">100%</td></tr>`
-          : `<tr><td>Total (${list.length})</td>${meta.col2 ? '<td></td>' : ''}<td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.Dom)}</td><td class="num">${fmtInt(totals.Com)}</td><td class="num">${fmtInt(totals.Ind)}</td><td class="num">${fmtInt(totals.Agri)}</td><td class="num">${fmtInt(totals.Misc)}</td><td class="num">${fmtInt(totals.total)}</td></tr>`
+          : `<tr>${isCccTab ? '<td></td>' : ''}<td>Total (${list.length})</td>${meta.col2 ? '<td></td>' : ''}<td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.Dom)}</td><td class="num">${fmtInt(totals.Com)}</td><td class="num">${fmtInt(totals.Ind)}</td><td class="num">${fmtInt(totals.Agri)}</td><td class="num">${fmtInt(totals.Misc)}</td><td class="num">${fmtInt(totals.total)}</td>${isParentTab ? '<td class="num">100%</td>' : ''}</tr>`
         ) : '';
 
+        const pctDenom = isParentTab ? parentTotal : grandTotal;
         window.__lastTabExport = {
           filename: meta.filename,
           headers: headCols.map((c) => c.lbl),
-          rows: list.map((o) => headCols.map((c) => c.k === 'pct' ? (grandTotal ? ((o.total / grandTotal) * 100).toFixed(1) : '0.0') : (o[c.k] != null ? o[c.k] : '')))
+          rows: list.map((o) => headCols.map((c) => c.k === 'pct' ? (pctDenom ? ((o.total / pctDenom) * 100).toFixed(1) : '0.0') : (o[c.k] != null ? o[c.k] : '')))
         };
         window.__lastUnbilledCccs = Array.from(cccMap.values()).sort((a, b) => b.total - a.total);
         window.__lastUnbilledTotals = totals;
@@ -843,8 +828,8 @@
         const btn = e.target.closest('.tab-btn[data-tab]');
         if (!btn) return;
         activeTab = btn.getAttribute('data-tab');
-        sortCol = 'total';
-        sortDir = 'desc';
+        if (activeTab === 'ccc') { sortCol = 'cccCode'; sortDir = 'asc'; }
+        else { sortCol = 'total'; sortDir = 'desc'; }
         document.querySelectorAll('#summaryTabBar .tab-btn').forEach((b) => {
           const on = b === btn;
           b.classList.toggle('is-active', on);
@@ -858,7 +843,7 @@
         const col = th.getAttribute('data-sort');
         if (col === 'pct') return;
         if (sortCol === col) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-        else { sortCol = col; sortDir = (col === 'name' || col === 'sub') ? 'asc' : 'desc'; }
+        else { sortCol = col; sortDir = (col === 'name' || col === 'sub' || col === 'cccCode') ? 'asc' : 'desc'; }
         renderAll();
       });
       // ---------- Consumer-wise Drill-down (<1,000 CCCs) ----------
@@ -890,7 +875,8 @@
             status: u.STATUS || 'Unbilled',
             billDoc: u.BILLING_DOC_NO || '',
             plannedMr: u.PLANNED_MR_DATE || '',
-            mrNote: u.MR_NOTE || ''
+            mrNote: u.MR_NOTE || '',
+            parent: u.PARENT || ''
           };
         }).filter((r) => r.CCC_CODE || r.conId);
         return window.MzoScope && MzoScope.filterRows ? MzoScope.filterRows(out) : out;
@@ -953,7 +939,9 @@
         el('drillSearch').value = '';
         drillState.filterCcc = opts.ccc || '';
         drillState.filterCls = opts.cls || '';
-        drillState.title = opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)');
+        drillState.title = opts.parent
+          ? ('Parent: ' + opts.parent + ' — Unbilled Consumers (<1,000 CCCs)')
+          : (opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)'));
         el('drillTitle').textContent = drillState.title;
 
         if (opts.ccc && Number(opts.total) >= 1000) {
@@ -983,6 +971,7 @@
           if (cyc !== 'all' && r.cycle !== cyc) return false;
           if (opts.ccc && r.CCC !== opts.ccc) return false;
           if (opts.cls && r.cls !== opts.cls) return false;
+          if (opts.parent && r.parent !== opts.parent) return false;
           if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
           if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
           if (activeKpi === 'Smart' && r.meterType !== 'Smart') return false;
@@ -1001,6 +990,8 @@
         if (trCcc) return openDrillModal({ ccc: trCcc.getAttribute('data-drill-ccc'), total: Number(trCcc.getAttribute('data-drill-total') || 0) });
         const trCls = e.target.closest('tr[data-drill-class]');
         if (trCls) return openDrillModal({ cls: trCls.getAttribute('data-drill-class') });
+        const trPar = e.target.closest('tr[data-drill-parent]');
+        if (trPar) return openDrillModal({ parent: trPar.getAttribute('data-drill-parent') });
       });
       el('drillCloseBtn').addEventListener('click', () => el('drillOverlay').classList.remove('open'));
       el('drillOverlay').addEventListener('click', (e) => { if (e.target === el('drillOverlay')) el('drillOverlay').classList.remove('open'); });

@@ -32,6 +32,7 @@ namespace MzoUnbilledProcessor
         public string Cycle;
         public string BaseClass;
         public string SmartFlag;
+        public string Parent;
         public int Unbilled;
         public int NeedsAttn;
     }
@@ -405,7 +406,7 @@ namespace MzoUnbilledProcessor
             return string.IsNullOrEmpty(s) ? "Unknown" : s;
         }
 
-        private static Tuple<Dictionary<string, OfficeInfo>, Dictionary<string, OfficeInfo>> LoadOfficeMap(string xlsxPath)
+        private static Tuple<Dictionary<string, OfficeInfo>, Dictionary<string, OfficeInfo>, Dictionary<string, string>> LoadOfficeMap(string xlsxPath)
         {
             if (!File.Exists(xlsxPath)) throw new FileNotFoundException("OFFICE CODE DEATILS.xlsx not found in folder.", xlsxPath);
             string tmp = Path.Combine(Path.GetTempPath(), "mzo_office_" + Guid.NewGuid().ToString("N") + ".xlsx");
@@ -417,6 +418,7 @@ namespace MzoUnbilledProcessor
 
                 var byTwo = new Dictionary<string, OfficeInfo>(StringComparer.OrdinalIgnoreCase);
                 var expectedCccs = new Dictionary<string, OfficeInfo>(StringComparer.OrdinalIgnoreCase);
+                var parentByCode = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 using (var zip = ZipFile.OpenRead(tmp))
                 {
@@ -484,8 +486,42 @@ namespace MzoUnbilledProcessor
                         byTwo[colB] = info;
                         if (isCcc) expectedCccs[colA] = info;
                     }
+
+                    // Sheet3: Parent mapping (Col A = NAT OF CONN, Col B = PARENT code)
+                    var sh3Entry = zip.GetEntry("xl/worksheets/sheet3.xml");
+                    if (sh3Entry != null)
+                    {
+                        var xsh3 = new XmlDocument();
+                        using (var s = sh3Entry.Open()) xsh3.Load(s);
+                        var rows3 = xsh3.GetElementsByTagName("row");
+                        bool first3 = true;
+                        foreach (XmlNode row in rows3)
+                        {
+                            if (first3) { first3 = false; continue; }
+                            string pName = "", pCode = "";
+                            foreach (XmlNode c in row.ChildNodes)
+                            {
+                                if (c.Name != "c") continue;
+                                string rRef = c.Attributes["r"] != null ? c.Attributes["r"].Value : "";
+                                string col = Regex.Replace(rRef, "[0-9]", "");
+                                string tAttr = c.Attributes["t"] != null ? c.Attributes["t"].Value : "";
+                                string val = "";
+                                foreach (XmlNode ch in c.ChildNodes) { if (ch.Name == "v") val = ch.InnerText; }
+                                if (tAttr == "s")
+                                {
+                                    int idx;
+                                    if (int.TryParse(val, out idx) && idx >= 0 && idx < sharedStrings.Count)
+                                        val = sharedStrings[idx];
+                                }
+                                if (col == "A") pName = (val ?? "").Trim();
+                                else if (col == "B") pCode = (val ?? "").Trim();
+                            }
+                            if (!string.IsNullOrEmpty(pCode) && !string.IsNullOrEmpty(pName))
+                                parentByCode[pCode] = pName;
+                        }
+                    }
                 }
-                return Tuple.Create(byTwo, expectedCccs);
+                return Tuple.Create(byTwo, expectedCccs, parentByCode);
             }
             finally
             {
@@ -499,6 +535,7 @@ namespace MzoUnbilledProcessor
             var maps = LoadOfficeMap(Path.Combine(inputDir, "OFFICE CODE DEATILS.xlsx"));
             var byTwo = maps.Item1;
             var expectedCccs = maps.Item2;
+            var parentByCode = maps.Item3;
 
             var txtFiles = Directory.GetFiles(inputDir, "*.txt").OrderBy(f => f).ToArray();
             if (txtFiles.Length == 0) throw new Exception("No .TXT files found in " + inputDir);
@@ -512,7 +549,7 @@ namespace MzoUnbilledProcessor
             Directory.CreateDirectory(attnDir);
             Directory.CreateDirectory(stateDir);
 
-            const string detailHeader = "CCC_CODE,CCC_NAME,DIVISION,PORTION,BILL_CYCLE,TARIFF_TYPE,BASE_CLASS,CON_ID,INST_NO,NAME,METER_NO,METER_TYPE,STATUS,BILLING_DOC_NO,INVOICE_NO,PLANNED_MR_DATE,MR_DATE,MR_STATUS,MR_NOTE";
+            const string detailHeader = "CCC_CODE,CCC_NAME,DIVISION,PORTION,BILL_CYCLE,TARIFF_TYPE,BASE_CLASS,CON_ID,INST_NO,NAME,METER_NO,METER_TYPE,STATUS,BILLING_DOC_NO,INVOICE_NO,PLANNED_MR_DATE,MR_DATE,MR_STATUS,MR_NOTE,PARENT";
             var divWriters = new Dictionary<string, StreamWriter>(StringComparer.OrdinalIgnoreCase);
             var attnWriters = new Dictionary<string, StreamWriter>(StringComparer.OrdinalIgnoreCase);
 
@@ -551,7 +588,7 @@ namespace MzoUnbilledProcessor
                     string fp = txtFiles[fi];
                     progress.Report(Tuple.Create((int)(fi * 85.0 / txtFiles.Length), string.Format("Streaming {0} ({1}/{2})...", Path.GetFileName(fp), fi + 1, txtFiles.Length)));
 
-                    int iPortion = -1, iTariff = -1, iConId = -1, iInst = -1, iName = -1, iMeter = -1, iMrStat = -1, iBillDoc = -1, iInv = -1, iPlanMr = -1, iMrDate = -1, iMrNote = -1;
+                    int iPortion = -1, iTariff = -1, iConId = -1, iInst = -1, iName = -1, iMeter = -1, iMrStat = -1, iBillDoc = -1, iInv = -1, iPlanMr = -1, iMrDate = -1, iMrNote = -1, iCentralPay = -1;
                     bool headerFound = false;
 
                     using (var sr = new StreamReader(fp, Encoding.UTF8, true, 65536))
@@ -608,6 +645,7 @@ namespace MzoUnbilledProcessor
                                         else if (h.Contains("PLANNED MR")) iPlanMr = idx;
                                         else if (h == "METER READING DATE") iMrDate = idx;
                                         else if (h.Contains("MR NOTE")) iMrNote = idx;
+                                        else if (h.Contains("CENTRAL PAYMENT")) iCentralPay = idx;
                                     }
                                     headerFound = true;
                                 }
@@ -676,11 +714,18 @@ namespace MzoUnbilledProcessor
                             if (cycle == "Quarterly") res.QuarterlyTotal++; else res.MonthlyTotal++;
 
                             string smartStr = isSmart ? "Smart" : "Non-Smart";
-                            string bKey = cccCode + "|" + cycle + "|" + baseClass + "|" + smartStr;
+                            string centralPay = get(iCentralPay);
+                            string parentGroup = "";
+                            if (!string.IsNullOrEmpty(centralPay))
+                            {
+                                string mappedParent;
+                                parentGroup = parentByCode.TryGetValue(centralPay, out mappedParent) ? mappedParent : ("Other (" + centralPay + ")");
+                            }
+                            string bKey = cccCode + "|" + cycle + "|" + baseClass + "|" + smartStr + "|" + parentGroup;
                             SummaryBucket b;
                             if (!summaryBuckets.TryGetValue(bKey, out b))
                             {
-                                b = new SummaryBucket { CccCode = cccCode, CccName = cccName, Division = division, Cycle = cycle, BaseClass = baseClass, SmartFlag = smartStr };
+                                b = new SummaryBucket { CccCode = cccCode, CccName = cccName, Division = division, Cycle = cycle, BaseClass = baseClass, SmartFlag = smartStr, Parent = parentGroup };
                                 summaryBuckets[bKey] = b;
                             }
                             if (isNeedsAttn) b.NeedsAttn++; else b.Unbilled++;
@@ -693,7 +738,7 @@ namespace MzoUnbilledProcessor
                             {
                                 cccCode, cccName, division, portion, cycle, tariffRaw, baseClass,
                                 conId, instNo, get(iName), meterNo, smartStr,
-                                status, billDoc, invNo, get(iPlanMr), get(iMrDate), get(iMrStat), get(iMrNote)
+                                status, billDoc, invNo, get(iPlanMr), get(iMrDate), get(iMrStat), get(iMrNote), parentGroup
                             }.Select(CsvEsc));
 
                             writeRow(divWriters, divDir, SafeFile(division) + "_Unbilled.csv", detailRow);
@@ -728,17 +773,17 @@ namespace MzoUnbilledProcessor
 
             // 1. Unbilled_Summary_Upload.csv
             var sortedBuckets = summaryBuckets.Values
-                .OrderBy(x => x.CccCode).ThenBy(x => x.Cycle).ThenBy(x => x.BaseClass).ThenBy(x => x.SmartFlag)
+                .OrderBy(x => x.CccCode).ThenBy(x => x.Cycle).ThenBy(x => x.BaseClass).ThenBy(x => x.SmartFlag).ThenBy(x => x.Parent)
                 .ToList();
             using (var w = new StreamWriter(Path.Combine(outDir, "Unbilled_Summary_Upload.csv"), false, Encoding.UTF8))
             {
-                w.WriteLine("CCC_CODE,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD");
+                w.WriteLine("CCC_CODE,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD,PARENT");
                 foreach (var b in sortedBuckets)
                 {
                     w.WriteLine(string.Join(",", new[]
                     {
                         b.CccCode, b.Cycle, b.BaseClass, b.SmartFlag,
-                        b.Unbilled.ToString(), b.NeedsAttn.ToString(), res.ReportDate, res.MrPeriod
+                        b.Unbilled.ToString(), b.NeedsAttn.ToString(), res.ReportDate, res.MrPeriod, b.Parent ?? ""
                     }.Select(CsvEsc)));
                 }
             }
