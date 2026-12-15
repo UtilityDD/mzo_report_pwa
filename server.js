@@ -3690,22 +3690,27 @@ app.post('/api/unbilled/publish', async (req, res) => {
             message: 'Unbilled upload is not configured on the server (set UNBILLED_SHEET_SCRIPT_URL and UNBILLED_SHEET_SECRET).'
         });
     }
+    const target = String((req.body && req.body.target) || 'summary').trim().toLowerCase() === 'detail' ? 'detail' : 'summary';
     const csv = String((req.body && req.body.csv) || '').trim();
     if (!csv) {
         return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
     }
-    if (csv.length > 4 * 1024 * 1024) {
-        return res.status(413).json({ status: 'error', message: 'Unbilled CSV exceeds 4 MB limit.' });
+    if (csv.length > 8 * 1024 * 1024) {
+        return res.status(413).json({ status: 'error', message: 'Unbilled CSV exceeds 8 MB limit.' });
     }
     const firstLine = csv.split(/\r?\n/)[0].toUpperCase();
-    if (!firstLine.includes('CCC_CODE') || !firstLine.includes('UNBILLED_COUNT')) {
+    if (target === 'detail') {
+        if (!firstLine.includes('CCC_CODE') || !firstLine.includes('PORTION') || !firstLine.includes('CON_ID')) {
+            return res.status(400).json({ status: 'error', message: 'Detail CSV must include CCC_CODE, PORTION, and CON_ID headers.' });
+        }
+    } else if (!firstLine.includes('CCC_CODE') || !firstLine.includes('UNBILLED_COUNT')) {
         return res.status(400).json({ status: 'error', message: 'CSV must include CCC_CODE and UNBILLED_COUNT headers.' });
     }
     try {
         const response = await fetch(scriptUrl.toString(), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ secret: UNBILLED_SHEET_SECRET, csv }),
+            body: JSON.stringify({ secret: UNBILLED_SHEET_SECRET, target, csv }),
             redirect: 'follow'
         });
         const text = await response.text();
@@ -3716,15 +3721,17 @@ app.post('/api/unbilled/publish', async (req, res) => {
         if (!response.ok || data.status !== 'success') {
             return res.status(502).json({ status: 'error', message: data.error || 'Apps Script publish failed.' });
         }
-        const version = 'u:' + Date.now();
+        const version = (target === 'detail' ? 'ud:' : 'u:') + Date.now();
         await logActivity({
             username: req.user.Username || req.user.username || 'user',
             name: req.user.Name || req.user.name || '',
             type: 'unbilled_upload',
-            details: `Published ${data.rows || 0} unbilled summary rows (${version})`
+            details: `Published ${data.rows || 0} unbilled ${target} rows (${version})`
         });
         return res.json({
             status: 'success',
+            target,
+            gid: data.gid != null ? String(data.gid) : '',
             rows: data.rows || 0,
             updatedAt: data.updatedAt || new Date().toISOString(),
             version

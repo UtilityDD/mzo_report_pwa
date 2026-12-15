@@ -182,7 +182,7 @@
 
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
-  <script src="/lib/mzo_upload_detect.js?v=2"></script>
+  <script src="/lib/mzo_upload_detect.js?v=3"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
     (function () {
@@ -376,8 +376,10 @@
           else if (src && !accessLoaded) reason = '<p class="reason warn">Go online to upload this file.</p>';
           else if (src && !can) reason = '<p class="reason bad">Your account cannot upload ' + esc(src.shortLabel) + '.</p>';
           if (it.warn) reason += '<p class="reason warn">' + esc(it.warn) + '</p>';
-          const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo' && src.key !== 'unbilled';
-          const btnLabel = (src && src.key === 'unbilled') ? 'Publish Unbilled to Sheet' : ('Open ' + (src ? src.shortLabel : '') + ' uploader');
+          const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo' && src.key !== 'unbilled' && src.key !== 'unbilled_detail';
+          const btnLabel = (src && src.key === 'unbilled')
+            ? 'Publish Unbilled Summary'
+            : ((src && src.key === 'unbilled_detail') ? 'Publish Unbilled Detail (<1000)' : ('Open ' + (src ? src.shortLabel : '') + ' uploader'));
           const pubMsg = it.publishMsg ? '<p class="reason ' + (it.publishOk ? 'ok' : 'bad') + '" style="' + (it.publishOk ? 'color:var(--ok);font-weight:600;' : '') + '">' + esc(it.publishMsg) + '</p>' : '';
           div.innerHTML =
             '<div class="item-head"><span class="item-name">' + esc(it.file.name) + '</span>' +
@@ -511,6 +513,49 @@
         }
       }
 
+      async function publishUnbilledDetailItem(it, btn) {
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+        it.publishMsg = '';
+        it.publishOk = false;
+        try {
+          let csvText;
+          if (/\.csv$/i.test(it.file.name) && it.det.headerRow === 0) {
+            csvText = await it.file.text();
+          } else {
+            const buf = await it.file.arrayBuffer();
+            csvText = D.sheetToCsvFromHeader(XLSX, buf, it.det.sheetName, it.det.headerRow);
+          }
+          const lines = String(csvText || '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter((l) => l.trim());
+          if (lines.length < 2) throw new Error('Detail CSV contains no data rows.');
+          const res = await fetch('/api/unbilled/publish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ target: 'detail', csv: lines.join('\n') })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success') {
+            throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
+          }
+          try {
+            localStorage.setItem(LAST_ROWS_PREFIX + 'unbilled_detail', String(data.rows || lines.length - 1));
+            if (data.gid) localStorage.setItem('mzo_unbilled_detail_gid', String(data.gid));
+          } catch (e) {}
+          markSeen(it.file, 'unbilled_detail');
+          it.seen = { at: Date.now() };
+          it.publishOk = true;
+          it.publishMsg = `Published Detail tab: ${lines.length - 1} rows · version ${data.version}` + (data.gid ? ` · gid=${data.gid}` : '');
+          if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+            window.mzoDataHub.refresh('CACHE_UNBILLED_DETAIL').catch(() => {});
+          }
+          render();
+        } catch (e) {
+          it.publishOk = false;
+          it.publishMsg = e.message || String(e);
+          render();
+        }
+      }
+
       // ---------- Handoff ----------
       async function openUploader(id) {
         const it = items.find((x) => x.id === id);
@@ -518,6 +563,7 @@
         const src = D.getSource(it.det.source);
         const btn = document.querySelector('[data-open="' + id + '"]');
         if (src.key === 'unbilled') return publishUnbilledItem(it, btn);
+        if (src.key === 'unbilled_detail') return publishUnbilledDetailItem(it, btn);
         const dateInput = $('date' + it.id);
         const reportDate = dateInput ? dateInput.value : '';
         if (src.key !== 'defective' && src.key !== 'cmo' && !reportDate) {

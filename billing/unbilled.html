@@ -142,6 +142,43 @@
     tfoot td { font-weight: 700; background: var(--mzo-surface-2, rgba(148, 163, 184, 0.1)); border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28)); }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .strong { font-weight: 700; }
+    tr.is-clickable { cursor: pointer; }
+    tr.is-clickable:hover td { background: var(--mzo-brand-soft, rgba(99, 102, 241, 0.14)); }
+
+    .drill-overlay {
+      position: fixed; inset: 0; z-index: 10050; display: none;
+      align-items: center; justify-content: center; padding: 12px;
+      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
+    }
+    .drill-overlay.open { display: flex; }
+    .drill-modal {
+      width: 100%; max-width: 1020px; max-height: 88vh;
+      display: flex; flex-direction: column; overflow: hidden;
+      background: var(--mzo-surface, #0f172a); color: var(--mzo-text, #f1f5f9);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25)); border-radius: 14px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    }
+    .drill-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 14px 16px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+    }
+    .drill-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
+    .drill-tools {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 16px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.14));
+    }
+    .drill-tools input[type="search"] {
+      flex: 1 1 220px; min-height: 36px; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: var(--mzo-bg, #0f172a); color: inherit; font: 400 13px 'Inter', sans-serif;
+    }
+    .drill-body { flex: 1 1 auto; overflow: auto; min-height: 160px; }
+    .drill-foot {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 16px; border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+      font-size: 12px; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums;
+    }
+    .drill-empty { padding: 28px 16px; text-align: center; color: var(--mzo-text-2, #94a3b8); font-size: 13px; }
 
     .empty-state {
       display: none; padding: 28px 18px; text-align: center; border-radius: 12px;
@@ -323,6 +360,38 @@
       </section>
     </div>
   </main>
+
+  <!-- Consumer-wise Drill-down Modal (for CCCs < 1,000 unbilled & Class breakdown) -->
+  <div class="drill-overlay" id="drillOverlay" role="dialog" aria-modal="true" aria-labelledby="drillTitle">
+    <div class="drill-modal">
+      <div class="drill-head">
+        <div>
+          <h3 id="drillTitle">Consumer Drill-down</h3>
+          <div class="topbar-sub" id="drillSub"></div>
+        </div>
+        <div class="card-head-right">
+          <button type="button" class="btn-mini-dl" id="drillCsvBtn" title="Download filtered consumer list"><i class="fas fa-download" aria-hidden="true"></i><span>CSV</span></button>
+          <button type="button" class="btn" id="drillCloseBtn" aria-label="Close" style="min-height:36px;padding:0 12px;">×</button>
+        </div>
+      </div>
+      <div class="drill-tools" id="drillTools">
+        <input type="search" id="drillSearch" placeholder="Search Con ID, Name, Meter No, Portion…" />
+        <label class="btn-mini-dl" style="cursor:pointer;" title="Load local Unbilled_Detail_Under1000.csv">
+          <i class="fas fa-folder-open" aria-hidden="true"></i><span>Load local Detail CSV</span>
+          <input type="file" id="localDetailInput" accept=".csv,text/csv" style="display:none;" />
+        </label>
+      </div>
+      <div class="drill-body" id="drillBody"></div>
+      <div class="drill-foot" id="drillFoot" style="display:none;">
+        <span id="drillRange"></span>
+        <div class="card-head-right">
+          <button type="button" class="btn-mini-dl" id="drillPrevBtn">Prev</button>
+          <span id="drillPageInfo"></span>
+          <button type="button" class="btn-mini-dl" id="drillNextBtn">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     (function () {
@@ -556,10 +625,10 @@
           }
         });
 
-        // Class table
+        // Class table (click any class row to drill down into consumer list)
         const classes = Array.from(clsMap.values()).sort((a, b) => b.total - a.total);
-        el('classTableNote').textContent = fmtInt(grandTotal) + ' total';
-        el('classTableBody').innerHTML = classes.map((c) => `<tr>
+        el('classTableNote').textContent = fmtInt(grandTotal) + ' total · click row to drill down';
+        el('classTableBody').innerHTML = classes.map((c) => `<tr class="is-clickable" data-drill-class="${c.cls}" title="Click to view ${c.cls} unbilled consumers">
           <td class="strong">${c.cls}</td>
           <td class="num">${fmtInt(c.monthly)}</td>
           <td class="num">${fmtInt(c.quarterly)}</td>
@@ -567,17 +636,17 @@
           <td class="num">${grandTotal ? ((c.total / grandTotal) * 100).toFixed(1) + '%' : '—'}</td>
         </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--mzo-text-2)">No rows</td></tr>';
 
-        // CCC table
+        // CCC table (click any CCC row with <1,000 unbilled to drill down)
         const cccs = Array.from(cccMap.values()).sort((a, b) => {
           const av = a[sortCol], bv = b[sortCol];
           if (typeof av === 'string') return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
           return sortDir === 'asc' ? (av - bv) : (bv - av);
         });
-        el('cccCountNote').textContent = cccs.length + ' CCCs';
+        el('cccCountNote').textContent = cccs.length + ' CCCs · click CCC (<1,000) to drill down';
         const totals = { monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
         el('cccTableBody').innerHTML = cccs.map((o) => {
           Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
-          return `<tr>
+          return `<tr class="is-clickable" data-drill-ccc="${o.ccc}" data-drill-total="${o.total}" title="${o.total < 1000 ? 'Click to view consumer list' : 'Use Division-wise CSV (>=1,000)'}">
             <td class="strong">${o.ccc}</td>
             <td>${o.division}</td>
             <td class="num">${fmtInt(o.monthly)}</td>
@@ -768,6 +837,177 @@
           renderAll();
         });
       });
+      // ---------- Consumer-wise Drill-down (<1,000 CCCs) ----------
+      const DETAIL_PUB_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQw4ZHZXq2QUdLR4U0Khh7JEa99IeRzFBbrHWu-EhImdNM3nCtJZo6uwqItxqtwjeegXRC7IOV3a_dF/pub?single=true&output=csv&gid=';
+      let detailRowsCache = null;
+      let drillState = { title: '', rows: [], filtered: [], page: 1, filterCcc: '', filterCls: '' };
+
+      function parseDetailCsv(csvText) {
+        if (!csvText || !csvText.trim()) return [];
+        const parsed = Papa.parse(csvText.replace(/^\uFEFF/, '').trim(), { header: true, skipEmptyLines: true });
+        const raw = parsed.data || [];
+        const out = raw.map((r) => {
+          const u = {};
+          Object.keys(r || {}).forEach((k) => { u[String(k).trim().toUpperCase()] = String(r[k] == null ? '' : r[k]).trim(); });
+          const cccCode = u.CCC_CODE || '';
+          const p = (window.MzoScope && MzoScope.parentOfCcc) ? MzoScope.parentOfCcc(cccCode) : null;
+          return {
+            CCC_CODE: cccCode,
+            CCC: (p && p.ccc) || u.CCC_NAME || cccCode,
+            Division: (p && p.division) || u.DIVISION || '',
+            Region: (p && p.region) || '',
+            portion: u.PORTION || '',
+            cycle: normCycle(u.BILL_CYCLE),
+            cls: normClass(u.BASE_CLASS || u.TARIFF_TYPE),
+            conId: u.CON_ID || '',
+            name: u.NAME || '',
+            meterNo: u.METER_NO || '',
+            meterType: u.METER_TYPE || 'Non-Smart',
+            status: u.STATUS || 'Unbilled',
+            billDoc: u.BILLING_DOC_NO || '',
+            plannedMr: u.PLANNED_MR_DATE || '',
+            mrNote: u.MR_NOTE || ''
+          };
+        }).filter((r) => r.CCC_CODE || r.conId);
+        return window.MzoScope && MzoScope.filterRows ? MzoScope.filterRows(out) : out;
+      }
+
+      async function ensureDetailRows() {
+        if (Array.isArray(detailRowsCache)) return detailRowsCache;
+        const gid = localStorage.getItem('mzo_unbilled_detail_gid') || '';
+        if (gid && navigator.onLine !== false) {
+          try {
+            const res = await fetch(DETAIL_PUB_BASE + encodeURIComponent(gid));
+            if (res.ok) {
+              const txt = await res.text();
+              if (txt && txt.includes('CON_ID')) {
+                detailRowsCache = parseDetailCsv(txt);
+                return detailRowsCache;
+              }
+            }
+          } catch (_) {}
+        }
+        return null;
+      }
+
+      function renderDrillPage() {
+        const body = el('drillBody');
+        const foot = el('drillFoot');
+        const list = drillState.filtered;
+        if (!list.length) {
+          body.innerHTML = '<div class="drill-empty">No matching consumers in this filter.</div>';
+          foot.style.display = 'none';
+          return;
+        }
+        const pageSize = 25;
+        const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+        if (drillState.page > totalPages) drillState.page = totalPages;
+        const start = (drillState.page - 1) * pageSize;
+        const slice = list.slice(start, start + pageSize);
+        const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        body.innerHTML = `<table><thead><tr>
+          <th>Con ID</th><th>Name</th><th>CCC</th><th>Portion</th><th>Cycle</th><th>Class</th><th>Meter</th><th>Type</th><th>Status</th><th>Bill Doc</th><th>Planned MR</th>
+        </tr></thead><tbody>${slice.map((r) => `<tr>
+          <td class="strong">${esc(r.conId)}</td><td>${esc(r.name)}</td><td>${esc(r.CCC)}</td><td>${esc(r.portion)}</td>
+          <td>${esc(r.cycle)}</td><td>${esc(r.cls)}</td><td>${esc(r.meterNo)}</td><td>${esc(r.meterType)}</td>
+          <td>${esc(r.status)}</td><td>${esc(r.billDoc || '—')}</td><td>${esc(r.plannedMr || '—')}</td>
+        </tr>`).join('')}</tbody></table>`;
+        body.scrollTop = 0;
+        if (list.length > pageSize) {
+          foot.style.display = 'flex';
+          el('drillRange').textContent = `Showing ${start + 1}–${Math.min(start + slice.length, list.length)} of ${fmtInt(list.length)}`;
+          el('drillPageInfo').textContent = `Page ${drillState.page} of ${totalPages}`;
+          el('drillPrevBtn').disabled = drillState.page <= 1;
+          el('drillNextBtn').disabled = drillState.page >= totalPages;
+        } else {
+          foot.style.display = 'none';
+        }
+      }
+
+      async function openDrillModal(opts) {
+        el('drillOverlay').classList.add('open');
+        el('drillSearch').value = '';
+        drillState.filterCcc = opts.ccc || '';
+        drillState.filterCls = opts.cls || '';
+        drillState.title = opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)');
+        el('drillTitle').textContent = drillState.title;
+
+        if (opts.ccc && Number(opts.total) >= 1000) {
+          el('drillSub').textContent = fmtInt(opts.total) + ' unbilled consumers (≥1,000 limit)';
+          el('drillBody').innerHTML = '<div class="drill-empty">This CCC has <strong>≥ 1,000</strong> unbilled consumers. To keep the app fast, use the Division-wise CSV in <code>Output\\Division_Wise\\</code> (or <code>Output\\Needs_Attention\\</code>).</div>';
+          el('drillFoot').style.display = 'none';
+          return;
+        }
+
+        el('drillSub').textContent = 'Loading consumer details…';
+        el('drillBody').innerHTML = '<div class="drill-empty">Loading…</div>';
+        el('drillFoot').style.display = 'none';
+
+        const rows = await ensureDetailRows();
+        if (!rows || !rows.length) {
+          el('drillSub').textContent = 'Detail dataset not published yet';
+          el('drillBody').innerHTML = '<div class="drill-empty">Consumer detail rows are not published yet.<br><br>Upload <strong><code>Output\\Unbilled_Detail_Under1000.csv</code></strong> in <strong>Upload Data</strong> (or tap <strong>Load local Detail CSV</strong> above to view it immediately).</div>';
+          return;
+        }
+
+        const reg = el('regionFilter').value;
+        const div = el('divisionFilter').value;
+        const cyc = el('cycleFilter').value;
+        const matched = rows.filter((r) => {
+          if (reg !== 'all' && r.Region !== reg) return false;
+          if (div !== 'all' && r.Division !== div) return false;
+          if (cyc !== 'all' && r.cycle !== cyc) return false;
+          if (opts.ccc && r.CCC !== opts.ccc) return false;
+          if (opts.cls && r.cls !== opts.cls) return false;
+          if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
+          if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
+          if (activeKpi === 'Smart' && r.meterType !== 'Smart') return false;
+          if (activeKpi === 'NeedsAttn' && r.status !== 'Needs Attention') return false;
+          return true;
+        });
+        drillState.rows = matched;
+        drillState.filtered = matched;
+        drillState.page = 1;
+        el('drillSub').textContent = fmtInt(matched.length) + ' consumer(s)';
+        renderDrillPage();
+      }
+
+      el('classTableBody').addEventListener('click', (e) => {
+        const tr = e.target.closest('tr[data-drill-class]');
+        if (tr) openDrillModal({ cls: tr.getAttribute('data-drill-class') });
+      });
+      el('cccTableBody').addEventListener('click', (e) => {
+        const tr = e.target.closest('tr[data-drill-ccc]');
+        if (tr) openDrillModal({ ccc: tr.getAttribute('data-drill-ccc'), total: Number(tr.getAttribute('data-drill-total') || 0) });
+      });
+      el('drillCloseBtn').addEventListener('click', () => el('drillOverlay').classList.remove('open'));
+      el('drillOverlay').addEventListener('click', (e) => { if (e.target === el('drillOverlay')) el('drillOverlay').classList.remove('open'); });
+      el('drillPrevBtn').addEventListener('click', () => { if (drillState.page > 1) { drillState.page--; renderDrillPage(); } });
+      el('drillNextBtn').addEventListener('click', () => { drillState.page++; renderDrillPage(); });
+      el('drillSearch').addEventListener('input', () => {
+        const q = el('drillSearch').value.trim().toLowerCase();
+        drillState.filtered = q ? drillState.rows.filter((r) =>
+          (r.conId + ' ' + r.name + ' ' + r.meterNo + ' ' + r.portion + ' ' + r.CCC + ' ' + r.status).toLowerCase().includes(q)
+        ) : drillState.rows;
+        drillState.page = 1;
+        renderDrillPage();
+      });
+      el('drillCsvBtn').addEventListener('click', () => {
+        downloadCsv(
+          'unbilled_consumers_detail.csv',
+          ['CON_ID', 'NAME', 'CCC', 'DIVISION', 'PORTION', 'BILL_CYCLE', 'BASE_CLASS', 'METER_NO', 'METER_TYPE', 'STATUS', 'BILLING_DOC_NO', 'PLANNED_MR_DATE', 'MR_NOTE'],
+          drillState.filtered.map((r) => [r.conId, r.name, r.CCC, r.Division, r.portion, r.cycle, r.cls, r.meterNo, r.meterType, r.status, r.billDoc, r.plannedMr, r.mrNote])
+        );
+      });
+      el('localDetailInput').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const txt = await file.text();
+        detailRowsCache = parseDetailCsv(txt);
+        openDrillModal({ ccc: drillState.filterCcc, cls: drillState.filterCls });
+      });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') el('drillOverlay').classList.remove('open'); });
+
       window.addEventListener('online', () => el('offlineBar').classList.remove('show'));
       window.addEventListener('offline', () => el('offlineBar').classList.add('show'));
       document.addEventListener('DOMContentLoaded', () => loadData(false));

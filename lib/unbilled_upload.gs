@@ -29,12 +29,21 @@ function doPost(e) {
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheets()[0];
+    var target = String(body.target || 'summary').toLowerCase();
+    var sheet;
+    if (target === 'detail') {
+      sheet = ss.getSheetByName('Detail') || ss.insertSheet('Detail');
+    } else {
+      sheet = ss.getSheets()[0];
+    }
     sheet.clearContents();
     sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
 
     return jsonOut_({
       status: 'success',
+      target: target,
+      sheetName: sheet.getName(),
+      gid: sheet.getSheetId(),
       rows: rows.length - 1,
       cols: rows[0].length,
       updatedAt: new Date().toISOString()

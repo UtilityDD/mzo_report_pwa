@@ -123,7 +123,8 @@
 // v384: add skeleton shimmer loading animations to home chart, loss table, and individual KPI cards
 // v385: add SAP .TXT streaming unbilled processor + Smart/Needs Attention/alerts in Unbilled dashboard
 // v386: always-visible Report Date & MR Schedule strip on billing/unbilled.html + latest date across multi-file CCCs
-const CACHE_NAME = 'mzo-reports-cache-v386';
+// v387: add clickable consumer-wise drill-down modal (<1000 CCCs & Classes) + Detail tab upload
+const CACHE_NAME = 'mzo-reports-cache-v387';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
