@@ -327,7 +327,6 @@
           <button type="button" class="tab-btn" data-tab="division" role="tab" aria-selected="false">Division-wise</button>
           <button type="button" class="tab-btn is-active" data-tab="ccc" role="tab" aria-selected="true">CCC-wise</button>
           <button type="button" class="tab-btn" data-tab="class" role="tab" aria-selected="false">Class-wise</button>
-          <button type="button" class="tab-btn" data-tab="mru" role="tab" aria-selected="false">MRU (Portion)-wise</button>
         </div>
         <div class="table-wrap">
           <table id="summaryTable">
@@ -552,7 +551,6 @@
         const divMap = new Map();
         const cccMap = new Map();
         const clsMap = new Map();
-        const mruMap = new Map();
         let grandTotal = 0;
 
         const addMetrics = (bucket, r) => {
@@ -582,12 +580,6 @@
 
           if (!clsMap.has(r.cls)) clsMap.set(r.cls, { name: r.cls, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
           addMetrics(clsMap.get(r.cls), r);
-
-          if (r.portion) {
-            const mk = r.portion + '|' + r.CCC;
-            if (!mruMap.has(mk)) mruMap.set(mk, { name: r.portion, sub: r.CCC + ' (' + r.Division + ')', ccc: r.CCC, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-            addMetrics(mruMap.get(mk), r);
-          }
         });
 
         // Division Bar Chart
@@ -620,8 +612,7 @@
           region:   { title: 'Region-wise Unbilled Summary', col1: 'Region', col2: '', map: regionMap, filename: 'unbilled_region_wise.csv', hint: '' },
           division: { title: 'Division-wise Unbilled Summary', col1: 'Division', col2: 'Region', map: divMap, filename: 'unbilled_division_wise.csv', hint: '' },
           ccc:      { title: 'CCC-wise Unbilled Summary', col1: 'CCC', col2: 'Division', map: cccMap, filename: 'unbilled_ccc_wise.csv', hint: ' · click CCC (<1,000) to drill down' },
-          class:    { title: 'Class-wise Unbilled Summary', col1: 'Class', col2: '', map: clsMap, filename: 'unbilled_class_wise.csv', hint: ' · click class to drill down' },
-          mru:      { title: 'MRU (Portion)-wise Unbilled Summary', col1: 'Portion / MRU', col2: 'CCC (Division)', map: mruMap, filename: 'unbilled_mru_wise.csv', hint: ' · click MRU to drill down' }
+          class:    { title: 'Class-wise Unbilled Summary', col1: 'Class', col2: '', map: clsMap, filename: 'unbilled_class_wise.csv', hint: ' · click class to drill down' }
         };
         const meta = TAB_META[activeTab] || TAB_META.ccc;
         el('summaryTabTitle').textContent = meta.title;
@@ -664,9 +655,6 @@
         ).join('') + '</tr>';
 
         const totals = { monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
-        const emptyMsg = activeTab === 'mru'
-          ? 'No MRU (Portion) column in current snapshot — re-run MZO_Unbilled_Processor.exe and upload Unbilled_Summary_Upload.csv.'
-          : 'No matching rows';
 
         el('summaryTableBody').innerHTML = list.map((o) => {
           Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
@@ -674,9 +662,7 @@
             ? `class="is-clickable" data-drill-ccc="${o.name}" data-drill-total="${o.total}"`
             : activeTab === 'class'
               ? `class="is-clickable" data-drill-class="${o.name}"`
-              : activeTab === 'mru'
-                ? `class="is-clickable" data-drill-mru="${o.name}" data-drill-total="${o.total}"`
-                : '';
+              : '';
           if (isClassTab) {
             return `<tr ${drillAttr}>
               <td class="strong">${o.name}</td>
@@ -702,7 +688,7 @@
             <td class="num">${fmtInt(o.Misc)}</td>
             <td class="num strong">${fmtInt(o.total)}</td>
           </tr>`;
-        }).join('') || `<tr><td colspan="${headCols.length}" style="text-align:center;color:var(--mzo-text-2);padding:18px;">${emptyMsg}</td></tr>`;
+        }).join('') || `<tr><td colspan="${headCols.length}" style="text-align:center;color:var(--mzo-text-2);padding:18px;">No matching rows</td></tr>`;
 
         el('summaryTableFoot').innerHTML = list.length ? (isClassTab
           ? `<tr><td>Total (${list.length})</td><td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.total)}</td><td class="num">100%</td></tr>`
@@ -967,14 +953,12 @@
         el('drillSearch').value = '';
         drillState.filterCcc = opts.ccc || '';
         drillState.filterCls = opts.cls || '';
-        drillState.title = opts.mru
-          ? ('MRU ' + opts.mru + ' — Unbilled Consumers')
-          : (opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)'));
+        drillState.title = opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)');
         el('drillTitle').textContent = drillState.title;
 
-        if ((opts.ccc || opts.mru) && Number(opts.total) >= 1000) {
+        if (opts.ccc && Number(opts.total) >= 1000) {
           el('drillSub').textContent = fmtInt(opts.total) + ' unbilled consumers (≥1,000 limit)';
-          el('drillBody').innerHTML = '<div class="drill-empty">This group has <strong>≥ 1,000</strong> unbilled consumers. To keep the app fast, use the Division-wise CSV in <code>Output\\Division_Wise\\</code> (or <code>Output\\Needs_Attention\\</code>).</div>';
+          el('drillBody').innerHTML = '<div class="drill-empty">This CCC has <strong>≥ 1,000</strong> unbilled consumers. To keep the app fast, use the Division-wise CSV in <code>Output\\Division_Wise\\</code> (or <code>Output\\Needs_Attention\\</code>).</div>';
           el('drillFoot').style.display = 'none';
           return;
         }
@@ -999,7 +983,6 @@
           if (cyc !== 'all' && r.cycle !== cyc) return false;
           if (opts.ccc && r.CCC !== opts.ccc) return false;
           if (opts.cls && r.cls !== opts.cls) return false;
-          if (opts.mru && r.portion !== opts.mru) return false;
           if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
           if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
           if (activeKpi === 'Smart' && r.meterType !== 'Smart') return false;
@@ -1018,8 +1001,6 @@
         if (trCcc) return openDrillModal({ ccc: trCcc.getAttribute('data-drill-ccc'), total: Number(trCcc.getAttribute('data-drill-total') || 0) });
         const trCls = e.target.closest('tr[data-drill-class]');
         if (trCls) return openDrillModal({ cls: trCls.getAttribute('data-drill-class') });
-        const trMru = e.target.closest('tr[data-drill-mru]');
-        if (trMru) return openDrillModal({ mru: trMru.getAttribute('data-drill-mru'), total: Number(trMru.getAttribute('data-drill-total') || 0) });
       });
       el('drillCloseBtn').addEventListener('click', () => el('drillOverlay').classList.remove('open'));
       el('drillOverlay').addEventListener('click', (e) => { if (e.target === el('drillOverlay')) el('drillOverlay').classList.remove('open'); });

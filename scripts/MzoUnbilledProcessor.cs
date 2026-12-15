@@ -29,7 +29,6 @@ namespace MzoUnbilledProcessor
         public string CccCode;
         public string CccName;
         public string Division;
-        public string Portion;
         public string Cycle;
         public string BaseClass;
         public string SmartFlag;
@@ -677,11 +676,11 @@ namespace MzoUnbilledProcessor
                             if (cycle == "Quarterly") res.QuarterlyTotal++; else res.MonthlyTotal++;
 
                             string smartStr = isSmart ? "Smart" : "Non-Smart";
-                            string bKey = cccCode + "|" + portion + "|" + cycle + "|" + baseClass + "|" + smartStr;
+                            string bKey = cccCode + "|" + cycle + "|" + baseClass + "|" + smartStr;
                             SummaryBucket b;
                             if (!summaryBuckets.TryGetValue(bKey, out b))
                             {
-                                b = new SummaryBucket { CccCode = cccCode, CccName = cccName, Division = division, Portion = portion, Cycle = cycle, BaseClass = baseClass, SmartFlag = smartStr };
+                                b = new SummaryBucket { CccCode = cccCode, CccName = cccName, Division = division, Cycle = cycle, BaseClass = baseClass, SmartFlag = smartStr };
                                 summaryBuckets[bKey] = b;
                             }
                             if (isNeedsAttn) b.NeedsAttn++; else b.Unbilled++;
@@ -727,18 +726,18 @@ namespace MzoUnbilledProcessor
             if (allExecDates.Count > 1)
                 res.Alerts.Add("[WARN] Mixed Report Execution Dates across .TXT files: " + string.Join(", ", allExecDates.OrderBy(x => x)) + " (using latest: " + res.ReportDate + ")");
 
-            // 1. Unbilled_Summary_Upload.csv (includes PORTION for MRU-wise tab)
+            // 1. Unbilled_Summary_Upload.csv
             var sortedBuckets = summaryBuckets.Values
-                .OrderBy(x => x.CccCode).ThenBy(x => x.Portion).ThenBy(x => x.Cycle).ThenBy(x => x.BaseClass).ThenBy(x => x.SmartFlag)
+                .OrderBy(x => x.CccCode).ThenBy(x => x.Cycle).ThenBy(x => x.BaseClass).ThenBy(x => x.SmartFlag)
                 .ToList();
             using (var w = new StreamWriter(Path.Combine(outDir, "Unbilled_Summary_Upload.csv"), false, Encoding.UTF8))
             {
-                w.WriteLine("CCC_CODE,PORTION,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD");
+                w.WriteLine("CCC_CODE,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD");
                 foreach (var b in sortedBuckets)
                 {
                     w.WriteLine(string.Join(",", new[]
                     {
-                        b.CccCode, b.Portion, b.Cycle, b.BaseClass, b.SmartFlag,
+                        b.CccCode, b.Cycle, b.BaseClass, b.SmartFlag,
                         b.Unbilled.ToString(), b.NeedsAttn.ToString(), res.ReportDate, res.MrPeriod
                     }.Select(CsvEsc)));
                 }
