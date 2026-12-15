@@ -4775,12 +4775,22 @@
     }
     body.light-theme .ds-modal-tools { border-bottom-color: #e2e8f0; }
     .ds-modal-search {
-      flex: 1 1 220px; min-height: 38px; padding: 6px 12px; border-radius: 8px;
+      flex: 1 1 180px; min-height: 38px; padding: 6px 12px; border-radius: 8px;
       border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(15, 23, 42, 0.55); color: inherit;
       font: 400 13px 'Inter', 'Segoe UI', Roboto, sans-serif;
     }
     body.light-theme .ds-modal-search { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
-    .ds-modal-note { margin: 0; font-size: 11.5px; color: #94a3b8; }
+    .ds-modal-csv {
+      display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px;
+      border-radius: 8px; border: 1px solid rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.16); color: #6ee7b7;
+      font: 600 12.5px/1 'Inter', 'Segoe UI', Roboto, sans-serif; cursor: pointer; white-space: nowrap;
+    }
+    .ds-modal-csv:hover:not(:disabled) { background: rgba(16, 185, 129, 0.28); }
+    .ds-modal-csv:disabled { opacity: 0.45; cursor: not-allowed; }
+    body.light-theme .ds-modal-csv { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+    body.light-theme .ds-modal-csv:hover:not(:disabled) { background: #d1fae5; }
+    .ds-modal-note { margin: 0; font-size: 11.5px; color: #94a3b8; flex-basis: 100%; }
     body.light-theme .ds-modal-note { color: #64748b; }
     .ds-modal-body { flex: 1 1 auto; min-height: 140px; overflow: auto; }
     .ds-modal-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -4816,7 +4826,7 @@
     @media (max-width: 640px) {
       .ds-modal { max-height: 92vh; }
       .ds-modal-head { flex-wrap: wrap; }
-      .ds-modal-open, .ds-modal-close, .ds-modal-pager button { min-height: 44px; }
+      .ds-modal-open, .ds-modal-close, .ds-modal-csv, .ds-modal-pager button { min-height: 44px; }
     }
     body.mzo-desk #favoritesCard .sub-options { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)) !important; }
     body.mzo-desk #favoritesCard .sub-option { min-height: 52px !important; }
@@ -8711,8 +8721,12 @@
         search.type = 'search';
         search.placeholder = 'Filter this list...';
         search.setAttribute('aria-label', 'Filter list');
+        var csvBtn = el('button', 'ds-modal-csv');
+        csvBtn.type = 'button';
+        csvBtn.innerHTML = '<i class="fas fa-download" aria-hidden="true"></i> Download CSV';
         var note = el('p', 'ds-modal-note');
         tools.appendChild(search);
+        tools.appendChild(csvBtn);
         tools.appendChild(note);
 
         var body = el('div', 'ds-modal-body');
@@ -8737,11 +8751,40 @@
         overlay.appendChild(box);
         document.body.appendChild(overlay);
 
-        var state = { columns: [], allRows: [], filtered: [], page: 1, pageUrl: '', pageTitle: '' };
+        var state = { columns: [], allRows: [], filtered: [], page: 1, pageUrl: '', pageTitle: '', exportName: '' };
+
+        function csvCell(v) {
+          var s = v == null ? '' : String(v);
+          return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+        }
+
+        function downloadCsv() {
+          if (!state.columns.length || !state.filtered.length) return;
+          var lines = [state.columns.map(function (c) { return csvCell(c.label); }).join(',')];
+          state.filtered.forEach(function (cells) {
+            lines.push(state.columns.map(function (_, idx) {
+              var val = cells[idx];
+              return csvCell(val == null ? '' : val);
+            }).join(','));
+          });
+          var slug = String(state.exportName || 'kpi_details')
+            .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'kpi_details';
+          var stamp = new Date().toISOString().slice(0, 10);
+          var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = slug + '_' + stamp + '.csv';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        }
 
         function renderPage() {
           body.textContent = '';
           var rows = state.filtered;
+          csvBtn.disabled = !rows.length;
           if (!rows.length) {
             body.appendChild(el('div', 'ds-modal-empty', state.allRows.length ? 'No matching rows.' : 'No rows in this filter.'));
             foot.style.display = 'none';
@@ -8803,6 +8846,7 @@
         });
         prevBtn.addEventListener('click', function () { if (state.page > 1) { state.page--; renderPage(); } });
         nextBtn.addEventListener('click', function () { state.page++; renderPage(); });
+        csvBtn.addEventListener('click', downloadCsv);
         search.addEventListener('input', function () {
           var q = search.value.trim().toLowerCase();
           state.filtered = q ? state.allRows.filter(function (cells) {
@@ -8818,7 +8862,7 @@
           }
         });
 
-        dsModal = { overlay: overlay, title: title, sub: sub, openBtn: openBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
+        dsModal = { overlay: overlay, title: title, sub: sub, openBtn: openBtn, csvBtn: csvBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
         return dsModal;
       }
 
@@ -8831,6 +8875,7 @@
         m.openBtn.textContent = 'Open ' + c.title + ' →';
         m.state.pageUrl = c.page;
         m.state.pageTitle = c.title;
+        m.state.exportName = cardTitle + '_' + officeLabel;
         m.search.value = '';
 
         var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd', top20def: 'disconnection' }[c.key] || c.key;
