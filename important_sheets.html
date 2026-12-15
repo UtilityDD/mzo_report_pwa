@@ -639,7 +639,11 @@
             { id: 5, label: "May-2026", sheetId: "1c9I7Ng3OCqMik4jyRqO7WZn6ysdVXAFsm93va1Z1PFk", gid: "0", sortOrder: 5, active: true },
             { id: 6, label: "Jun-2026", sheetId: "1rgHVfi2Z-8lKPCBl6byXCHfJ_QVCbQcB-7awggyDa1M", gid: "0", sortOrder: 6, active: true },
             { id: 7, label: "Jul-2026", sheetId: "1Pw1mSp8x7b5DxgjQMu8WfVfX2dY0UkF836p4YXva1ko", gid: "1573581583", sortOrder: 7, active: true },
-            { id: 8, label: "Aug-2026", sheetId: "1SazJY-ohGvhTji5zN-mfrCTbaEUvfvGGKh6XWlRn76s", gid: "903839015", sortOrder: 8, active: true }
+            { id: 8, label: "Aug-2026", sheetId: "1SazJY-ohGvhTji5zN-mfrCTbaEUvfvGGKh6XWlRn76s", gid: "903839015", sortOrder: 8, active: true },
+            { id: 9, label: "Sep-2026", sheetId: "1z1DN3Jxp-DjF0ZKM97OWfxNEuj20w3ZaKazRFBzRaNk", gid: "484106853", sortOrder: 9, active: true },
+            { id: 10, label: "Oct-2026", sheetId: "1dYs8I89ZyWDxPiV5jdc6CeReA_BV3HU1RauaB08kFwY", gid: "2118317254", sortOrder: 10, active: true },
+            { id: 11, label: "NOV-26", sheetId: "10la9XkivDblntrW0Wmz21pFjcF-ZrGO8qgI_l33IgGk", gid: "2003269720", sortOrder: 11, active: true },
+            { id: 12, label: "DEC-2026", sheetId: "1nHc3K1qp22SMml6QqGjsVCSa3VXrGlk_TNBrusfFDv0", gid: "1202581813", sortOrder: 12, active: true }
         ];
 
         let unbilledMonths = [];
@@ -770,10 +774,19 @@
                     throw new Error(data.message || 'Failed to load months');
                 }
                 unbilledMonths = Array.isArray(data.months) ? data.months : [];
-                // Empty catalog (table missing seed) → keep known months visible
+                // Empty or stale catalog (e.g. old Supabase project missing Sep-Dec 2026) -> merge known months
                 if (!unbilledMonths.length) {
                     console.warn('[unbilled] API returned no months; using fallback list');
                     unbilledMonths = FALLBACK_UNBILLED_MONTHS.slice();
+                } else {
+                    const seenSheets = new Set(unbilledMonths.map((m) => String(m.sheetId || m.sheet_id || '').trim()));
+                    FALLBACK_UNBILLED_MONTHS.forEach((fb) => {
+                        if (!seenSheets.has(fb.sheetId)) {
+                            unbilledMonths.push(fb);
+                            seenSheets.add(fb.sheetId);
+                        }
+                    });
+                    unbilledMonths.sort((a, b) => (Number(a.sortOrder ?? a.sort_order ?? 999) - Number(b.sortOrder ?? b.sort_order ?? 999)) || (Number(a.id || 0) - Number(b.id || 0)));
                 }
             } catch (err) {
                 console.warn('[unbilled] API load failed, using fallback:', err.message);

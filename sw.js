@@ -119,7 +119,8 @@
 // v372: add Upload Center detection, handoff, and gated upload card for Unbilled Consumers
 // v373: move Unbilled publish + DbVisualizer script helper into unified upload.html
 // v374: add compact CSV download buttons to all tables on billing/unbilled.html
-const CACHE_NAME = 'mzo-reports-cache-v382';
+// v383: restore Sep-Dec 2026 unbilled months on important_sheets.html
+const CACHE_NAME = 'mzo-reports-cache-v383';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -230,6 +231,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/dd/upcomingDD.html' ||
     pathname === '/dd/dd_visit.html' ||
     pathname === '/billing/unbilled.html' ||
+    pathname === '/important_sheets.html' ||
     pathname === '/puja.html' ||
     pathname === '/nsc.html' ||
     pathname === '/login.html' ||

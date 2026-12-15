@@ -29,7 +29,11 @@ FROM (VALUES
   ('May-2026', '1c9I7Ng3OCqMik4jyRqO7WZn6ysdVXAFsm93va1Z1PFk', '0', 5),
   ('Jun-2026', '1rgHVfi2Z-8lKPCBl6byXCHfJ_QVCbQcB-7awggyDa1M', '0', 6),
   ('Jul-2026', '1Pw1mSp8x7b5DxgjQMu8WfVfX2dY0UkF836p4YXva1ko', '1573581583', 7),
-  ('Aug-2026', '1SazJY-ohGvhTji5zN-mfrCTbaEUvfvGGKh6XWlRn76s', '903839015', 8)
+  ('Aug-2026', '1SazJY-ohGvhTji5zN-mfrCTbaEUvfvGGKh6XWlRn76s', '903839015', 8),
+  ('Sep-2026', '1z1DN3Jxp-DjF0ZKM97OWfxNEuj20w3ZaKazRFBzRaNk', '484106853', 9),
+  ('Oct-2026', '1dYs8I89ZyWDxPiV5jdc6CeReA_BV3HU1RauaB08kFwY', '2118317254', 10),
+  ('NOV-26', '10la9XkivDblntrW0Wmz21pFjcF-ZrGO8qgI_l33IgGk', '2003269720', 11),
+  ('DEC-2026', '1nHc3K1qp22SMml6QqGjsVCSa3VXrGlk_TNBrusfFDv0', '1202581813', 12)
 ) AS v(label, sheet_id, gid, sort_order)
 WHERE NOT EXISTS (
   SELECT 1 FROM mzo_insight.important_unbilled_months LIMIT 1
