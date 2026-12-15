@@ -528,11 +528,22 @@ async function logActivity(activity) {
             details: activity.details
         };
 
-        // Source of truth: Supabase mzo_insight.activity_logs
-        try {
-            await insertActivityLogToSupabase(entry);
-        } catch (sbErr) {
-            console.error('[Activity Log] Supabase write failed:', sbErr.message);
+        // Source of truth: Oracle VM when LOGS_USE_VM=1 (or LOGIN_USE_VM=1), else Supabase
+        let wroteVm = false;
+        if (logsVmConfigured_()) {
+            try {
+                await appendActivityLogToVm_(entry);
+                wroteVm = true;
+            } catch (vmErr) {
+                console.error('[Activity Log] Oracle VM write failed:', vmErr.message);
+            }
+        }
+        if (!wroteVm) {
+            try {
+                await insertActivityLogToSupabase(entry);
+            } catch (sbErr) {
+                console.error('[Activity Log] Supabase write failed:', sbErr.message);
+            }
         }
 
         if (globalCachedLogs === null) {
@@ -575,6 +586,69 @@ function loginVmBaseUrl_() {
 
 function loginVmSecret_() {
     return String(process.env.LOGIN_VM_SECRET || STOCK_ALLOTMENT_VM_SECRET || '').trim();
+}
+
+function logsVmBaseUrl_() {
+    return String(process.env.LOGS_VM_URL || process.env.LOGIN_VM_URL || STOCK_ALLOTMENT_VM_URL || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/api\/logs-vm$/, '')
+        .replace(/\/api\/login-vm$/, '')
+        .replace(/\/api\/stock-vm$/, '');
+}
+
+function logsVmSecret_() {
+    return String(process.env.LOGS_VM_SECRET || process.env.LOGIN_VM_SECRET || STOCK_ALLOTMENT_VM_SECRET || '').trim();
+}
+
+function logsVmConfigured_() {
+    const raw = process.env.LOGS_USE_VM;
+    if (raw != null && String(raw).trim() !== '') {
+        const f = String(raw).trim().toLowerCase();
+        const enabled = f === '1' || f === 'true' || f === 'yes';
+        if (!enabled) return false;
+    } else if (!loginVmConfigured_()) {
+        return false;
+    }
+    return logsVmBaseUrl_().length > 0 && logsVmSecret_().length >= 32;
+}
+
+async function logsVmRequest_(pathname, options = {}) {
+    const base = logsVmBaseUrl_();
+    const secret = logsVmSecret_();
+    if (!base || secret.length < 32) throw new Error('Activity Logs VM bridge is not configured.');
+    const response = await fetch(base + pathname, {
+        method: options.method || 'GET',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-MZO-VM-SECRET': secret
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        redirect: 'follow'
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.status === 'error') {
+        throw new Error(data.error || data.message || ('Logs VM HTTP ' + response.status));
+    }
+    return data;
+}
+
+async function appendActivityLogToVm_(entry) {
+    return logsVmRequest_('/api/logs-vm/append', {
+        method: 'POST',
+        body: { entry }
+    });
+}
+
+async function fetchActivityLogsFromVm_(opts = {}) {
+    const qs = new URLSearchParams();
+    if (opts.limit) qs.set('limit', String(opts.limit));
+    if (opts.since) qs.set('since', String(opts.since));
+    if (opts.username) qs.set('username', String(opts.username));
+    if (opts.type) qs.set('type', String(opts.type));
+    const data = await logsVmRequest_('/api/logs-vm/list' + (qs.toString() ? '?' + qs.toString() : ''));
+    return Array.isArray(data.logs) ? data.logs : [];
 }
 
 async function loginVmRequest_(pathname, options = {}) {
@@ -1629,6 +1703,15 @@ app.get('/api/admin/logs', requireAdmin, async (req, res) => {
         const sinceIso = days
             ? new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
             : '';
+        if (logsVmConfigured_()) {
+            try {
+                const logs = await fetchActivityLogsFromVm_({ limit: days ? 5000 : 2000, since: sinceIso });
+                if (!days) globalCachedLogs = logs;
+                return res.json({ status: 'success', logs, source: 'oracle_vm' });
+            } catch (vmErr) {
+                console.warn('[Activity Log] Oracle VM read failed, falling back:', vmErr.message);
+            }
+        }
         try {
             const logs = await fetchActivityLogsFromSupabase(days ? 5000 : 2000, sinceIso);
             if (!days) globalCachedLogs = logs;
@@ -1660,8 +1743,18 @@ app.get('/api/me/visits', async (req, res) => {
         const username = String((req.user && (req.user.Username || req.user.username)) || '').trim();
         if (!username) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
         const since = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
-        const query = `${ACTIVITY_LOGS_TABLE}?select=details&username=eq.${encodeURIComponent(username)}&type=eq.page_visit&timestamp=gte.${encodeURIComponent(since)}&order=timestamp.desc&limit=5000`;
-        const rows = await querySupabase(query, { schema: PORTAL_USERS_SCHEMA });
+        let rows = null;
+        if (logsVmConfigured_()) {
+            try {
+                rows = await fetchActivityLogsFromVm_({ username, type: 'page_visit', since, limit: 5000 });
+            } catch (vmErr) {
+                console.warn('[Me Visits] Oracle VM read failed, falling back:', vmErr.message);
+            }
+        }
+        if (!Array.isArray(rows)) {
+            const query = `${ACTIVITY_LOGS_TABLE}?select=details&username=eq.${encodeURIComponent(username)}&type=eq.page_visit&timestamp=gte.${encodeURIComponent(since)}&order=timestamp.desc&limit=5000`;
+            rows = await querySupabase(query, { schema: PORTAL_USERS_SCHEMA });
+        }
         const counts = new Map();
         (Array.isArray(rows) ? rows : []).forEach((row) => {
             const details = String(row.details || '');
