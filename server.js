@@ -602,14 +602,9 @@ function logsVmSecret_() {
 }
 
 function logsVmConfigured_() {
-    const raw = process.env.LOGS_USE_VM;
-    if (raw != null && String(raw).trim() !== '') {
-        const f = String(raw).trim().toLowerCase();
-        const enabled = f === '1' || f === 'true' || f === 'yes';
-        if (!enabled) return false;
-    } else if (!loginVmConfigured_()) {
-        return false;
-    }
+    const f = String(process.env.LOGS_USE_VM || '').trim().toLowerCase();
+    const enabled = f === '1' || f === 'true' || f === 'yes';
+    if (!enabled) return false;
     return logsVmBaseUrl_().length > 0 && logsVmSecret_().length >= 32;
 }
 

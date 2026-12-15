@@ -5,7 +5,6 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const loginVm = require('./portal_login_vm');
-const logsVm = require('./activity_logs_vm');
 
 const PORT = Number(process.env.PORT || 3817);
 const PB_URL = String(process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
@@ -277,9 +276,6 @@ async function handleApi(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname.startsWith('/api/login-vm/')) {
     return loginVm.handle(req, res, url);
-  }
-  if (url.pathname.startsWith('/api/logs-vm/')) {
-    return logsVm.handle(req, res, url);
   }
   if (req.method === 'GET' && url.pathname === '/api/stock-vm/allotments') {
     try {

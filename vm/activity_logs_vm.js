@@ -176,3 +176,24 @@ module.exports = {
   queryEntries,
   LOGS_FILE
 };
+
+// Standalone server mode (separate from stock-allotment-vm so stock is never disturbed)
+if (require.main === module) {
+  const http = require('http');
+  const PORT = Number(process.env.LOGS_VM_PORT || process.env.PORT || 3818);
+  const SHARED_SECRET = String(
+    process.env.LOGS_VM_SHARED_SECRET || process.env.STOCK_ALLOTMENT_VM_SHARED_SECRET || ''
+  ).trim();
+
+  const server = http.createServer((req, res) => {
+    if (!SHARED_SECRET || req.headers['x-mzo-vm-secret'] !== SHARED_SECRET) {
+      return jsonResponse(res, 401, { status: 'error', error: 'Unauthorized VM bridge.' });
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    return handle(req, res, url, LOGS_FILE);
+  });
+
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log('Activity Logs VM bridge listening on 127.0.0.1:' + PORT);
+  });
+}
