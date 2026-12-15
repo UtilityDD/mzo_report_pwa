@@ -528,6 +528,9 @@ namespace MzoUnbilledProcessor
             var overLimitCccs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             var res = new ProcessResult { FileCount = txtFiles.Length, OutputDir = outDir, ReportDate = "", MrPeriod = "" };
+            DateTime latestExecDate = DateTime.MinValue;
+            var allExecDates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var allMrPeriods = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             Action<Dictionary<string, StreamWriter>, string, string, string> writeRow = (pool, folder, fileName, rowLine) =>
             {
@@ -561,15 +564,30 @@ namespace MzoUnbilledProcessor
 
                             if (!headerFound)
                             {
-                                if (string.IsNullOrEmpty(res.ReportDate))
+                                var m1 = ExecDateRe.Match(line);
+                                if (m1.Success)
                                 {
-                                    var m1 = ExecDateRe.Match(line);
-                                    if (m1.Success) res.ReportDate = m1.Groups[1].Value.Replace('.', '-');
+                                    string rawDt = m1.Groups[1].Value.Replace('.', '-').Replace('/', '-');
+                                    allExecDates.Add(rawDt);
+                                    DateTime parsedDt;
+                                    if (DateTime.TryParseExact(rawDt, new[] { "dd-MM-yyyy", "d-M-yyyy", "yyyy-MM-dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedDt))
+                                    {
+                                        if (parsedDt > latestExecDate)
+                                        {
+                                            latestExecDate = parsedDt;
+                                            res.ReportDate = parsedDt.ToString("dd-MM-yyyy");
+                                        }
+                                    }
+                                    else if (string.IsNullOrEmpty(res.ReportDate))
+                                    {
+                                        res.ReportDate = rawDt;
+                                    }
                                 }
-                                if (string.IsNullOrEmpty(res.MrPeriod))
+                                var m2 = MrPeriodRe.Match(line);
+                                if (m2.Success)
                                 {
-                                    var m2 = MrPeriodRe.Match(line);
-                                    if (m2.Success) res.MrPeriod = m2.Groups[1].Value + " to " + m2.Groups[2].Value;
+                                    string per = m2.Groups[1].Value + " to " + m2.Groups[2].Value;
+                                    allMrPeriods.Add(per);
                                 }
                                 if (line.StartsWith("|") && line.IndexOf("Portion", StringComparison.OrdinalIgnoreCase) >= 0 && line.IndexOf("Tariff", StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
@@ -704,6 +722,9 @@ namespace MzoUnbilledProcessor
 
             progress.Report(Tuple.Create(90, "Writing summary CSVs and checking validation alerts..."));
             if (string.IsNullOrEmpty(res.ReportDate)) res.ReportDate = DateTime.Now.ToString("dd-MM-yyyy");
+            res.MrPeriod = allMrPeriods.Count > 0 ? string.Join(" | ", allMrPeriods.OrderBy(x => x)) : "";
+            if (allExecDates.Count > 1)
+                res.Alerts.Add("[WARN] Mixed Report Execution Dates across .TXT files: " + string.Join(", ", allExecDates.OrderBy(x => x)) + " (using latest: " + res.ReportDate + ")");
 
             // 1. Unbilled_Summary_Upload.csv
             var sortedBuckets = summaryBuckets.Values
