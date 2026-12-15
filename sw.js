@@ -121,7 +121,8 @@
 // v374: add compact CSV download buttons to all tables on billing/unbilled.html
 // v383: restore Sep-Dec 2026 unbilled months on important_sheets.html
 // v384: add skeleton shimmer loading animations to home chart, loss table, and individual KPI cards
-const CACHE_NAME = 'mzo-reports-cache-v384';
+// v385: add SAP .TXT streaming unbilled processor + Smart/Needs Attention/alerts in Unbilled dashboard
+const CACHE_NAME = 'mzo-reports-cache-v385';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

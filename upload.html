@@ -415,9 +415,12 @@
         const idxOf = (names) => headers.findIndex((h) => names.includes(h));
         const iCcc = idxOf(['CCC_CODE']);
         const iCnt = idxOf(['UNBILLED_COUNT']);
+        const iAttn = idxOf(['NEEDS_ATTENTION_COUNT', 'NEEDS_ATTENTION']);
         const iCyc = idxOf(['BILL_CYCLE', 'CYCLE']);
         const iCls = idxOf(['BASE_CLASS', 'CLASS', 'TARIFF_CLASS']);
+        const iSmart = idxOf(['SMART_FLAG', 'METER_TYPE']);
         const iDate = idxOf(['REPORT_DATE', 'AS_ON']);
+        const iMr = idxOf(['MR_PERIOD']);
         if (iCcc < 0 || iCnt < 0) throw new Error('CSV must include CCC_CODE and UNBILLED_COUNT columns.');
 
         const today = new Date();
@@ -425,23 +428,44 @@
         const escCell = (v) => /[,"\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
         const accepted = [];
         let rejected = 0;
+        let grandTotal = 0;
+        const divPrefixes = new Set();
+        const cyclesSeen = new Set();
         for (let i = 1; i < lines.length; i++) {
           const cols = parseLine(lines[i]);
           const ccc = String(cols[iCcc] || '').trim();
-          const cnt = parseInt(String(cols[iCnt] || '').replace(/,/g, ''), 10);
-          if (!ccc || !ccc.startsWith('66') || !Number.isFinite(cnt) || cnt <= 0) { rejected++; continue; }
+          const cnt = parseInt(String(cols[iCnt] || '0').replace(/,/g, ''), 10) || 0;
+          const attn = iAttn >= 0 ? (parseInt(String(cols[iAttn] || '0').replace(/,/g, ''), 10) || 0) : 0;
+          if (!ccc || !ccc.startsWith('66') || (cnt <= 0 && attn <= 0)) { rejected++; continue; }
           const cycRaw = iCyc >= 0 ? String(cols[iCyc] || '').trim().toUpperCase() : '';
           const cyc = (cycRaw.includes('3MON') || cycRaw.includes('QUART') || cycRaw.includes('QTR')) ? 'Quarterly' : 'Monthly';
           const cls = iCls >= 0 ? (String(cols[iCls] || '').trim() || 'Misc') : 'Misc';
+          const smart = iSmart >= 0 ? (String(cols[iSmart] || '').trim() || 'Non-Smart') : 'Non-Smart';
           const rd = (iDate >= 0 && String(cols[iDate] || '').trim()) ? String(cols[iDate]).trim() : fallbackDate;
-          accepted.push([ccc, cyc, cls, cnt, rd].map(escCell).join(','));
+          const mr = iMr >= 0 ? String(cols[iMr] || '').trim() : '';
+          divPrefixes.add(ccc.slice(0, 4));
+          cyclesSeen.add(cyc);
+          grandTotal += cnt + attn;
+          accepted.push([ccc, cyc, cls, smart, cnt, attn, rd, mr].map(escCell).join(','));
         }
-        if (!accepted.length) throw new Error('No valid Malda Zone (66*) rows with positive UNBILLED_COUNT found.');
+        if (!accepted.length) throw new Error('No valid Malda Zone (66*) rows with positive counts found.');
+        const alerts = [];
+        const allDivs = { '6611': 'Malda', '6612': 'Chanchal', '6613': 'Gazole', '6621': 'Raiganj', '6622': 'Islampur', '6631': 'Balurghat', '6632': 'Buniadpur' };
+        const missDivs = Object.keys(allDivs).filter((p) => !divPrefixes.has(p)).map((p) => allDivs[p]);
+        if (missDivs.length) alerts.push('Missing divisions: ' + missDivs.join(', '));
+        if (!cyclesSeen.has('Monthly')) alerts.push('Missing Monthly (MPR) rows');
+        if (!cyclesSeen.has('Quarterly')) alerts.push('Missing Quarterly (QPR) rows');
+        const prevTot = Number(localStorage.getItem('mzo_unbilled_last_total') || 0);
+        if (prevTot > 0 && Math.abs(grandTotal - prevTot) / prevTot >= 0.3 && Math.abs(grandTotal - prevTot) >= 50) {
+          alerts.push('Abnormal count change vs previous upload (' + prevTot.toLocaleString('en-IN') + ' -> ' + grandTotal.toLocaleString('en-IN') + ')');
+        }
         return {
-          csv: 'CCC_CODE,BILL_CYCLE,BASE_CLASS,UNBILLED_COUNT,REPORT_DATE\n' + accepted.join('\n'),
+          csv: 'CCC_CODE,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD\n' + accepted.join('\n'),
           rowsRead: lines.length - 1,
           rowsAccepted: accepted.length,
-          rowsRejected: rejected
+          rowsRejected: rejected,
+          grandTotal,
+          alerts
         };
       }
 
@@ -468,11 +492,14 @@
           if (!res.ok || data.status !== 'success') {
             throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
           }
-          try { localStorage.setItem(LAST_ROWS_PREFIX + 'unbilled', String(checked.rowsAccepted)); } catch (e) {}
+          try {
+            localStorage.setItem(LAST_ROWS_PREFIX + 'unbilled', String(checked.rowsAccepted));
+            localStorage.setItem('mzo_unbilled_last_total', String(checked.grandTotal));
+          } catch (e) {}
           markSeen(it.file, 'unbilled');
           it.seen = { at: Date.now() };
           it.publishOk = true;
-          it.publishMsg = `Published: ${checked.rowsRead} read, ${checked.rowsAccepted} accepted, ${checked.rowsRejected} rejected · version ${data.version}`;
+          it.publishMsg = `Published: ${checked.rowsRead} read, ${checked.rowsAccepted} accepted, ${checked.rowsRejected} rejected · version ${data.version}` + (checked.alerts.length ? ' · Alerts: ' + checked.alerts.join(' | ') : '');
           if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
             window.mzoDataHub.refresh('CACHE_UNBILLED').catch(() => {});
           }

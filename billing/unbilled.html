@@ -195,6 +195,10 @@
       <i class="fas fa-wifi-slash" aria-hidden="true"></i>
       <span>Offline — showing last saved Unbilled Consumers snapshot.</span>
     </div>
+    <div class="offline-bar" id="alertBar" role="status" style="display:none;">
+      <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+      <span id="alertBarText"></span>
+    </div>
 
     <section class="filters" id="filterBar" aria-label="Filters">
       <div class="field">
@@ -289,6 +293,8 @@
                 <th data-sort="division">Division</th>
                 <th class="num" data-sort="monthly">Monthly</th>
                 <th class="num" data-sort="quarterly">Quarterly</th>
+                <th class="num" data-sort="smart">Smart</th>
+                <th class="num" data-sort="needsAttn">Needs Attn</th>
                 <th class="num" data-sort="Dom">Dom</th>
                 <th class="num" data-sort="Com">Com</th>
                 <th class="num" data-sort="Ind">Ind</th>
@@ -317,6 +323,7 @@
       let sortDir = 'desc';
       let divChart = null;
       let reportDateStr = '';
+      let mrPeriodStr = '';
 
       const el = (id) => document.getElementById(id);
       const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -352,6 +359,7 @@
         const raw = parsed.data || [];
         const out = [];
         reportDateStr = '';
+        mrPeriodStr = '';
         for (let i = 0; i < raw.length; i++) {
           const r = raw[i] || {};
           const upper = {};
@@ -359,10 +367,17 @@
           const cccCode = pick(upper, ['CCC_CODE', 'OFFICE_CODE', 'SUPP_OFF_CODE', 'CCC']);
           if (!cccCode) continue;
           const cntRaw = pick(upper, ['UNBILLED_COUNT', 'COUNT', 'CNT', 'TOTAL']);
-          const count = cntRaw !== '' ? (parseInt(cntRaw.replace(/,/g, ''), 10) || 0) : 1;
+          const attnRaw = pick(upper, ['NEEDS_ATTENTION_COUNT', 'NEEDS_ATTENTION']);
+          const unbilledOnly = cntRaw !== '' ? (parseInt(cntRaw.replace(/,/g, ''), 10) || 0) : 1;
+          const needsAttn = attnRaw !== '' ? (parseInt(attnRaw.replace(/,/g, ''), 10) || 0) : 0;
+          const count = unbilledOnly + needsAttn;
           if (count <= 0) continue;
           const rd = pick(upper, ['REPORT_DATE', 'AS_ON', 'DATE']);
           if (rd && !reportDateStr) reportDateStr = rd;
+          const mr = pick(upper, ['MR_PERIOD']);
+          if (mr && !mrPeriodStr) mrPeriodStr = mr;
+          const smartRaw = pick(upper, ['SMART_FLAG', 'METER_TYPE']).toUpperCase();
+          const isSmart = smartRaw === 'SMART' || smartRaw === 'Y' || smartRaw === 'YES' || smartRaw === '1';
 
           const p = (window.MzoScope && MzoScope.parentOfCcc) ? MzoScope.parentOfCcc(cccCode) : null;
           out.push({
@@ -372,6 +387,9 @@
             Region: (p && p.region) || 'Unknown',
             cycle: normCycle(pick(upper, ['BILL_CYCLE', 'CYCLE', 'BILL_TYPE'])),
             cls: normClass(pick(upper, ['BASE_CLASS', 'CLASS', 'CONN_CLASS', 'TARIFF_CLASS', 'CATEGORY'])),
+            isSmart,
+            unbilledOnly,
+            needsAttn,
             count
           });
         }
@@ -425,16 +443,20 @@
           if (cls !== 'all' && r.cls !== cls) return false;
           if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
           if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
+          if (activeKpi === 'Smart' && !r.isSmart) return false;
+          if (activeKpi === 'NeedsAttn' && !(r.needsAttn > 0)) return false;
           if (['Dom', 'Com', 'Ind', 'Agri', 'Misc'].includes(activeKpi) && r.cls !== activeKpi) return false;
           return true;
         });
       }
 
       function renderKpis(base) {
-        let total = 0, monthly = 0, quarterly = 0;
+        let total = 0, monthly = 0, quarterly = 0, smart = 0, needsAttn = 0;
         const byCls = { Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0 };
         base.forEach((r) => {
           total += r.count;
+          needsAttn += r.needsAttn || 0;
+          if (r.isSmart) smart += r.count;
           if (r.cycle === 'Quarterly') quarterly += r.count;
           else monthly += r.count;
           byCls[r.cls] = (byCls[r.cls] || 0) + r.count;
@@ -442,12 +464,13 @@
         const pct = (v) => total ? ((v / total) * 100).toFixed(1) + '%' : '0%';
         const cards = [
           { key: 'all', label: 'Total Unbilled', val: total, pct: '100%', tone: '' },
-          { key: 'Monthly', label: 'Monthly Unbilled', val: monthly, pct: pct(monthly), tone: 'bad' },
-          { key: 'Quarterly', label: 'Quarterly (3-Mon)', val: quarterly, pct: pct(quarterly), tone: 'warn' },
+          { key: 'NeedsAttn', label: 'Needs Attention (Doc ✓)', val: needsAttn, pct: pct(needsAttn), tone: 'bad' },
+          { key: 'Smart', label: 'Smart Meter (IJ/IL/IT/PP)', val: smart, pct: pct(smart), tone: 'warn' },
+          { key: 'Monthly', label: 'Monthly (MPR)', val: monthly, pct: pct(monthly), tone: 'bad' },
+          { key: 'Quarterly', label: 'Quarterly (QPR)', val: quarterly, pct: pct(quarterly), tone: 'warn' },
           { key: 'Dom', label: 'Domestic (Dom)', val: byCls.Dom, pct: pct(byCls.Dom), tone: 'ok' },
           { key: 'Com', label: 'Commercial (Com)', val: byCls.Com, pct: pct(byCls.Com), tone: '' },
-          { key: 'Ind', label: 'Industrial (Ind)', val: byCls.Ind, pct: pct(byCls.Ind), tone: 'warn' },
-          { key: 'Agri', label: 'Agriculture (Agri)', val: byCls.Agri, pct: pct(byCls.Agri), tone: '' }
+          { key: 'Ind', label: 'Industrial (Ind)', val: byCls.Ind, pct: pct(byCls.Ind), tone: 'warn' }
         ];
         const host = el('kpiGrid');
         host.innerHTML = '';
@@ -485,10 +508,12 @@
 
           const ck = r.CCC_CODE + '|' + r.CCC;
           if (!cccMap.has(ck)) {
-            cccMap.set(ck, { ccc: r.CCC, division: r.Division, monthly: 0, quarterly: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
+            cccMap.set(ck, { ccc: r.CCC, division: r.Division, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
           }
           const oc = cccMap.get(ck);
           if (r.cycle === 'Quarterly') oc.quarterly += r.count; else oc.monthly += r.count;
+          if (r.isSmart) oc.smart += r.count;
+          oc.needsAttn += r.needsAttn || 0;
           oc[r.cls] = (oc[r.cls] || 0) + r.count;
           oc.total += r.count;
         });
@@ -536,7 +561,7 @@
           return sortDir === 'asc' ? (av - bv) : (bv - av);
         });
         el('cccCountNote').textContent = cccs.length + ' CCCs';
-        const totals = { monthly: 0, quarterly: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
+        const totals = { monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
         el('cccTableBody').innerHTML = cccs.map((o) => {
           Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
           return `<tr>
@@ -544,6 +569,8 @@
             <td>${o.division}</td>
             <td class="num">${fmtInt(o.monthly)}</td>
             <td class="num">${fmtInt(o.quarterly)}</td>
+            <td class="num">${fmtInt(o.smart)}</td>
+            <td class="num">${fmtInt(o.needsAttn)}</td>
             <td class="num">${fmtInt(o.Dom)}</td>
             <td class="num">${fmtInt(o.Com)}</td>
             <td class="num">${fmtInt(o.Ind)}</td>
@@ -551,12 +578,14 @@
             <td class="num">${fmtInt(o.Misc)}</td>
             <td class="num strong">${fmtInt(o.total)}</td>
           </tr>`;
-        }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--mzo-text-2)">No matching CCCs</td></tr>';
+        }).join('') || '<tr><td colspan="12" style="text-align:center;color:var(--mzo-text-2)">No matching CCCs</td></tr>';
 
         el('cccTableFoot').innerHTML = cccs.length ? `<tr>
           <td>Total (${cccs.length})</td><td></td>
           <td class="num">${fmtInt(totals.monthly)}</td>
           <td class="num">${fmtInt(totals.quarterly)}</td>
+          <td class="num">${fmtInt(totals.smart)}</td>
+          <td class="num">${fmtInt(totals.needsAttn)}</td>
           <td class="num">${fmtInt(totals.Dom)}</td>
           <td class="num">${fmtInt(totals.Com)}</td>
           <td class="num">${fmtInt(totals.Ind)}</td>
@@ -580,7 +609,32 @@
         }
         el('emptyState').classList.remove('show');
         el('reportContent').style.display = 'block';
-        el('asOnLabel').textContent = (reportDateStr ? 'As on ' + reportDateStr + ' · ' : '') + allRows.length + ' summary rows';
+        const subParts = [];
+        if (reportDateStr) subParts.push('As on ' + reportDateStr);
+        if (mrPeriodStr) subParts.push('MR ' + mrPeriodStr);
+        subParts.push(allRows.length + ' summary rows');
+        el('asOnLabel').textContent = subParts.join(' · ');
+
+        // Show data-completeness alert banner (Zone view) if divisions or cycles are missing
+        const alerts = [];
+        const scope = window.MzoScope && MzoScope.getScope ? MzoScope.getScope() : { unscoped: true };
+        if (scope.unscoped || scope.level === 'zone') {
+          const allDivs = ['Malda', 'Chanchal', 'Gazole', 'Raiganj', 'Islampur', 'Balurghat', 'Buniadpur'];
+          const seenDivs = new Set(allRows.map((r) => r.Division));
+          const missDivs = allDivs.filter((d) => !seenDivs.has(d));
+          if (missDivs.length) alerts.push('Missing Divisions: ' + missDivs.join(', '));
+        }
+        const seenCycles = new Set(allRows.map((r) => r.cycle));
+        if (!seenCycles.has('Monthly')) alerts.push('Missing Monthly (MPR)');
+        if (!seenCycles.has('Quarterly')) alerts.push('Missing Quarterly (QPR)');
+        const alertBar = el('alertBar');
+        if (alerts.length) {
+          el('alertBarText').textContent = 'Data completeness alert: ' + alerts.join(' · ');
+          alertBar.style.display = 'flex';
+        } else {
+          alertBar.style.display = 'none';
+        }
+
         const base = officeFilteredRows();
         renderKpis(base);
         renderChartsAndTables(fullyFilteredRows(base));
@@ -670,8 +724,8 @@
         const cccs = window.__lastUnbilledCccs || [];
         downloadCsv(
           'unbilled_ccc_wise.csv',
-          ['CCC', 'Division', 'Monthly', 'Quarterly', 'Dom', 'Com', 'Ind', 'Agri', 'Misc', 'Total'],
-          cccs.map((o) => [o.ccc, o.division, o.monthly, o.quarterly, o.Dom, o.Com, o.Ind, o.Agri, o.Misc, o.total])
+          ['CCC', 'Division', 'Monthly', 'Quarterly', 'Smart', 'Needs_Attention', 'Dom', 'Com', 'Ind', 'Agri', 'Misc', 'Total'],
+          cccs.map((o) => [o.ccc, o.division, o.monthly, o.quarterly, o.smart, o.needsAttn, o.Dom, o.Com, o.Ind, o.Agri, o.Misc, o.total])
         );
       }
 
