@@ -629,6 +629,48 @@
     body.light-theme .loss-extremes-item .le-name { color: var(--mobile-text-primary); }
     .loss-extremes-item .le-val { font-weight: 700; flex: 0 0 auto; }
 
+    /* Unified skeleton shimmer for home chart, loss table, and individual KPI cards */
+    @keyframes mzoShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .mzo-skel {
+      display: block;
+      border-radius: 6px;
+      background: linear-gradient(90deg, rgba(148, 163, 184, 0.12) 25%, rgba(148, 163, 184, 0.24) 50%, rgba(148, 163, 184, 0.12) 75%);
+      background-size: 200% 100%;
+      animation: mzoShimmer 1.35s ease-in-out infinite;
+    }
+    body.light-theme .mzo-skel {
+      background: linear-gradient(90deg, rgba(15, 23, 42, 0.06) 25%, rgba(15, 23, 42, 0.13) 50%, rgba(15, 23, 42, 0.06) 75%);
+      background-size: 200% 100%;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .mzo-skel { animation: none; }
+    }
+    .chart-skel-bars {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      height: 170px;
+      padding: 18px 20px 8px;
+      box-sizing: border-box;
+    }
+    .chart-skel-bars span { flex: 1; border-radius: 6px 6px 2px 2px; }
+    .chart-skel-axis { width: calc(100% - 40px); height: 8px; margin: 4px 20px 0; }
+    .diff-skel { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; }
+    .diff-skel-row { display: grid; grid-template-columns: 44px 1fr 1fr 1fr; gap: 8px; }
+    .diff-skel-row span { height: 14px; }
+    .diff-skel-ext { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.16); }
+    .diff-skel-ext span { height: 12px; }
+    .ds-card.is-skeleton { cursor: default; pointer-events: none; }
+    .ds-skel-label { width: 58%; height: 11px; }
+    .ds-skel-val { width: 46%; height: 26px; margin-top: 4px; }
+    .ds-skel-sub { width: 72%; height: 12px; margin-top: 4px; }
+    .ds-skel-foot { width: 40%; height: 10px; margin-top: auto; }
+
     .chart-loader {
       position: absolute;
       top: 0;
@@ -5056,13 +5098,30 @@
                 </div>
                 <div class="loss-chart-body">
                   <div class="loss-chart-container">
-                    <div id="homepageLossChartLoader" class="chart-loader">
-                      <div class="spinner"></div>
-                      <span>Loading trend data...</span>
+                    <div id="homepageLossChartLoader" class="chart-loader" aria-label="Loading trend data">
+                      <div class="chart-skel-bars" aria-hidden="true">
+                        <span class="mzo-skel" style="height:46%"></span>
+                        <span class="mzo-skel" style="height:64%"></span>
+                        <span class="mzo-skel" style="height:54%"></span>
+                        <span class="mzo-skel" style="height:78%"></span>
+                        <span class="mzo-skel" style="height:62%"></span>
+                        <span class="mzo-skel" style="height:86%"></span>
+                        <span class="mzo-skel" style="height:70%"></span>
+                        <span class="mzo-skel" style="height:58%"></span>
+                      </div>
+                      <span class="mzo-skel chart-skel-axis" aria-hidden="true"></span>
                     </div>
                     <canvas id="homepageLossChart"></canvas>
                   </div>
-                  <div class="loss-chart-diff" id="homepageLossDiff" aria-live="polite"></div>
+                  <div class="loss-chart-diff" id="homepageLossDiff" aria-live="polite">
+                    <div class="diff-skel" aria-hidden="true">
+                      <div class="diff-skel-row"><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span></div>
+                      <div class="diff-skel-row"><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span></div>
+                      <div class="diff-skel-row"><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span></div>
+                      <div class="diff-skel-ext"><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span></div>
+                      <div class="diff-skel-ext"><span class="mzo-skel"></span><span class="mzo-skel"></span><span class="mzo-skel"></span></div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -7997,9 +8056,8 @@
         if (diffHost) diffHost.innerHTML = '';
         const loader = document.getElementById('homepageLossChartLoader');
         if (loader) {
-          loader.querySelector('span').textContent = 'No trend data available.';
-          const spinner = loader.querySelector('.spinner');
-          if (spinner) spinner.style.display = 'none';
+          loader.innerHTML = '<span>No trend data available.</span>';
+          loader.style.display = 'flex';
         }
         return;
       }
@@ -8690,6 +8748,16 @@
 
       // Preload missing sources together and redraw when each one is ready.
       var standingFetched = false;
+      var standingPendingKeys = Object.create(null);
+      function cardSrcKey(cardKey) {
+        return { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd', top20def: 'disconnection' }[cardKey] || cardKey;
+      }
+      function isCardLoading(cardKey) {
+        var sk = cardSrcKey(cardKey);
+        if (standingPendingKeys[sk]) return true;
+        if (cardKey === 'capex' && (standingPendingKeys.costcenter || standingPendingKeys.vendors)) return true;
+        return false;
+      }
       async function fetchMissingStanding(loaded) {
         if (standingFetched || !window.mzoDataHub) return;
         standingFetched = true;
@@ -8700,14 +8768,18 @@
             return s.key === 'mc' || s.key === 'defective' || s.key === 'docket' || s.key === 'dd' || s.key === 'disconnection' || s.key === 'capex' || s.key === 'costcenter' || s.key === 'vendors';
           });
         }
+        if (navigator.onLine === false || !missing.length) return;
+        missing.forEach(function (s) { standingPendingKeys[s.key] = true; });
+        refreshStandingSoon();
         await Promise.all(missing.map(async function (source) {
-          if (navigator.onLine === false) return;
           try {
             var synced = await window.mzoDataHub.waitForDataset(source.ds);
             if (synced === false) console.warn('[Standing] Dataset unavailable: ' + source.ds);
-            else refreshStandingSoon();
           } catch (e) {
             console.warn('[Standing] Failed to load ' + source.ds, e && e.message);
+          } finally {
+            delete standingPendingKeys[source.key];
+            refreshStandingSoon();
           }
         }));
       }
@@ -8972,6 +9044,31 @@
         (data.rows.length ? m.search : m.openBtn).focus();
       }
 
+      function renderStandingSkeleton() {
+        var host = standingHost();
+        if (!host || host.childElementCount) return;
+        var head = el('div', 'ds-head');
+        var title = el('h2', 'ds-title');
+        var dot = el('span', 'ds-title-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        title.appendChild(dot);
+        title.appendChild(document.createTextNode('Needs Immediate Attention'));
+        head.appendChild(title);
+        host.appendChild(head);
+        var grid = el('div', 'ds-grid');
+        var keys = (window.MzoStanding && window.MzoStanding.HOME_KEYS) || ['nsc30', 'mc90', 'def10', 'cmo', 'docket', 'dd7', 'top20def', 'capex'];
+        keys.forEach(function (k) {
+          var card = el('div', 'ds-card is-skeleton');
+          card.setAttribute('aria-busy', 'true');
+          card.appendChild(el('span', 'ds-label', standingCardLabels[k] || ''));
+          card.appendChild(el('span', 'mzo-skel ds-skel-val'));
+          card.appendChild(el('span', 'mzo-skel ds-skel-sub'));
+          card.appendChild(el('span', 'mzo-skel ds-skel-foot'));
+          grid.appendChild(card);
+        });
+        host.appendChild(grid);
+      }
+
       function renderStanding(cards, unit) {
         var host = standingHost();
         if (!host) return;
@@ -8992,9 +9089,20 @@
 
         var grid = el('div', 'ds-grid');
         cards.forEach(function (c) {
-          var b = el('button', 'ds-card' + (c.tone ? ' tone-' + c.tone : '') + (c.missing ? ' is-missing' : ''));
+          var loading = !!(c.missing && isCardLoading(c.key));
+          var b = el('button', 'ds-card' + (c.tone ? ' tone-' + c.tone : '') + (loading ? ' is-skeleton' : (c.missing ? ' is-missing' : '')));
           b.type = 'button';
           var cardLabel = standingCardLabels[c.key] || c.label;
+          if (loading) {
+            b.setAttribute('aria-busy', 'true');
+            b.setAttribute('aria-label', c.label + ': Loading');
+            b.appendChild(el('span', 'ds-label', cardLabel));
+            b.appendChild(el('span', 'mzo-skel ds-skel-val'));
+            b.appendChild(el('span', 'mzo-skel ds-skel-sub'));
+            b.appendChild(el('span', 'mzo-skel ds-skel-foot'));
+            grid.appendChild(b);
+            return;
+          }
           var rankText = c.missing ? 'Not synced yet' : (c.rankText || (c.best ? 'Best ' + c.best + ' · Worst ' + c.worst : ''));
           var ariaText = c.label + ': ' + c.display;
           if (c.amountDisplay && !c.missing) ariaText += ', ' + c.amountDisplay;
@@ -9126,7 +9234,7 @@
       function initStanding() {
         if (standingStarted) return;
         standingStarted = true;
-        standingHost();
+        renderStandingSkeleton();
         refreshStandingSoon();
         var detailEl = document.getElementById('detailPage');
         if (detailEl) new MutationObserver(function () { if (!detailEl.classList.contains('active')) refreshStandingSoon(); }).observe(detailEl, { attributes: true, attributeFilter: ['class'] });
