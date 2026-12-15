@@ -416,6 +416,7 @@
         const headers = parseLine(lines[0]).map((h) => h.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
         const idxOf = (names) => headers.findIndex((h) => names.includes(h));
         const iCcc = idxOf(['CCC_CODE']);
+        const iPortion = idxOf(['PORTION', 'MRU']);
         const iCnt = idxOf(['UNBILLED_COUNT']);
         const iAttn = idxOf(['NEEDS_ATTENTION_COUNT', 'NEEDS_ATTENTION']);
         const iCyc = idxOf(['BILL_CYCLE', 'CYCLE']);
@@ -439,6 +440,7 @@
           const cnt = parseInt(String(cols[iCnt] || '0').replace(/,/g, ''), 10) || 0;
           const attn = iAttn >= 0 ? (parseInt(String(cols[iAttn] || '0').replace(/,/g, ''), 10) || 0) : 0;
           if (!ccc || !ccc.startsWith('66') || (cnt <= 0 && attn <= 0)) { rejected++; continue; }
+          const portion = iPortion >= 0 ? String(cols[iPortion] || '').trim().toUpperCase() : '';
           const cycRaw = iCyc >= 0 ? String(cols[iCyc] || '').trim().toUpperCase() : '';
           const cyc = (cycRaw.includes('3MON') || cycRaw.includes('QUART') || cycRaw.includes('QTR')) ? 'Quarterly' : 'Monthly';
           const cls = iCls >= 0 ? (String(cols[iCls] || '').trim() || 'Misc') : 'Misc';
@@ -448,7 +450,7 @@
           divPrefixes.add(ccc.slice(0, 4));
           cyclesSeen.add(cyc);
           grandTotal += cnt + attn;
-          accepted.push([ccc, cyc, cls, smart, cnt, attn, rd, mr].map(escCell).join(','));
+          accepted.push([ccc, portion, cyc, cls, smart, cnt, attn, rd, mr].map(escCell).join(','));
         }
         if (!accepted.length) throw new Error('No valid Malda Zone (66*) rows with positive counts found.');
         const alerts = [];
@@ -462,7 +464,7 @@
           alerts.push('Abnormal count change vs previous upload (' + prevTot.toLocaleString('en-IN') + ' -> ' + grandTotal.toLocaleString('en-IN') + ')');
         }
         return {
-          csv: 'CCC_CODE,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD\n' + accepted.join('\n'),
+          csv: 'CCC_CODE,PORTION,BILL_CYCLE,BASE_CLASS,SMART_FLAG,UNBILLED_COUNT,NEEDS_ATTENTION_COUNT,REPORT_DATE,MR_PERIOD\n' + accepted.join('\n'),
           rowsRead: lines.length - 1,
           rowsAccepted: accepted.length,
           rowsRejected: rejected,

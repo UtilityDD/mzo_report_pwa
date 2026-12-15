@@ -125,7 +125,8 @@
 // v386: always-visible Report Date & MR Schedule strip on billing/unbilled.html + latest date across multi-file CCCs
 // v387: add clickable consumer-wise drill-down modal (<1000 CCCs & Classes) + Detail tab upload
 // v388: remove local CSV picker from Unbilled consumer drill-down modal
-const CACHE_NAME = 'mzo-reports-cache-v388';
+// v389: tabbed Unbilled Summary (Region, Division, CCC, Class, MRU/Portion)
+const CACHE_NAME = 'mzo-reports-cache-v389';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
