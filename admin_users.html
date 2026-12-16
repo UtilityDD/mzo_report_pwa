@@ -1038,6 +1038,20 @@
     body.dark-theme .perm-badge-sync { color: #34d399; }
     body.dark-theme .perm-badge-def { color: #38bdf8; }
     body.dark-theme .perm-badge-upload { color: #fbbf24; }
+    .perm-badge-live { background: rgba(16, 185, 129, 0.16); color: #059669; border-color: rgba(16, 185, 129, 0.35); }
+    body.dark-theme .perm-badge-live { color: #34d399; }
+    .user-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    .user-chip {
+      padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      border: 1px solid var(--border-color, #cbd5e1); background: transparent; color: var(--text-muted, #64748b);
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .user-chip.active {
+      background: var(--primary, #4f46e5); border-color: var(--primary, #4f46e5); color: #fff;
+    }
+    .perm-toggle-grid { gap: 8px !important; }
+    .perm-card { padding: 8px 10px !important; }
+    .user-item, .user-card { padding: 10px 12px !important; }
     body.dark-theme .perm-badge-stock { color: #818cf8; }
     body.dark-theme .perm-badge-allot { color: #a78bfa; }
     body.dark-theme .perm-badge-cancel { color: #f87171; }
@@ -2027,12 +2041,19 @@
         <div class="actions-bar">
           <div class="search-wrapper">
             <i class="fas fa-search"></i>
-            <input type="text" id="userSearch" class="search-input" placeholder="Search users…" oninput="filterUsers()" />
+            <input type="text" id="userSearch" class="search-input" placeholder="Search users, offices, roles…" oninput="filterUsers()" />
           </div>
           <div class="filter-group">
             <button class="btn btn-secondary" onclick="refreshPortalUsers()"><i class="fas fa-arrows-rotate"></i> Refresh</button>
             <button class="btn btn-primary" onclick="openAddUserModal()"><i class="fas fa-user-plus"></i> Add User</button>
           </div>
+        </div>
+        <div class="user-filter-chips" id="userFilterChips" role="tablist" aria-label="Filter users by access">
+          <button type="button" class="user-chip active" data-uf="all" onclick="setUserQuickFilter('all', this)">All Users</button>
+          <button type="button" class="user-chip" data-uf="admin" onclick="setUserQuickFilter('admin', this)">Admins</button>
+          <button type="button" class="user-chip" data-uf="uploaders" onclick="setUserQuickFilter('uploaders', this)">Uploaders</button>
+          <button type="button" class="user-chip" data-uf="livesheets" onclick="setUserQuickFilter('livesheets', this)">Live Sheets</button>
+          <button type="button" class="user-chip" data-uf="standard" onclick="setUserQuickFilter('standard', this)">Standard</button>
         </div>
 
         <div class="user-list" id="userList">
@@ -2375,6 +2396,9 @@
               <input type="hidden" id="stockUploadAuthInput" value="" />
               <input type="hidden" id="stockAllotAuthInput" value="" />
               <input type="hidden" id="stockCancelAuthInput" value="" />
+              <input type="hidden" id="uploadCenterAuthInput" value="" />
+              <input type="hidden" id="unbilledUploadAuthInput" value="" />
+              <input type="hidden" id="liveSheetsAuthInput" value="" />
 
               <!-- 1. Disconnection Sync -->
               <label class="perm-card" id="card_disconnectionSyncAuthInput" for="chk_disconnectionSyncAuthInput">
@@ -2461,6 +2485,39 @@
                   <span class="perm-card-desc">Cancel allotment order</span>
                 </div>
                 <input type="checkbox" id="chk_stockCancelAuthInput" class="perm-switch-checkbox" onchange="onPermToggleChange(this, 'stockCancelAuthInput')" />
+                <span class="perm-switch-slider"></span>
+              </label>
+
+              <!-- 9. Centralized Upload Page -->
+              <label class="perm-card" id="card_uploadCenterAuthInput" for="chk_uploadCenterAuthInput">
+                <div class="perm-card-icon sync-icon"><i class="fas fa-cloud-arrow-up"></i></div>
+                <div class="perm-card-info">
+                  <span class="perm-card-title">Upload Center Page</span>
+                  <span class="perm-card-desc">View &amp; use centralized upload</span>
+                </div>
+                <input type="checkbox" id="chk_uploadCenterAuthInput" class="perm-switch-checkbox" onchange="onPermToggleChange(this, 'uploadCenterAuthInput')" />
+                <span class="perm-switch-slider"></span>
+              </label>
+
+              <!-- 10. Unbilled Consumers Upload -->
+              <label class="perm-card" id="card_unbilledUploadAuthInput" for="chk_unbilledUploadAuthInput">
+                <div class="perm-card-icon nsc-icon"><i class="fas fa-file-invoice"></i></div>
+                <div class="perm-card-info">
+                  <span class="perm-card-title">Unbilled Upload</span>
+                  <span class="perm-card-desc">Publish Unbilled summary/detail</span>
+                </div>
+                <input type="checkbox" id="chk_unbilledUploadAuthInput" class="perm-switch-checkbox" onchange="onPermToggleChange(this, 'unbilledUploadAuthInput')" />
+                <span class="perm-switch-slider"></span>
+              </label>
+
+              <!-- 11. Post Live Sheets -->
+              <label class="perm-card" id="card_liveSheetsAuthInput" for="chk_liveSheetsAuthInput">
+                <div class="perm-card-icon allot-icon"><i class="fas fa-table-list"></i></div>
+                <div class="perm-card-info">
+                  <span class="perm-card-title">Post Live Sheets</span>
+                  <span class="perm-card-desc">Post &amp; track Google Sheet returns</span>
+                </div>
+                <input type="checkbox" id="chk_liveSheetsAuthInput" class="perm-switch-checkbox" onchange="onPermToggleChange(this, 'liveSheetsAuthInput')" />
                 <span class="perm-switch-slider"></span>
               </label>
             </div>
@@ -3165,6 +3222,16 @@
       if (isYes(user['stock-cancel-autho'])) {
         badges.push('<span class="perm-badge perm-badge-cancel" title="Stock Cancel Order"><i class="fas fa-ban"></i> Cancel</span>');
       }
+      const sToks = String(user['sheets-autho'] || '').trim().toLowerCase().split(/[,;\s]+/);
+      if (sToks.includes('upload_center')) {
+        badges.push('<span class="perm-badge perm-badge-sync" title="Centralized Upload Page"><i class="fas fa-cloud-arrow-up"></i> Upload Ctr</span>');
+      }
+      if (sToks.includes('unbilled_upload') || isYes(user['unbilled-upload-autho'])) {
+        badges.push('<span class="perm-badge perm-badge-upload" title="Unbilled Consumers Upload"><i class="fas fa-file-invoice"></i> Unbilled Up</span>');
+      }
+      if (sToks.includes('live_sheets') || isYes(user['live-sheets-autho'])) {
+        badges.push('<span class="perm-badge perm-badge-live" title="Post Live Sheets"><i class="fas fa-table-list"></i> Live Sheets</span>');
+      }
       if (!badges.length) {
         return '<span style="color:var(--text-muted); font-size:11px;">Standard user (No sync/upload privileges)</span>';
       }
@@ -3294,29 +3361,44 @@
     }
 
     // Filter User list based on search query
+    let activeUserQuickFilter = 'all';
+    function setUserQuickFilter(key, btn) {
+      activeUserQuickFilter = key || 'all';
+      document.querySelectorAll('#userFilterChips .user-chip').forEach((b) => b.classList.toggle('active', b === btn));
+      filterUsers();
+    }
+
     function filterUsers() {
       const q = document.getElementById('userSearch').value.toLowerCase().trim();
-      if (!q) {
-        renderUsers();
-        return;
+      const isYes = (v) => ['y', 'yes', '1', 'true', 'upload', 'sync', 'allot', 'cancel'].includes(String(v || '').trim().toLowerCase());
+      const hasTok = (u, t) => String(u['sheets-autho'] || '').toLowerCase().split(/[,;\s]+/).includes(t);
+      const isUploader = (u) => isYes(u['nsc-upload-autho']) || isYes(u['stock-upload-autho']) || isYes(u['defective-upload-autho']) || hasTok(u, 'upload_center') || hasTok(u, 'unbilled_upload');
+      const isAdminRole = (u) => String(u.role || '').toLowerCase() === 'admin' || String(u.Username || '').toLowerCase() === 'dm1';
+
+      let filtered = usersData.slice();
+      if (activeUserQuickFilter === 'admin') filtered = filtered.filter(isAdminRole);
+      else if (activeUserQuickFilter === 'uploaders') filtered = filtered.filter(isUploader);
+      else if (activeUserQuickFilter === 'livesheets') filtered = filtered.filter((u) => hasTok(u, 'live_sheets') || isAdminRole(u));
+      else if (activeUserQuickFilter === 'standard') filtered = filtered.filter((u) => !isAdminRole(u) && !isUploader(u) && !hasTok(u, 'live_sheets'));
+
+      if (q) {
+        filtered = filtered.filter(u => 
+          (u.Username && u.Username.toLowerCase().includes(q)) ||
+          (u.Name && u.Name.toLowerCase().includes(q)) ||
+          (u.role && u.role.toLowerCase().includes(q)) ||
+          (u['dtr-autho'] && u['dtr-autho'].toLowerCase().includes(q)) ||
+          (u['dd-autho'] && u['dd-autho'].toLowerCase().includes(q)) ||
+          (u['nsc-autho'] && u['nsc-autho'].toLowerCase().includes(q)) ||
+          (u['nsc-upload-autho'] && u['nsc-upload-autho'].toLowerCase().includes(q)) ||
+          (u['defective-upload-autho'] && u['defective-upload-autho'].toLowerCase().includes(q)) ||
+          (u['disconnection-sync-autho'] && u['disconnection-sync-autho'].toLowerCase().includes(q)) ||
+          (u['pending-mc-sync-autho'] && u['pending-mc-sync-autho'].toLowerCase().includes(q)) ||
+          (u['load-ext-sync-autho'] && u['load-ext-sync-autho'].toLowerCase().includes(q)) ||
+          (u['si-autho'] && u['si-autho'].toLowerCase().includes(q)) ||
+          (u['si-divisions'] && u['si-divisions'].toLowerCase().includes(q)) ||
+          (u['sheets-autho'] && u['sheets-autho'].toLowerCase().includes(q))
+        );
       }
-      
-      const filtered = usersData.filter(u => 
-        (u.Username && u.Username.toLowerCase().includes(q)) ||
-        (u.Name && u.Name.toLowerCase().includes(q)) ||
-        (u.role && u.role.toLowerCase().includes(q)) ||
-        (u['dtr-autho'] && u['dtr-autho'].toLowerCase().includes(q)) ||
-        (u['dd-autho'] && u['dd-autho'].toLowerCase().includes(q)) ||
-        (u['nsc-autho'] && u['nsc-autho'].toLowerCase().includes(q)) ||
-        (u['nsc-upload-autho'] && u['nsc-upload-autho'].toLowerCase().includes(q)) ||
-        (u['defective-upload-autho'] && u['defective-upload-autho'].toLowerCase().includes(q)) ||
-        (u['disconnection-sync-autho'] && u['disconnection-sync-autho'].toLowerCase().includes(q)) ||
-        (u['pending-mc-sync-autho'] && u['pending-mc-sync-autho'].toLowerCase().includes(q)) ||
-        (u['load-ext-sync-autho'] && u['load-ext-sync-autho'].toLowerCase().includes(q)) ||
-        (u['si-autho'] && u['si-autho'].toLowerCase().includes(q)) ||
-        (u['si-divisions'] && u['si-divisions'].toLowerCase().includes(q)) ||
-        (u['sheets-autho'] && u['sheets-autho'].toLowerCase().includes(q))
-      );
       renderUsers(filtered);
     }
 
@@ -3639,14 +3721,18 @@
     function sheetsAuthoFromForm() {
       const manage = (document.getElementById('sheetsAuthInput')?.value || '').trim();
       const list = (document.getElementById('uploadListAuthInput')?.value || '').trim();
-      if (manage === 'edit') return 'edit';
-      if (list === 'list') return 'list';
-      return '';
+      const tokens = [];
+      if (manage === 'edit') tokens.push('edit');
+      else if (list === 'list') tokens.push('list');
+      if ((document.getElementById('uploadCenterAuthInput')?.value || '').trim().toLowerCase() === 'yes') tokens.push('upload_center');
+      if ((document.getElementById('unbilledUploadAuthInput')?.value || '').trim().toLowerCase() === 'yes') tokens.push('unbilled_upload');
+      if ((document.getElementById('liveSheetsAuthInput')?.value || '').trim().toLowerCase() === 'yes') tokens.push('live_sheets');
+      return tokens.join(',');
     }
 
     function formatSheetsAuthDisplay(raw) {
-      const mode = String(raw || '').trim().toLowerCase();
-      if (mode === 'edit' || mode === 'y' || mode === 'all') {
+      const toks = String(raw || '').trim().toLowerCase().split(/[,;\s]+/);
+      if (toks.includes('edit') || toks.includes('y') || toks.includes('all')) {
         return '<span class="badge badge-user" style="background:rgba(16,185,129,0.15);color:#059669;">Manage</span>';
       }
       return '<span style="font-size:12px;color:var(--text-muted);">View</span>';
@@ -3974,7 +4060,10 @@
       'nscUploadAuthInput',
       'stockUploadAuthInput',
       'stockAllotAuthInput',
-      'stockCancelAuthInput'
+      'stockCancelAuthInput',
+      'uploadCenterAuthInput',
+      'unbilledUploadAuthInput',
+      'liveSheetsAuthInput'
     ];
 
     function fillUserFormFields(user, { lockUsername = false } = {}) {
@@ -4001,9 +4090,12 @@
       setSiAuthUIFromValue(user['si-autho'] || '', user['si-divisions'] || '');
       const sheetsEl = document.getElementById('sheetsAuthInput');
       const uploadListEl = document.getElementById('uploadListAuthInput');
-      const sheetsVal = String(user['sheets-autho'] || '').trim().toLowerCase();
-      if (sheetsEl) sheetsEl.value = (sheetsVal === 'edit' || sheetsVal === 'y' || sheetsVal === 'all') ? 'edit' : '';
-      if (uploadListEl) uploadListEl.value = (sheetsVal === 'list' || sheetsVal === 'edit' || sheetsVal === 'y' || sheetsVal === 'all') ? 'list' : '';
+      const sheetToks = String(user['sheets-autho'] || '').trim().toLowerCase().split(/[,;\s]+/);
+      if (sheetsEl) sheetsEl.value = (sheetToks.includes('edit') || sheetToks.includes('y') || sheetToks.includes('all')) ? 'edit' : '';
+      if (uploadListEl) uploadListEl.value = (sheetToks.includes('list') || sheetToks.includes('edit') || sheetToks.includes('y') || sheetToks.includes('all')) ? 'list' : '';
+      setPermToggle('uploadCenterAuthInput', sheetToks.includes('upload_center'));
+      setPermToggle('unbilledUploadAuthInput', sheetToks.includes('unbilled_upload') || isYes(user['unbilled-upload-autho']));
+      setPermToggle('liveSheetsAuthInput', sheetToks.includes('live_sheets') || isYes(user['live-sheets-autho']));
       document.getElementById('zoneCodeInput').value = user.zone_code || '';
       setJurisdictionUI(user.zone_code, user.region_code, user.division_code, user.ccc_code);
       if (lockUsername) hideUsernameSuggestions();

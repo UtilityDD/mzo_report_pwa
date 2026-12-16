@@ -3710,11 +3710,19 @@ function unbilledScriptUrl_() {
     return null;
 }
 
+function hasSheetsToken_(user, token) {
+    if (!user) return false;
+    const raw = String(user['sheets-autho'] != null ? user['sheets-autho'] : (user.sheets_autho || '')).trim().toLowerCase();
+    if (!raw) return false;
+    return raw.split(/[,;\s]+/).includes(String(token || '').toLowerCase());
+}
+
 function canUploadUnbilled_(user) {
     if (!user) return false;
     if (isPortalAdmin_(user)) return true;
     const username = String((user.Username || user.username) || '').trim().toLowerCase();
     if (username === 'dm1') return true;
+    if (hasSheetsToken_(user, 'unbilled_upload')) return true;
     return flagAuthoYes_(
         user['unbilled-upload-autho'] != null ? user['unbilled-upload-autho'] : user.unbilled_upload_autho
     );
@@ -5566,6 +5574,7 @@ function canPostLiveSheets_(user) {
     const role = String(user.role || user.Role || '').trim().toLowerCase();
     const uname = String(user.Username || user.username || '').trim().toLowerCase();
     if (role === 'admin' || uname === 'dm1') return true;
+    if (hasSheetsToken_(user, 'live_sheets')) return true;
     return flagAuthoYes_(user['live-sheets-autho'] != null ? user['live-sheets-autho'] : user.live_sheets_autho);
 }
 
