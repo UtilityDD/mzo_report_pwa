@@ -12,9 +12,10 @@
    - **Vercel Hobby (Free):** Serves **only the lightweight static PWA shell** (HTML/JS/CSS/icons) at `https://mzo-reports.vercel.app` (`< 2 GB / 100 GB` monthly limit). Zero URL disruption for daily active users.
    - **Oracle VM (`130.210.43.11`, existing 1 GB `VM.Standard.E2.1.Micro`):** Serves **100% of data snapshots, PocketBase transactional DB, uploads, auth, and consumer-wise follow-ups** via Caddy (`< 1%` of 10 TB/month Always Free egress).
    - **Origin-independent design:** Keep URLs configurable so switching the static shell to Oracle VM + Cloudflare Free + custom domain (Option A) later is a 10-minute DNS change.
-2. **Existing 1 GB Micro VM Constraint:**
+2. **Existing 1 GB Micro VM Constraint & Service Isolation:**
    - Do **not** assume a second VM or Ampere A1 VM (other OCI VMs are used for separate purposes).
-   - Reclaim RAM & disk on `130.210.43.11` first: merge `stock_allotment_vm.js` into `server.js` (saves ~48 MB RAM), keep PocketBase transactional-only (saves ~80 MB RAM + ~650 MB disk), and store only pre-gzipped `.csv.gz` per-zone snapshots (cuts snapshot disk by ~80%).
+   - **Important isolation rule (verified 2026-12-16):** `mzo-reports.service` (`:3000`, `130.210.43.11.sslip.io`) is auto-deployed from a **separate repo (`Karma-path/Disha`)** via `mzo-deploy.timer`. Do **not** merge into `:3000` or touch `Karma-path/Disha`.
+   - **`stock-allotment-vm.service` (`:3817`, `stock-vm.130.210.43.11.sslip.io`)** is the dedicated, isolated, lightweight (~45 MB RSS, zero-Express pure Node) Option B VM backend for `mzo-reports.vercel.app`. Grow all Option B VM endpoints (`/api/stock-vm/*`, `/api/login-vm/*`, `/api/followups/*`, `/api/upload-vm/*`) inside this single `:3817` process, and serve `/data-zones/*` `.csv.gz` snapshots directly through Caddy.
 3. **Retrofitable Multi-Zone Structure (Zone 2+ added later):**
    - Maintain a clean, config-driven hierarchy (`config/zones.json`) and per-zone storage (`/opt/mzo/data/zones/<zone_id>/`) right now with `malda` as the first zone.
    - Zone 2 (same Zone → Region → Division → CCC hierarchy) will be added later purely via config + data + users, with zero code rewrite.
@@ -50,8 +51,8 @@
 - [x] Refactor `mzo_scope.js` to load hierarchy from `config/zones.json` (with Malda fallback) and expose `getZoneId()`, `getZoneLabel()`, `listZones()`, `zoneOfCode()`, `loadZones()`, `setActiveZone()`.
 - [ ] Remove hardcoded `"Malda Zone"` labels across the 19 HTML files and `mzo_standing.js`.
 - [ ] Modularize `server.js` into `server/routes/*` (`auth`, `admin`, `stock`, `uploads`, `hub`, `news`, `followups`).
-- [x] Mount `/api/stock-vm/allotments`, `/api/stock-vm/snapshot`, and `/api/login-vm/*` inside `server.js` (`:3000`, enabled via `MZO_ENABLE_VM_BRIDGE=1`).
-- [ ] On Oracle VM: enable `MZO_ENABLE_VM_BRIDGE=1` on `mzo-reports.service`, verify `:3000`, reload Caddy (`3817` → `3000`), and stop/disable `stock-allotment-vm.service` (**saves ~48 MB RAM**).
+- [x] Export `handleApi` in `vm/stock_allotment_vm.js` and mount optional in-process bridge in `server.js` (`MZO_ENABLE_VM_BRIDGE=1`).
+- [x] Verified VM service isolation: `mzo-reports.service` (`:3000`) belongs to `Karma-path/Disha` — keep `stock-allotment-vm.service` (`:3817`, `stock-vm.130.210.43.11.sslip.io`) as the single dedicated Option B VM backend for `mzo-reports.vercel.app` (no second Node process added).
 - [ ] Migrate remaining Supabase tables (`portal_users`, `activity_logs`, `mzo_power_substations`, `mzo_power_corrections`, `important_unbilled_months`) fully to PocketBase.
 
 ### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine
