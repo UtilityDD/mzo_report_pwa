@@ -63,7 +63,7 @@
 - [ ] Move direct Google Sheet fetches in active report pages onto DataHub.
 
 ### Phase 3 — Unified Consumer Follow-Ups & Frontend Consolidation
-- [ ] Create unified `consumer_followups` collection in PocketBase + `/api/followups` authenticated, zone-scoped API.
+- [x] Create unified `consumer_followups` collection auto-bootstrap in PocketBase (`vm/followups_vm.js`, mounted in `:3817` under `/api/followups-vm/*`, tested by `scripts/test_followups_vm.js`) + authenticated, zone-scoped `/api/followups` routes in `server.js`.
 - [ ] Export existing follow-ups from Pending NSC, DD Visit, and Upcoming DD Google Sheets into `consumer_followups`; verify counts; switch `nsc.html`, `dd/dd_visit.html`, and `dd/upcomingDD.html` off Apps Script.
 - [ ] Archive legacy/duplicate HTML files (`1.0`, `1.1`, unused backups) out of active navigation/precache.
 - [ ] Standardize active report pages on `data-mzo-ui`, `mzo_scope.js`, `mzo_data_hub.js`, and shared table/CSV download helper.

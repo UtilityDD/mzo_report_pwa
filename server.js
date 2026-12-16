@@ -5504,6 +5504,62 @@ app.get('/api/nsc/followup-meta', (req, res) => {
     });
 });
 
+// Unified Phase 3 authenticated, zone-scoped Consumer Follow-Ups API (Oracle VM PocketBase)
+function userZoneId_(user) {
+    const raw = String((user && (user.zone_id || user.ZoneId || user.Zone)) || '').trim().toLowerCase();
+    if (raw && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(raw)) return raw;
+    return 'malda';
+}
+
+app.get('/api/followups', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Follow-ups VM bridge is not configured.' });
+    }
+    try {
+        const qs = new URLSearchParams({ zone: userZoneId_(req.user) });
+        if (req.query.module) qs.set('module', String(req.query.module));
+        if (req.query.officeCode) qs.set('officeCode', String(req.query.officeCode));
+        if (req.query.consumerId) qs.set('consumerId', String(req.query.consumerId));
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/followups-vm/list?' + qs.toString(), {
+            headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : 502).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Follow-ups VM bridge unavailable.', detail: err.message });
+    }
+});
+
+app.post('/api/followups', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Follow-ups VM bridge is not configured.' });
+    }
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const payload = {
+            ...body,
+            zoneId: userZoneId_(req.user),
+            updatedBy: req.user.Username || req.user.username || 'user'
+        };
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/followups-vm/upsert', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify(payload)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 ? 400 : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Follow-ups VM bridge unavailable.', detail: err.message });
+    }
+});
+
 app.get('/api/hub/versions', async (req, res) => {
     if (!req.user) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
