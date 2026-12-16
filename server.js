@@ -5326,6 +5326,7 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     return res.json({
         status: 'success',
         canSync,
+        canUpload: canSync,
         isAdmin: isPortalAdmin_(user),
         version: meta ? meta.version : null,
         reportDate: meta ? meta.reportDate : null,
@@ -5336,6 +5337,63 @@ app.get('/api/pending-mc/meta', async (req, res) => {
 });
 
 let isPendingMcSyncing_ = false;
+
+app.post('/api/pending-mc/publish-vm', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canSyncPendingMc_(user)) {
+        return res.status(403).json({ status: 'error', message: 'Forbidden: Pending MC upload permission required.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    const csv = String((req.body && req.body.csv) || '').trim();
+    const reportDate = String((req.body && req.body.reportDate) || '').trim();
+    if (!csv) return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
+    if (csv.length > 16 * 1024 * 1024) {
+        return res.status(413).json({ status: 'error', message: 'Pending MC CSV exceeds 16 MB limit.' });
+    }
+    const header = csv.split(/\r?\n/)[0].toUpperCase();
+    if (!header.includes('APPL_NO') || !header.includes('CON_ID')) {
+        return res.status(400).json({ status: 'error', message: 'CSV must include APPL_NO and CON_ID headers.' });
+    }
+    try {
+        const qs = new URLSearchParams({ dataset: 'pending_mc', reportDate, replaceScope: 'zone' });
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: csv,
+            redirect: 'follow'
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: data.error || ('VM ingest failed (HTTP ' + vmRes.status + ')') });
+        }
+        const zInfo = data.zones && (data.zones[userZoneId_(req.user)] || Object.values(data.zones)[0]);
+        await logActivity({
+            username: req.user.Username || req.user.username || 'user',
+            name: req.user.Name || req.user.name || 'User',
+            type: 'admin_action',
+            target: 'pending_mc',
+            details: `Published Pending MC directly to Oracle VM (${zInfo ? zInfo.rowsTotal : data.totalInputRows} rows, date ${reportDate || 'n/a'})`
+        }).catch(() => {});
+        return res.json({
+            status: 'success',
+            source: 'oracle_vm',
+            detectedScope: data.detectedScope,
+            rowsRead: data.totalInputRows,
+            rowsTotal: zInfo ? zInfo.rowsTotal : data.totalInputRows,
+            version: zInfo ? zInfo.version : ('z:' + Date.now()),
+            zones: data.zones
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Oracle VM bridge unavailable.', detail: err.message });
+    }
+});
 
 app.post('/api/pending-mc/sync', async (req, res) => {
     if (!req.user) {
@@ -5440,6 +5498,7 @@ app.get('/api/load-extension/meta', async (req, res) => {
     return res.json({
         status: 'success',
         canSync,
+        canUpload: canSync,
         isAdmin: isPortalAdmin_(user),
         version: meta ? meta.version : null,
         reportDate: meta ? meta.reportDate : null,
