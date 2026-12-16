@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { parseCsvLine } = require('../vm/zone_snapshot_engine');
+const { fetchSmart } = require('./lib_http_proxy');
 
 function loadEnvFile(filePath) {
   const out = {};
@@ -104,7 +105,7 @@ async function run() {
   const BATCH = 100;
   for (let i = 0; i < items.length; i += BATCH) {
     const chunk = items.slice(i, i + BATCH);
-    const res = await fetch(vmUrl + '/api/followups-vm/bulk', {
+    const res = await fetchSmart(vmUrl + '/api/followups-vm/bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': secret },
       body: JSON.stringify({ zoneId: args.zone, module: args.module, items: chunk })

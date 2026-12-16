@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { fetchSmart, detectProxyUrl } = require('./lib_http_proxy');
 
 const DATASETS = [
   { slug: 'unbilled', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQw4ZHZXq2QUdLR4U0Khh7JEa99IeRzFBbrHWu-EhImdNM3nCtJZo6uwqItxqtwjeegXRC7IOV3a_dF/pub?output=csv' },
@@ -75,6 +76,8 @@ async function run() {
     process.exit(1);
   }
 
+  const proxy = detectProxyUrl();
+  if (proxy) console.log(`Using proxy: ${proxy}`);
   const endpoint = args.preview ? '/api/zones-vm/preview' : '/api/zones-vm/ingest';
   let okCount = 0;
   let failCount = 0;
@@ -82,14 +85,14 @@ async function run() {
   for (const ds of list) {
     process.stdout.write(`[${ds.slug}] fetching sheet... `);
     try {
-      const sheetRes = await fetch(ds.url, { redirect: 'follow' });
+      const sheetRes = await fetchSmart(ds.url, { redirect: 'follow' });
       if (!sheetRes.ok) throw new Error('Sheet HTTP ' + sheetRes.status);
       const csv = await sheetRes.text();
       if (!csv || !csv.trim()) throw new Error('Empty CSV');
 
       const qs = new URLSearchParams({ dataset: ds.slug });
       if (args.replaceScope) qs.set('replaceScope', args.replaceScope);
-      const vmRes = await fetch(vmUrl + endpoint + '?' + qs.toString(), {
+      const vmRes = await fetchSmart(vmUrl + endpoint + '?' + qs.toString(), {
         method: 'POST',
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
