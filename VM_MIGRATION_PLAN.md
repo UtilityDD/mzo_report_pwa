@@ -67,7 +67,7 @@
 - [ ] Export existing follow-ups from Pending NSC, DD Visit, and Upcoming DD Google Sheets into `consumer_followups`; verify counts; switch `nsc.html`, `dd/dd_visit.html`, and `dd/upcomingDD.html` off Apps Script.
 - [ ] Archive legacy/duplicate HTML files (`1.0`, `1.1`, unused backups) out of active navigation/precache.
 - [ ] Standardize active report pages on `data-mzo-ui`, `mzo_scope.js`, `mzo_data_hub.js`, and shared table/CSV download helper.
-- [ ] Upgrade `upload.html` to show detected Zone/Division/CCC scope preview before publishing.
+- [x] Upgrade `upload.html` to show detected Zone/Division/CCC scope preview before publishing.
 
 ### Phase 4 — Final Verification & Retirement of Legacy Services
 - [ ] Verify 14 days of clean daily operation on Option B (Vercel static shell + Oracle VM backend/data).

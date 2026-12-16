@@ -182,6 +182,7 @@
 
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
+  <script src="/mzo_scope.js?v=3"></script>
   <script src="/lib/mzo_upload_detect.js?v=3"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
@@ -308,6 +309,68 @@
         processQueue();
       }
 
+      function detectFileScope(buf, det) {
+        if (!det || !det.sheetName || det.headerRow == null || !window.MzoScope) return null;
+        try {
+          const wb = XLSX.read(buf, { type: 'array' });
+          const ws = wb.Sheets[det.sheetName];
+          if (!ws) return null;
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+          const hdr = (rows[det.headerRow] || []).map((h) => String(h || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+          const findCol = (names) => { for (const n of names) { const idx = hdr.indexOf(n); if (idx >= 0) return idx; } return -1; };
+          const iCode = findCol(['CCC_CODE', 'SUPP_OFF_CODE', 'OFFICE_CODE', 'OFFICE_ID', 'COST_CENTER', 'CC_CODE']);
+          const iDiv = findCol(['DIVISION', 'DIV_NAME', 'DIV']);
+          const iCcc = findCol(['CCC', 'CCC_NAME', 'SUPP_OFF', 'OFFICE_NAME']);
+          if (iCode < 0 && iDiv < 0 && iCcc < 0) return null;
+
+          const zones = new Set();
+          const divs = new Set();
+          const cccs = new Set();
+          const maxScan = Math.min(rows.length, det.headerRow + 1 + 25000);
+          for (let r = det.headerRow + 1; r < maxScan; r++) {
+            const row = rows[r];
+            if (!row) continue;
+            let mapped = false;
+            if (iCode >= 0) {
+              const code = String(row[iCode] || '').replace(/\D+/g, '');
+              if (code.length >= 2) {
+                const zId = typeof MzoScope.zoneOfCode === 'function' ? MzoScope.zoneOfCode(code) : '';
+                if (zId) zones.add(zId);
+                const p = typeof MzoScope.parentOfCcc === 'function' ? MzoScope.parentOfCcc(code) : null;
+                if (p) {
+                  if (p.division) divs.add(p.division);
+                  if (p.ccc) cccs.add(p.ccc);
+                  mapped = true;
+                }
+              }
+            }
+            if (!mapped && iCcc >= 0) {
+              const cn = String(row[iCcc] || '').trim();
+              if (cn) cccs.add(cn);
+            }
+            if (!mapped && iDiv >= 0) {
+              const dn = String(row[iDiv] || '').trim();
+              if (dn) divs.add(dn);
+            }
+          }
+          if (!zones.size && !divs.size && !cccs.size) return null;
+          const zoneLabels = Array.from(zones).map((z) => (typeof MzoScope.getZoneLabel === 'function' ? MzoScope.getZoneLabel(z) : z));
+          const divList = Array.from(divs).sort();
+          const cccList = Array.from(cccs).sort();
+          const kind = zones.size > 1
+            ? 'Multi-Zone'
+            : (divList.length >= 7 ? 'Full Zone' : (cccList.length > 0 && cccList.length <= 6 && divList.length <= 2 ? 'CCC-wise' : (divList.length > 0 ? 'Division-wise' : 'Zone')));
+          const preview = (arr, limit) => arr.length <= limit ? arr.join(', ') : arr.slice(0, limit).join(', ') + ' +' + (arr.length - limit) + ' more';
+          const parts = [kind];
+          if (zoneLabels.length) parts.push(zoneLabels.join(', '));
+          if (divList.length) parts.push(divList.length + ' Div (' + preview(divList, 3) + ')');
+          if (cccList.length) parts.push(cccList.length + ' CCC (' + preview(cccList, 4) + ')');
+          return parts.join(' · ');
+        } catch (e) {
+          return null;
+        }
+      }
+
       let processing = false;
       async function processQueue() {
         if (processing) return;
@@ -325,6 +388,7 @@
               if (it.det.source) {
                 const prev = localStorage.getItem(LAST_ROWS_PREFIX + it.det.source);
                 it.warn = D.rowDropWarning(it.det.rows, prev);
+                it.scopePreview = detectFileScope(buf, it.det);
               }
               it.status = it.det.status;
             } catch (e) {
@@ -368,6 +432,7 @@
           if (src) {
             facts += '<li><strong>' + esc(src.label) + '</strong></li>';
             facts += '<li>Sheet "' + esc(det.sheetName) + '" · header on row ' + (det.headerRow + 1) + ' · ' + fmtInt(det.rows) + (det.rows === 1 ? ' data row' : ' data rows') + '</li>';
+            if (it.scopePreview) facts += '<li style="color:var(--brand);font-weight:600;">Detected scope: ' + esc(it.scopePreview) + '</li>';
           }
           facts += '<li>' + esc(fmtSize(it.file.size)) + (it.fromFolder ? ' · from folder' : '') + '</li>';
           if (it.seen) facts += '<li>Sent to the uploader on ' + esc(new Date(it.seen.at).toLocaleString('en-GB')) + '</li>';
