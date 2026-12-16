@@ -4958,6 +4958,56 @@
     }
     body.light-theme .ds-modal-tab { border-color: #cbd5e1; color: #334155; }
     body.light-theme .ds-modal-tab.is-active { background: #4f46e5; border-color: #4f46e5; color: #ffffff; }
+    .ds-modal-back {
+      display: none; align-items: center; gap: 6px;
+      min-height: 32px; padding: 3px 10px; margin-bottom: 6px; border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.32); background: rgba(148, 163, 184, 0.12);
+      color: inherit; font: 600 12px 'Inter', 'Segoe UI', Roboto, sans-serif; cursor: pointer;
+    }
+    .ds-modal-back:hover { border-color: #818cf8; color: #c7d2fe; }
+    body.light-theme .ds-modal-back { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+    body.light-theme .ds-modal-back:hover { border-color: #4f46e5; color: #4338ca; }
+    .ds-modal-table tbody tr.is-clickable { cursor: pointer; }
+    .ds-modal-table tbody tr.is-clickable:hover td { background: rgba(99, 102, 241, 0.14); }
+    body.light-theme .ds-modal-table tbody tr.is-clickable:hover td { background: #eef2ff; }
+    .ds-detail-wrap { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .ds-detail-hero {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(129, 140, 248, 0.3);
+    }
+    body.light-theme .ds-detail-hero { background: #eef2ff; border-color: #c7d2fe; }
+    .ds-detail-hero-title { margin: 0; font-size: 15px; font-weight: 700; }
+    .ds-detail-hero-sub { margin: 2px 0 0; font-size: 12px; color: #94a3b8; }
+    body.light-theme .ds-detail-hero-sub { color: #475569; }
+    .ds-detail-badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: rgba(99, 102, 241, 0.24); color: #e0e7ff; white-space: nowrap;
+    }
+    body.light-theme .ds-detail-badge { background: #4f46e5; color: #ffffff; }
+    .ds-detail-sec {
+      border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 10px; padding: 12px 14px;
+      background: rgba(15, 23, 42, 0.32);
+    }
+    body.light-theme .ds-detail-sec { background: #ffffff; border-color: #e2e8f0; }
+    .ds-detail-sec h4 {
+      margin: 0 0 10px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+      text-transform: uppercase; color: #94a3b8;
+    }
+    body.light-theme .ds-detail-sec h4 { color: #64748b; }
+    .ds-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+    @media (max-width: 600px) { .ds-detail-grid { grid-template-columns: 1fr; } }
+    .ds-detail-k { font-size: 11px; color: #94a3b8; margin-bottom: 2px; }
+    body.light-theme .ds-detail-k { color: #64748b; }
+    .ds-detail-v { font-size: 13px; font-weight: 600; word-break: break-word; }
+    .ds-detail-v a { color: #818cf8; text-decoration: none; }
+    body.light-theme .ds-detail-v a { color: #4f46e5; }
+    .ds-detail-note {
+      padding: 12px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-word;
+      background: rgba(148, 163, 184, 0.1); border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    body.light-theme .ds-detail-note { background: #f8fafc; border-color: #e2e8f0; }
     @media (max-width: 640px) {
       .ds-modal { max-height: 92vh; }
       .ds-modal-head { flex-wrap: wrap; }
@@ -9281,9 +9331,12 @@
 
         var head = el('div', 'ds-modal-head');
         var headLeft = el('div');
+        var backBtn = el('button', 'ds-modal-back', '← Back to list');
+        backBtn.type = 'button';
         var title = el('h3', 'ds-modal-title');
         title.id = 'dsModalTitle';
         var sub = el('p', 'ds-modal-sub');
+        headLeft.appendChild(backBtn);
         headLeft.appendChild(title);
         headLeft.appendChild(sub);
         var actions = el('div', 'ds-modal-actions');
@@ -9335,7 +9388,7 @@
         overlay.appendChild(box);
         document.body.appendChild(overlay);
 
-        var state = { columns: [], allRows: [], filtered: [], page: 1, pageUrl: '', pageTitle: '', exportName: '', tabs: null, activeTab: 0, baseExportName: '', asOn: '' };
+        var state = { columns: [], allRows: [], allDetails: [], filtered: [], filteredIdx: [], page: 1, pageUrl: '', pageTitle: '', exportName: '', tabs: null, activeTab: 0, baseExportName: '', asOn: '', stack: [] };
 
         function csvCell(v) {
           var s = v == null ? '' : String(v);
@@ -9365,6 +9418,118 @@
           setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
         }
 
+        function renderCardDetail(detail) {
+          body.textContent = '';
+          foot.style.display = 'none';
+          tools.style.display = 'none';
+          tabsBar.style.display = 'none';
+          backBtn.style.display = 'inline-flex';
+          title.textContent = detail.title || 'Details';
+          sub.textContent = detail.subtitle || '';
+
+          var wrap = el('div', 'ds-detail-wrap');
+          var hero = el('div', 'ds-detail-hero');
+          var hLeft = el('div');
+          hLeft.appendChild(el('h4', 'ds-detail-hero-title', detail.title || 'Details'));
+          if (detail.subtitle) hLeft.appendChild(el('p', 'ds-detail-hero-sub', detail.subtitle));
+          hero.appendChild(hLeft);
+          if (detail.badge) hero.appendChild(el('span', 'ds-detail-badge', detail.badge));
+          wrap.appendChild(hero);
+
+          (detail.sections || []).forEach(function (sec) {
+            if (!sec.fields || !sec.fields.length) return;
+            var boxSec = el('div', 'ds-detail-sec');
+            boxSec.appendChild(el('h4', '', sec.heading));
+            var grid = el('div', 'ds-detail-grid');
+            sec.fields.forEach(function (pair) {
+              var cell = el('div');
+              cell.appendChild(el('div', 'ds-detail-k', pair[0]));
+              var valDiv = el('div', 'ds-detail-v');
+              var vStr = String(pair[1]);
+              if (/phone|mobile/i.test(pair[0]) && /\d{7,}/.test(vStr)) {
+                var a = el('a', '', vStr);
+                a.href = 'tel:' + vStr.replace(/[^\d+]/g, '');
+                valDiv.appendChild(a);
+              } else {
+                valDiv.textContent = vStr;
+              }
+              cell.appendChild(valDiv);
+              grid.appendChild(cell);
+            });
+            boxSec.appendChild(grid);
+            wrap.appendChild(boxSec);
+          });
+
+          if (detail.note) {
+            wrap.appendChild(el('div', 'ds-detail-note', detail.note));
+          }
+          body.appendChild(wrap);
+          body.scrollTop = 0;
+        }
+
+        function drillInto(detail) {
+          if (!detail) return;
+          state.stack.push({
+            title: title.textContent,
+            sub: sub.textContent,
+            columns: state.columns,
+            allRows: state.allRows,
+            allDetails: state.allDetails,
+            filtered: state.filtered,
+            filteredIdx: state.filteredIdx,
+            page: state.page,
+            exportName: state.exportName,
+            searchVal: search.value,
+            tabsVisible: tabsBar.style.display,
+            noteText: note.textContent,
+            noteVisible: note.style.display
+          });
+          if (detail.type === 'card') {
+            renderCardDetail(detail);
+            return;
+          }
+          if (detail.type === 'table') {
+            backBtn.style.display = 'inline-flex';
+            tabsBar.style.display = 'none';
+            title.textContent = detail.title || 'Details';
+            sub.textContent = detail.subtitle || '';
+            note.textContent = detail.note || '';
+            note.style.display = detail.note ? 'block' : 'none';
+            search.value = '';
+            state.columns = detail.columns || [];
+            state.allRows = detail.rows || [];
+            state.allDetails = detail.details || [];
+            state.filtered = state.allRows;
+            state.filteredIdx = state.allRows.map(function (_, i) { return i; });
+            state.page = 1;
+            state.exportName = (state.baseExportName || 'details') + '_' + (detail.title || 'sub');
+            tools.style.display = state.allRows.length ? 'flex' : 'none';
+            renderPage();
+          }
+        }
+
+        function popDrill() {
+          var prev = state.stack.pop();
+          if (!prev) return false;
+          title.textContent = prev.title;
+          sub.textContent = prev.sub;
+          state.columns = prev.columns;
+          state.allRows = prev.allRows;
+          state.allDetails = prev.allDetails;
+          state.filtered = prev.filtered;
+          state.filteredIdx = prev.filteredIdx;
+          state.page = prev.page;
+          state.exportName = prev.exportName;
+          search.value = prev.searchVal || '';
+          tabsBar.style.display = prev.tabsVisible || 'none';
+          note.textContent = prev.noteText || '';
+          note.style.display = prev.noteVisible || 'none';
+          tools.style.display = state.allRows.length ? 'flex' : 'none';
+          backBtn.style.display = state.stack.length ? 'inline-flex' : 'none';
+          renderPage();
+          return true;
+        }
+
         function renderPage() {
           body.textContent = '';
           var rows = state.filtered;
@@ -9391,8 +9556,14 @@
           table.appendChild(thead);
 
           var tbody = el('tbody');
-          slice.forEach(function (cells) {
-            var tr = el('tr');
+          slice.forEach(function (cells, sliceIdx) {
+            var origIdx = state.filteredIdx ? state.filteredIdx[start + sliceIdx] : (start + sliceIdx);
+            var rowDetail = state.allDetails && state.allDetails[origIdx];
+            var tr = el('tr', rowDetail ? 'is-clickable' : '');
+            if (rowDetail) {
+              tr.title = rowDetail.type === 'table' ? 'Click to view breakdown' : 'Click to view full details';
+              tr.addEventListener('click', function () { drillInto(rowDetail); });
+            }
             cells.forEach(function (val, idx) {
               var col = state.columns[idx] || {};
               tr.appendChild(el('td', col.align === 'right' ? 'is-num' : '', val == null ? '—' : String(val)));
@@ -9421,6 +9592,7 @@
           if (r && r.isConnected && typeof r.focus === 'function') r.focus();
         }
 
+        backBtn.addEventListener('click', popDrill);
         closeBtn.addEventListener('click', close);
         overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
         openBtn.addEventListener('click', function () {
@@ -9433,20 +9605,31 @@
         csvBtn.addEventListener('click', downloadCsv);
         search.addEventListener('input', function () {
           var q = search.value.trim().toLowerCase();
-          state.filtered = q ? state.allRows.filter(function (cells) {
-            return cells.some(function (v) { return String(v || '').toLowerCase().indexOf(q) >= 0; });
-          }) : state.allRows;
+          if (!q) {
+            state.filtered = state.allRows;
+            state.filteredIdx = state.allRows.map(function (_, i) { return i; });
+          } else {
+            var outR = [], outI = [];
+            state.allRows.forEach(function (cells, i) {
+              if (cells.some(function (v) { return String(v || '').toLowerCase().indexOf(q) >= 0; })) {
+                outR.push(cells);
+                outI.push(i);
+              }
+            });
+            state.filtered = outR;
+            state.filteredIdx = outI;
+          }
           state.page = 1;
           renderPage();
         });
         document.addEventListener('keydown', function (e) {
           if (e.key === 'Escape' && overlay.classList.contains('is-open')) {
             e.preventDefault();
-            close();
+            if (!popDrill()) close();
           }
         });
 
-        dsModal = { overlay: overlay, title: title, sub: sub, tabsBar: tabsBar, openBtn: openBtn, csvBtn: csvBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
+        dsModal = { overlay: overlay, backBtn: backBtn, title: title, sub: sub, tabsBar: tabsBar, openBtn: openBtn, csvBtn: csvBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
         return dsModal;
       }
 
@@ -9465,6 +9648,8 @@
         m.state.asOn = c.asOn || '';
         m.state.tabs = null;
         m.state.activeTab = 0;
+        m.state.stack = [];
+        m.backBtn.style.display = 'none';
         m.tabsBar.textContent = '';
         m.tabsBar.style.display = 'none';
         m.search.value = '';
@@ -9497,10 +9682,22 @@
           if (!tab) return;
           m.state.activeTab = idx;
           m.state.allRows = tab.rows;
+          m.state.allDetails = tab.details || [];
           var q = m.search.value.trim().toLowerCase();
-          m.state.filtered = q ? tab.rows.filter(function (cells) {
-            return cells.some(function (v) { return String(v || '').toLowerCase().indexOf(q) >= 0; });
-          }) : tab.rows;
+          if (!q) {
+            m.state.filtered = tab.rows;
+            m.state.filteredIdx = tab.rows.map(function (_, i) { return i; });
+          } else {
+            var outR = [], outI = [];
+            tab.rows.forEach(function (cells, i) {
+              if (cells.some(function (v) { return String(v || '').toLowerCase().indexOf(q) >= 0; })) {
+                outR.push(cells);
+                outI.push(i);
+              }
+            });
+            m.state.filtered = outR;
+            m.state.filteredIdx = outI;
+          }
           m.state.page = 1;
           m.state.exportName = m.state.baseExportName + '_' + tab.key;
           var p2 = [tab.label + ': ' + tab.totalCount.toLocaleString('en-IN') + countUnit];
@@ -9539,7 +9736,9 @@
           m.sub.textContent = parts.join(' · ');
           m.tools.style.display = data.rows.length ? 'flex' : 'none';
           m.state.allRows = data.rows;
+          m.state.allDetails = data.details || [];
           m.state.filtered = data.rows;
+          m.state.filteredIdx = data.rows.map(function (_, i) { return i; });
           m.state.page = 1;
           m.renderPage();
         }
