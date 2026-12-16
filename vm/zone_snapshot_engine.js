@@ -177,7 +177,7 @@ function buildHeaderIndex(headerFields) {
     divCodeIdx: find(['DIV_CODE', 'DIVISION_CODE']),
     cccIdx: find(['CCC', 'CCC_NAME', 'SUPP_OFF', 'OFFICE_NAME', 'CUSTOMER_CARE_CENTER', 'CUSTOMER_CARE_CENTRE']),
     divIdx: find(['DIVISION', 'DIV_NAME', 'DIV']),
-    regIdx: find(['REGION', 'REG_NAME', 'CIRCLE']),
+    regIdx: find(['REGION', 'REG_NAME', 'CIRCLE', 'DISTRICT']),
     zoneIdx: find(['ZONE', 'ZONE_ID', 'ZONE_NAME'])
   };
 }
@@ -407,7 +407,24 @@ async function analyzeCsv(csvInput, options) {
   const hIdx = buildHeaderIndex(headerFields);
 
   const byZone = new Map();
+  const unmappedLines = [];
   let unmappedRows = 0;
+
+  function ensureZoneBucket(zoneId) {
+    let z = byZone.get(zoneId);
+    if (!z) {
+      z = {
+        zoneId,
+        rows: [],
+        divisions: new Set(),
+        cccs: new Set(),
+        cccNames: new Set(),
+        cccsByDiv: new Map()
+      };
+      byZone.set(zoneId, z);
+    }
+    return z;
+  }
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
@@ -415,20 +432,10 @@ async function analyzeCsv(csvInput, options) {
     const cls = classifyRow(fields, hIdx, reg);
     if (!cls.mapped || !cls.zoneId) {
       unmappedRows++;
+      unmappedLines.push(line);
       continue;
     }
-    let z = byZone.get(cls.zoneId);
-    if (!z) {
-      z = {
-        zoneId: cls.zoneId,
-        rows: [],
-        divisions: new Set(),
-        cccs: new Set(),
-        cccNames: new Set(),
-        cccsByDiv: new Map()
-      };
-      byZone.set(cls.zoneId, z);
-    }
+    const z = ensureZoneBucket(cls.zoneId);
     z.rows.push(line);
     if (cls.division) {
       z.divisions.add(cls.division);
@@ -437,6 +444,18 @@ async function analyzeCsv(csvInput, options) {
     }
     if (cls.cccCode) z.cccs.add(cls.cccCode);
     if (cls.cccName) z.cccNames.add(normText(cls.cccName));
+  }
+
+  // When a full-zone ingest (or single-zone mirror with preserveUnmapped) has summary/alias rows
+  // (e.g. "South Malda Div Total", "H.C. PUR", "Malda Zone"), preserve them in that zone so zero rows are lost.
+  const preserveUnmapped = opts.preserveUnmapped === true || String(opts.replaceScope || '').toLowerCase() === 'zone';
+  if (preserveUnmapped && unmappedLines.length > 0 && byZone.size <= 1) {
+    const targetZone = byZone.size === 1
+      ? Array.from(byZone.keys())[0]
+      : String(opts.defaultZone || reg.defaultZone || 'malda').toLowerCase();
+    const z = ensureZoneBucket(targetZone);
+    for (let i = 0; i < unmappedLines.length; i++) z.rows.push(unmappedLines[i]);
+    unmappedRows = 0;
   }
 
   if (byZone.size === 0) {

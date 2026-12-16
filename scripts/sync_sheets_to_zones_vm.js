@@ -90,8 +90,7 @@ async function run() {
       const csv = await sheetRes.text();
       if (!csv || !csv.trim()) throw new Error('Empty CSV');
 
-      const qs = new URLSearchParams({ dataset: ds.slug });
-      if (args.replaceScope) qs.set('replaceScope', args.replaceScope);
+      const qs = new URLSearchParams({ dataset: ds.slug, replaceScope: args.replaceScope || 'zone' });
       const vmRes = await fetchSmart(vmUrl + endpoint + '?' + qs.toString(), {
         method: 'POST',
         headers: {
