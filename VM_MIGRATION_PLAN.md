@@ -56,9 +56,9 @@
 - [ ] Migrate remaining Supabase tables (`portal_users`, `activity_logs`, `mzo_power_substations`, `mzo_power_corrections`, `important_unbilled_months`) fully to PocketBase.
 
 ### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine
-- [ ] Upgrade `mzo-sync` + upload endpoints to stream-parse CSV/Excel, map rows via `config/zones.json`, auto-detect scope (multi-zone / zone / division / CCC), and perform scoped merge into `/opt/mzo/data/zones/<zone_id>/<dataset>.csv.gz` + atomic `manifest.json`.
-- [ ] Stop duplicating uncompressed `.rows.json` snapshots and stop mirroring giant read-only CSVs into PocketBase (**reclaims ~80 MB RAM + ~900 MB disk**).
-- [ ] Configure Caddy to serve `/data-zones/*` directly with `ETag`, `Cache-Control`, and CORS for `https://mzo-reports.vercel.app`.
+- [x] Build streaming Scoped Merge Engine (`vm/zone_snapshot_engine.js`, tested by `scripts/test_zone_snapshot_engine.js`) mounted in `vm/stock_allotment_vm.js` (`/api/zones-vm/ingest`, `/api/zones-vm/preview`, `/api/zones-vm/manifest`) to map rows via `config/zones.json`, auto-detect scope (multi-zone / zone / division / CCC), and write atomic `/opt/mzo/data/zones/<zone_id>/<dataset>.csv.gz` + `manifest.json` without `.rows.json` duplication.
+- [ ] Deploy updated `vm/` + `vm/stock-allotment-vm.caddy` (`/api/zones-vm/*` + `/data-zones/*` static `.csv.gz` with `ETag`, `Cache-Control`, CORS) on Oracle VM `130.210.43.11` and retire old uncompressed `.rows.json` snapshots (**reclaims ~80 MB RAM + ~900 MB disk**).
+- [ ] Wire `mzo-sync` + upload endpoints to dual-publish into `/api/zones-vm/ingest`.
 - [ ] Update `mzo_data_hub.js` to fetch zone-scoped `.csv.gz` snapshots from VM Caddy (keeping Google Sheets fallback during 14-day dual-run, then removing).
 - [ ] Move direct Google Sheet fetches in active report pages onto DataHub.
 

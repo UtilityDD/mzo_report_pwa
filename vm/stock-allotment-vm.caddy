@@ -5,3 +5,22 @@ handle /api/stock-vm/* {
 handle /api/login-vm/* {
 	reverse_proxy 127.0.0.1:3817
 }
+
+handle /api/zones-vm/* {
+	reverse_proxy 127.0.0.1:3817
+}
+
+# Pre-gzipped per-zone CSV snapshots + atomic manifest.json served directly by Caddy
+handle_path /data-zones/* {
+	root * /opt/mzo/data/zones
+	header Access-Control-Allow-Origin "https://mzo-reports.vercel.app"
+	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+	header Access-Control-Allow-Headers "If-None-Match, Range"
+	header Cache-Control "public, max-age=60, must-revalidate"
+	@gzipped path *.csv.gz
+	header @gzipped Content-Type "text/csv; charset=utf-8"
+	header @gzipped Content-Encoding "gzip"
+	@preflight method OPTIONS
+	respond @preflight 204
+	file_server
+}
