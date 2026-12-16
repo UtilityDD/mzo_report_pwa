@@ -1665,7 +1665,7 @@
       }
     }
 
-    // Background Apps Script Endpoint Sync
+    // Background Apps Script Endpoint Sync + Phase 3 non-blocking dual-write to Oracle VM (/api/followups)
     async function syncRecordInBackground(record) {
       try {
         await fetch(SYNC_ENDPOINT, {
@@ -1677,6 +1677,26 @@
       } catch (e) {
         console.warn('Background sync deferred', e);
       }
+      try {
+        const latest = record && Array.isArray(record.visits) && record.visits.length ? record.visits[record.visits.length - 1] : null;
+        if (record && record.conId) {
+          fetch('/api/followups', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              module: 'dd_visit',
+              consumerId: String(record.conId),
+              officeCode: String(record.cccCode || ''),
+              officeName: String(record.cccName || ''),
+              status: latest ? (latest.status || 'VISITED') : 'VISITED',
+              remarks: latest ? (latest.remarks || '') : '',
+              nextActionDate: latest ? (latest.date || '') : '',
+              extra: { visits: record.visits || [] }
+            })
+          }).catch(() => {});
+        }
+      } catch (_) {}
     }
 
     // Toast Message Trigger

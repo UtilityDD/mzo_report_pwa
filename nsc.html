@@ -5529,6 +5529,15 @@
           .then((res) => res.text()).then((text) => {
             const data = parseJson(text);
             if (!data || (data.status !== 'success' && data.status !== 'ok')) throw new Error('sync');
+            if (job.op === 'add') {
+              // Phase 3 non-blocking dual-write to Oracle VM PocketBase (/api/followups)
+              fetch('/api/followups', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ module: 'nsc', consumerId: job.applNo, remarks: job.note, updatedAt: job.at, extra: { id: job.id } })
+              }).catch(() => {});
+            }
             const queue = readOutbox().filter((item) => !(item && item.id === job.id && item.op === job.op));
             writeOutbox(queue);
             if (job.op === 'add') {

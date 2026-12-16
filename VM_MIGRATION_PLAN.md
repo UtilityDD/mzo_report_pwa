@@ -64,7 +64,8 @@
 
 ### Phase 3 — Unified Consumer Follow-Ups & Frontend Consolidation
 - [x] Create unified `consumer_followups` collection auto-bootstrap in PocketBase (`vm/followups_vm.js`, mounted in `:3817` under `/api/followups-vm/*`, tested by `scripts/test_followups_vm.js`) + authenticated, zone-scoped `/api/followups` routes in `server.js` + `scripts/migrate_followups_to_vm.js` bulk importer.
-- [ ] Export existing follow-ups from Pending NSC, DD Visit, and Upcoming DD Google Sheets into `consumer_followups`; verify counts; switch `nsc.html`, `dd/dd_visit.html`, and `dd/upcomingDD.html` off Apps Script.
+- [x] Wire non-blocking dual-write to `/api/followups` in `nsc.html` and `dd/dd_visit.html` (Apps Script preserved during dual-run).
+- [ ] Export existing follow-ups from Pending NSC and DD Visit Google Sheets into `consumer_followups` via `scripts/migrate_followups_to_vm.js`; verify counts; switch reads off Apps Script.
 - [ ] Archive legacy/duplicate HTML files (`1.0`, `1.1`, unused backups) out of active navigation/precache.
 - [ ] Standardize active report pages on `data-mzo-ui`, `mzo_scope.js`, `mzo_data_hub.js`, and shared table/CSV download helper.
 - [x] Upgrade `upload.html` to show detected Zone/Division/CCC scope preview before publishing.
