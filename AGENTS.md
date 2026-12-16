@@ -251,6 +251,22 @@ Ship a change:
 Do not deploy to `mzo-report-pwa.vercel.app` (retired). Do not use the Vercel CLI
 without the Smart Lineman team scope. Do not commit `.env` or dataset dumps.
 
+### 8b. Multi-PC workflow & VM migration plan
+
+The owner works across multiple PCs and is executing a zero-downtime migration
+to **Option B** (Vercel free static PWA shell + Oracle VM `130.210.43.11` for
+100% of data snapshots, PocketBase transactional DB, uploads, auth, and
+consumer-wise follow-ups) with a retrofitable multi-zone structure.
+
+- Read [VM_MIGRATION_PLAN.md](VM_MIGRATION_PLAN.md) before starting any
+  migration, backend, multi-zone, or VM task, and update its checklist as each
+  phase completes.
+- Never hardcode `"Malda Zone"` or Malda-only office codes in new code; keep
+  all new features zone-aware and retrofitable for Zone 2+.
+- On any PC, pull `origin main` first; private local files (`data/stock_vm.env`,
+  `data/supabase_config.json`, and `%USERPROFILE%\.ssh\roumak-vms`) are
+  transferred privately out-of-band and must never be committed.
+
 ## 9. Known issues (as of this version)
 
 These are real and not yet fixed. Check before assuming a page is correct.

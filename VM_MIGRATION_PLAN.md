@@ -1,0 +1,107 @@
+# VM_MIGRATION_PLAN.md — Option B: Unified Oracle VM Backend & Multi-Zone Scale Plan
+
+> **Status:** Approved (`Option B` locked in 2026-12-16) — Ready to begin **Phase 0**.
+> **Read alongside:** [AGENTS.md](AGENTS.md) and [DEVELOPER.md](DEVELOPER.md).
+> **For agents on any PC:** Check off tasks here as each phase ships, commit updates to `main`, and push to both `origin` and `smartlineman`.
+
+---
+
+## 1. Locked-In Architecture Decisions (Option B)
+
+1. **Hosting Split (100% Free Tier Forever):**
+   - **Vercel Hobby (Free):** Serves **only the lightweight static PWA shell** (HTML/JS/CSS/icons) at `https://mzo-reports.vercel.app` (`< 2 GB / 100 GB` monthly limit). Zero URL disruption for daily active users.
+   - **Oracle VM (`130.210.43.11`, existing 1 GB `VM.Standard.E2.1.Micro`):** Serves **100% of data snapshots, PocketBase transactional DB, uploads, auth, and consumer-wise follow-ups** via Caddy (`< 1%` of 10 TB/month Always Free egress).
+   - **Origin-independent design:** Keep URLs configurable so switching the static shell to Oracle VM + Cloudflare Free + custom domain (Option A) later is a 10-minute DNS change.
+2. **Existing 1 GB Micro VM Constraint:**
+   - Do **not** assume a second VM or Ampere A1 VM (other OCI VMs are used for separate purposes).
+   - Reclaim RAM & disk on `130.210.43.11` first: merge `stock_allotment_vm.js` into `server.js` (saves ~48 MB RAM), keep PocketBase transactional-only (saves ~80 MB RAM + ~650 MB disk), and store only pre-gzipped `.csv.gz` per-zone snapshots (cuts snapshot disk by ~80%).
+3. **Retrofitable Multi-Zone Structure (Zone 2+ added later):**
+   - Maintain a clean, config-driven hierarchy (`config/zones.json`) and per-zone storage (`/opt/mzo/data/zones/<zone_id>/`) right now with `malda` as the first zone.
+   - Zone 2 (same Zone → Region → Division → CCC hierarchy) will be added later purely via config + data + users, with zero code rewrite.
+4. **Mixed Upload Granularity (Scoped Merge Engine):**
+   - Incoming uploads/feeds may be: (a) combined multi-zone, (b) single-zone, (c) division-wise, or (d) CCC-wise.
+   - VM ingestion must stream-parse rows, map each row via `config/zones.json` office codes/names, auto-detect scope, and replace **only** the matching Zone / Division(s) / CCC(s) while preserving all other offices untouched.
+5. **Consumer-Wise Follow-Up Actions Included:**
+   - Unify Pending NSC follow-ups (`nsc.html`), DD Visit follow-ups (`dd/dd_visit.html`), Upcoming DD visit notes (`dd/upcomingDD.html`), and future report follow-ups into one authenticated, zone-scoped PocketBase collection (`consumer_followups`) + shared `/api/followups` API (replacing slow/open Google Apps Script endpoints).
+6. **Zero Downtime:**
+   - Daily users rely on `https://mzo-reports.vercel.app` every workday. Every phase must dual-run, verify live before cutover, and keep an instant rollback path.
+
+---
+
+## 2. Baseline Audit Snapshot (2026-12-16)
+
+- **Oracle VM (`130.210.43.11`):** AMD EPYC 2 vCPU, **945 MiB RAM** (`542 MiB` used, **`543 MiB` swap used**, `403 MiB` avail), **30 GB disk** (`13 GB` used / `18 GB` free).
+  - RAM: `pocketbase` 109 MB, `node server.js` 54 MB, `node stock_allotment_vm.js` 48 MB, `caddy` 34 MB, `karma-path-admin` 24 MB, `mzo-stats` 16 MB, OCI agent ~92 MB.
+  - Disk (`/opt/mzo` ~2.3 GB): `backup/` 1.1 GB (`pb_data.pre-deploy` 595 MB, `supabase-migration-*` 228 MB, `weekly/` 232 MB), `pocketbase/` 687 MB, `data/snapshots/` 346 MB (duplicate `.csv` + `.rows.json`).
+- **Codebase:** 105 HTML files (44 on `data-mzo-ui`, 30 using `mzo_scope.js`, 56 referencing Google Sheets directly, 19 hardcoding `"Malda Zone"`), 40 root JS files, 45 DataHub datasets, `server.js` 6,093 lines / 63 routes (279 Supabase refs, 28 VM refs, 9 Apps Script refs).
+
+---
+
+## 3. Phased Execution Checklist
+
+### Phase 0 — VM Relief, Safety & Security Hygiene (Zero User Impact)
+- [ ] Verify current weekly PocketBase backup integrity on `130.210.43.11`.
+- [ ] Archive/remove one-time stale backups (`/opt/mzo/backup/pb_data.pre-deploy` 595 MB, `/opt/mzo/backup/supabase-migration-20261214T023557Z` 228 MB) to reclaim ~823 MB disk.
+- [ ] Complete `LOGIN_USE_VM=1` cutover on Vercel + close AGENTS.md §9#8 (block anon reads of `pin` on old Supabase fallback project and remove `SUPABASE_FALLBACK_ANON_KEY` from `server.js`).
+- [ ] Add lightweight VM health check (warn if avail RAM `< 150 MB`, disk `> 80%`, or `mzo-sync` fails).
+
+### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
+- [ ] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes).
+- [ ] Refactor `mzo_scope.js` to load hierarchy from `config/zones.json` (with Malda fallback) and expose `getZoneId()` / `getZoneLabel()`.
+- [ ] Remove hardcoded `"Malda Zone"` labels across the 19 HTML files and `mzo_standing.js`.
+- [ ] Modularize `server.js` into `server/routes/*` (`auth`, `admin`, `stock`, `uploads`, `hub`, `news`, `followups`).
+- [ ] Mount `/api/stock-vm/allotments`, `/api/stock-vm/snapshot`, and `/api/login-vm/*` inside `server.js` (`:3000`); verify live on `:3000`; reload Caddy (`3817` → `3000`); stop/disable `stock-allotment-vm.service` (**saves ~48 MB RAM**).
+- [ ] Migrate remaining Supabase tables (`portal_users`, `activity_logs`, `mzo_power_substations`, `mzo_power_corrections`, `important_unbilled_months`) fully to PocketBase.
+
+### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine
+- [ ] Upgrade `mzo-sync` + upload endpoints to stream-parse CSV/Excel, map rows via `config/zones.json`, auto-detect scope (multi-zone / zone / division / CCC), and perform scoped merge into `/opt/mzo/data/zones/<zone_id>/<dataset>.csv.gz` + atomic `manifest.json`.
+- [ ] Stop duplicating uncompressed `.rows.json` snapshots and stop mirroring giant read-only CSVs into PocketBase (**reclaims ~80 MB RAM + ~900 MB disk**).
+- [ ] Configure Caddy to serve `/data-zones/*` directly with `ETag`, `Cache-Control`, and CORS for `https://mzo-reports.vercel.app`.
+- [ ] Update `mzo_data_hub.js` to fetch zone-scoped `.csv.gz` snapshots from VM Caddy (keeping Google Sheets fallback during 14-day dual-run, then removing).
+- [ ] Move direct Google Sheet fetches in active report pages onto DataHub.
+
+### Phase 3 — Unified Consumer Follow-Ups & Frontend Consolidation
+- [ ] Create unified `consumer_followups` collection in PocketBase + `/api/followups` authenticated, zone-scoped API.
+- [ ] Export existing follow-ups from Pending NSC, DD Visit, and Upcoming DD Google Sheets into `consumer_followups`; verify counts; switch `nsc.html`, `dd/dd_visit.html`, and `dd/upcomingDD.html` off Apps Script.
+- [ ] Archive legacy/duplicate HTML files (`1.0`, `1.1`, unused backups) out of active navigation/precache.
+- [ ] Standardize active report pages on `data-mzo-ui`, `mzo_scope.js`, `mzo_data_hub.js`, and shared table/CSV download helper.
+- [ ] Upgrade `upload.html` to show detected Zone/Division/CCC scope preview before publishing.
+
+### Phase 4 — Final Verification & Retirement of Legacy Services
+- [ ] Verify 14 days of clean daily operation on Option B (Vercel static shell + Oracle VM backend/data).
+- [ ] Confirm resource usage: VM RAM `< 60%`, VM disk `< 50%`, Vercel transfer `< 5 GB/mo`.
+- [ ] Retire remaining Google Apps Scripts and Supabase fallback connections.
+
+### Phase 5 — Future Zone 2+ Onboarding (Config-Only)
+- [ ] Add Zone 2 hierarchy & office codes to `config/zones.json`.
+- [ ] Upload/sync Zone 2 datasets (combined, zone-wise, division-wise, or CCC-wise) via the scoped merge engine.
+- [ ] Create Zone 2 users in Admin panel with `zone_id` set; verify strict cross-zone isolation.
+
+---
+
+## 4. Multi-PC Setup & Private Secret Files Checklist
+
+When switching to another PC, **never commit secrets to git**. Instead:
+
+1. **Clone/pull code from GitHub and configure both remotes:**
+   ```powershell
+   git clone https://github.com/UtilityDD/mzo_report_pwa.git
+   cd mzo_report_pwa
+   git remote add smartlineman https://github.com/smartlinemanapp/mzo-reports.git
+   npm install
+   ```
+2. **Copy these private git-ignored files manually** (USB / encrypted transfer — **never** via git):
+   - `data/stock_vm.env` → copy to `<repo>\data\stock_vm.env`
+   - `data/supabase_config.json` → copy to `<repo>\data\supabase_config.json`
+   - `%USERPROFILE%\.ssh\roumak-vms` and `roumak-vms.pub` → copy to `%USERPROFILE%\.ssh\` (SSH key for `opc@130.210.43.11`)
+   - *(Optional)* `%USERPROFILE%\.ssh\id_rsa` and `id_rsa.pub` if using SSH for GitHub (otherwise HTTPS + Git Credential Manager works out of the box).
+3. **Never copy or create `data/users.json`** (plain-text PINs; keep deleted).
+4. **Always pull before starting work on any PC:**
+   ```powershell
+   git pull origin main
+   ```
+   And push to **both** remotes when done:
+   ```powershell
+   git push origin main
+   git push smartlineman main
+   ```
