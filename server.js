@@ -5560,6 +5560,146 @@ app.post('/api/followups', async (req, res) => {
     }
 });
 
+// Live Sheets (Admin/authorized posts Google Sheet links; all users view, fill in-app, and mark submitted)
+function canPostLiveSheets_(user) {
+    if (!user) return false;
+    const role = String(user.role || user.Role || '').trim().toLowerCase();
+    const uname = String(user.Username || user.username || '').trim().toLowerCase();
+    if (role === 'admin' || uname === 'dm1') return true;
+    return flagAuthoYes_(user['live-sheets-autho'] != null ? user['live-sheets-autho'] : user.live_sheets_autho);
+}
+
+function userOfficeMeta_(user) {
+    if (!user) return { office: 'Unknown', level: 'zone' };
+    const ccc = String(user.CCC || user.ccc || '').trim();
+    const div = String(user.Division || user.division || '').trim();
+    const reg = String(user.Region || user.region || '').trim();
+    if (ccc && ccc.toLowerCase() !== 'all') return { office: ccc + ' CCC', level: 'ccc' };
+    if (div && div.toLowerCase() !== 'all') return { office: div + ' Division', level: 'division' };
+    if (reg && reg.toLowerCase() !== 'all') return { office: reg + ' Region', level: 'region' };
+    return { office: String(user.Name || user.Username || 'Zone Office').trim(), level: 'zone' };
+}
+
+app.get('/api/live-sheets', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const canPost = canPostLiveSheets_(req.user);
+    const off = userOfficeMeta_(req.user);
+    if (!stockAllotmentVmConfigured_()) {
+        return res.json({ status: 'success', canPost, office: off.office, level: off.level, items: [], pendingDeploy: true });
+    }
+    try {
+        const qs = new URLSearchParams({ zone: userZoneId_(req.user) });
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/live-sheets-vm/list?' + qs.toString(), {
+            headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }
+        });
+        if (vmRes.status === 404) {
+            return res.json({ status: 'success', canPost, office: off.office, level: off.level, items: [], pendingDeploy: true });
+        }
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: data.error || 'Live Sheets VM unavailable.' });
+        }
+        return res.json({
+            status: 'success',
+            canPost,
+            office: off.office,
+            level: off.level,
+            items: Array.isArray(data.items) ? data.items : []
+        });
+    } catch (err) {
+        return res.json({ status: 'success', canPost, office: off.office, level: off.level, items: [], pendingDeploy: true });
+    }
+});
+
+app.post('/api/live-sheets', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!canPostLiveSheets_(req.user)) return res.status(403).json({ status: 'error', message: 'Forbidden: Admin or authorized access required.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/live-sheets-vm/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({
+                ...body,
+                zoneId: userZoneId_(req.user),
+                createdBy: req.user.Name || req.user.Username || 'Admin'
+            })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (vmRes.status === 404) return res.status(503).json({ status: 'error', message: 'Deploy vm/live_sheets_vm.js on Oracle VM (:3817) to enable posting.' });
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 ? 400 : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Live Sheets VM unavailable.', detail: err.message });
+    }
+});
+
+app.post('/api/live-sheets/update', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!canPostLiveSheets_(req.user)) return res.status(403).json({ status: 'error', message: 'Forbidden.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/live-sheets-vm/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({ ...body, zoneId: userZoneId_(req.user) })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 || vmRes.status === 404 ? vmRes.status : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Live Sheets VM unavailable.', detail: err.message });
+    }
+});
+
+app.post('/api/live-sheets/delete', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!canPostLiveSheets_(req.user)) return res.status(403).json({ status: 'error', message: 'Forbidden.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/live-sheets-vm/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({ id: body.id, zoneId: userZoneId_(req.user) })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 || vmRes.status === 404 ? vmRes.status : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Live Sheets VM unavailable.', detail: err.message });
+    }
+});
+
+app.post('/api/live-sheets/submit', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const off = userOfficeMeta_(req.user);
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/live-sheets-vm/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({
+                id: body.id,
+                zoneId: userZoneId_(req.user),
+                office: off.office,
+                level: off.level,
+                submittedBy: req.user.Name || req.user.Username || 'User',
+                remarks: body.remarks || ''
+            })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 || vmRes.status === 404 ? vmRes.status : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Live Sheets VM unavailable.', detail: err.message });
+    }
+});
+
 app.get('/api/hub/versions', async (req, res) => {
     if (!req.user) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });

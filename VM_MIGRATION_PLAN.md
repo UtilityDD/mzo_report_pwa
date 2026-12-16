@@ -121,8 +121,9 @@ When switching to another PC, **never commit secrets to git**. Instead:
    - Inspect existing `/opt/mzo/` paths first (`systemctl cat stock-allotment-vm` and `/etc/caddy/Caddyfile`), then copy:
      - `vm/zone_snapshot_engine.js`
      - `vm/followups_vm.js`
+     - `vm/live_sheets_vm.js`
      - `vm/stock_allotment_vm.js`
-     - `vm/stock-allotment-vm.caddy` (includes `/api/zones-vm/*`, `/api/followups-vm/*`, and `/data-zones/*` static `.csv.gz` with CORS)
+     - `vm/stock-allotment-vm.caddy` (includes `/api/zones-vm/*`, `/api/followups-vm/*`, `/api/live-sheets-vm/*`, and `/data-zones/*` static `.csv.gz` with CORS)
      - `config/zones.json`
    - Create `/opt/mzo/data/zones`, restart `stock-allotment-vm`, reload `caddy`, and verify `curl -s https://stock-vm.130.210.43.11.sslip.io/data-zones/malda/manifest.json`.
 3. **Seed all 12 per-zone `.csv.gz` snapshots (auto-detects Windows proxy if any):**

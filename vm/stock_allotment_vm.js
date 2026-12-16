@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const loginVm = require('./portal_login_vm');
 const zoneEngine = require('./zone_snapshot_engine');
 const followupsVm = require('./followups_vm');
+const liveSheetsVm = require('./live_sheets_vm');
 
 const PORT = Number(process.env.PORT || 3817);
 const PB_URL = String(process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
@@ -284,6 +285,9 @@ async function handleApi(req, res) {
   }
   if (url.pathname.startsWith('/api/followups-vm/')) {
     return followupsVm.handle(req, res, url);
+  }
+  if (url.pathname.startsWith('/api/live-sheets-vm/')) {
+    return liveSheetsVm.handle(req, res, url);
   }
   if (req.method === 'GET' && url.pathname === '/api/stock-vm/allotments') {
     try {

@@ -5228,6 +5228,52 @@
       color: var(--desk-text-2);
       line-height: 1.4;
     }
+    /* Highlighted Live Sheets tab on left sidebar + mobile button + home unread strip */
+    body.mzo-desk #deskNav .desk-live-sheets {
+      margin: 4px 0;
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(14, 165, 233, 0.14)) !important;
+      border: 1px solid rgba(129, 140, 248, 0.45) !important;
+      color: #e0e7ff !important;
+      font-weight: 700 !important;
+    }
+    body.mzo-desk #deskNav .desk-live-sheets:hover {
+      border-color: #818cf8 !important;
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.32), rgba(14, 165, 233, 0.22)) !important;
+    }
+    body.mzo-desk.light-theme #deskNav .desk-live-sheets {
+      background: linear-gradient(135deg, #eef2ff, #e0f2fe) !important;
+      border-color: #818cf8 !important;
+      color: #312e81 !important;
+    }
+    .ls-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+      background: #ef4444; color: #ffffff; font: 800 11px 'Inter', sans-serif;
+      margin-left: auto;
+    }
+    .ls-badge[hidden] { display: none !important; }
+    .btn-live-sheets {
+      background: linear-gradient(135deg, #4f46e5, #0284c7) !important;
+      color: #ffffff !important;
+      border: 1px solid rgba(165, 180, 252, 0.5) !important;
+      position: relative;
+    }
+    .ls-home-alert {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; margin: 0 0 12px; border-radius: 12px;
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.16), rgba(99, 102, 241, 0.14));
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      font: 500 13px 'Inter', sans-serif; color: #f8fafc;
+    }
+    body.light-theme .ls-home-alert {
+      background: linear-gradient(135deg, #fef2f2, #eef2ff);
+      border-color: #fca5a5; color: #1e293b;
+    }
+    .ls-home-alert[hidden] { display: none !important; }
+    .ls-home-alert button {
+      min-height: 32px; padding: 0 12px; border-radius: 999px;
+      border: 0; background: #4f46e5; color: #fff; font: 600 12px 'Inter', sans-serif; cursor: pointer;
+    }
     @media (max-width: 680px) {
       .recent-focus-card { padding: 12px; gap: 10px; }
       .rf-chip { min-height: 44px; padding: 6px 13px; font-size: 12.5px; }
@@ -5376,6 +5422,12 @@
               <i class="fas fa-headset"></i>
               <span>Docket</span>
             </button>
+            <!-- Highlighted Live Sheets Button -->
+            <button class="btn btn-live-sheets" data-page="live_sheets.html" data-title="Live Sheets">
+              <i class="fas fa-table-list"></i>
+              <span>Live Sheets</span>
+              <span class="ls-badge" id="mobileLiveSheetsBadge" hidden>0</span>
+            </button>
           </div>
 
 
@@ -5387,6 +5439,11 @@
               <button id="clearSearchBtn" type="button" style="display: none;" title="Clear search" aria-label="Clear search"><i class="fas fa-times-circle"></i></button>
               <div id="searchResultsDropdown" class="search-results-dropdown" hidden style="display: none !important;"></div>
             </div>
+
+            <section id="liveSheetsHomeAlert" class="ls-home-alert" hidden aria-live="polite">
+              <span id="liveSheetsHomeAlertText"></span>
+              <button type="button" id="liveSheetsHomeOpenBtn">Open Live Sheets →</button>
+            </section>
 
             <section id="todayChanges" class="today-changes" hidden aria-live="polite">
               <h2 class="today-changes-title">Today's changes</h2>
@@ -7446,6 +7503,57 @@
 
         // Wire In-News rolling banner (headlines from Power News Hub /api/news)
         initInNewsBanner();
+        // Check Live Sheets unread count for sidebar badge + Home alert
+        initLiveSheetsNotifications();
+      }
+
+      function initLiveSheetsNotifications() {
+        const SEEN_KEY = 'mzo_live_sheets_seen_v1';
+        let latestUnread = [];
+
+        function paintBadges() {
+          const count = latestUnread.length;
+          ['deskLiveSheetsBadge', 'mobileLiveSheetsBadge'].forEach((id) => {
+            const b = document.getElementById(id);
+            if (!b) return;
+            b.textContent = String(count);
+            b.hidden = count <= 0;
+          });
+          const alertEl = document.getElementById('liveSheetsHomeAlert');
+          const txtEl = document.getElementById('liveSheetsHomeAlertText');
+          if (alertEl && txtEl) {
+            if (count > 0) {
+              const first = latestUnread[0];
+              txtEl.innerHTML = '<i class="fas fa-bell" style="margin-right:6px;"></i><strong>New Live Sheet' + (count > 1 ? 's (' + count + ')' : '') + ':</strong> ' + String(first.title || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+              alertEl.hidden = false;
+            } else {
+              alertEl.hidden = true;
+            }
+          }
+        }
+        window.__mzoRefreshLiveSheetsBadge = paintBadges;
+
+        const openBtn = document.getElementById('liveSheetsHomeOpenBtn');
+        if (openBtn && !openBtn.dataset.bound) {
+          openBtn.dataset.bound = '1';
+          openBtn.addEventListener('click', () => {
+            const b = document.querySelector('.action-btn-container .btn-live-sheets');
+            if (b) b.click();
+            else if (typeof window.openPage === 'function') window.openPage('live_sheets.html', 'Live Sheets');
+          });
+        }
+
+        if (navigator.onLine === false) return;
+        fetch('/api/live-sheets', { credentials: 'same-origin' })
+          .then((r) => r.ok ? r.json() : null)
+          .then((data) => {
+            if (!data || !Array.isArray(data.items)) return;
+            let seen = new Set();
+            try { seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')); } catch (_) {}
+            latestUnread = data.items.filter((x) => x && x.status !== 'closed' && !seen.has(x.id));
+            paintBadges();
+          })
+          .catch(() => {});
       }
 
       function initInNewsBanner() {
@@ -8901,6 +9009,19 @@
         body.appendChild(search);
         var docket = document.querySelector('.action-btn-container .btn-docket');
         if (docket) body.appendChild(item('fas fa-headset', 'Docket', function () { docket.click(); }));
+
+        // Highlighted Live Sheets tab on left panel
+        var liveSheetsBtn = document.querySelector('.action-btn-container .btn-live-sheets');
+        var lsBadge = el('span', 'ls-badge', '0');
+        lsBadge.id = 'deskLiveSheetsBadge';
+        lsBadge.hidden = true;
+        var lsItem = item('fas fa-table-list', 'Live Sheets', function () {
+          if (liveSheetsBtn) liveSheetsBtn.click();
+          else if (typeof window.openPage === 'function') window.openPage('live_sheets.html', 'Live Sheets');
+        }, lsBadge);
+        lsItem.classList.add('desk-live-sheets');
+        body.appendChild(lsItem);
+        if (typeof window.__mzoRefreshLiveSheetsBadge === 'function') window.__mzoRefreshLiveSheetsBadge();
 
         // Often used flyout group (kept in side panel only)
         var oftenGroup = el('div', 'desk-group');

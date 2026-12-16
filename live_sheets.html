@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+<head>
+  <meta charset="UTF-8" />
+  <script src="/mzo_errors.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Sheets - MZO Reports</title>
+  <link rel="icon" type="image/png" href="/icons/icon-192-v2.png" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <script src="/mzo_scope.js?v=3"></script>
+  <script src="/mzo_present.js" defer></script>
+  <script src="/home-button.js" defer></script>
+  <script src="/auth.js" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--mzo-bg, #0f172a);
+      color: var(--mzo-text, #f1f5f9);
+      line-height: 1.45;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      min-height: 52px; padding: 8px 16px;
+      background: var(--mzo-surface, #1e293b);
+      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-title { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; }
+    .topbar-sub { font-size: 12px; color: var(--mzo-text-2, #94a3b8); }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 38px; padding: 0 12px; border-radius: 9px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: transparent; color: inherit;
+      font: 600 13px 'Inter', sans-serif; cursor: pointer; text-decoration: none;
+    }
+    .btn:hover { border-color: var(--mzo-brand, #6366f1); }
+    .btn-primary {
+      background: var(--mzo-brand, #6366f1); border-color: var(--mzo-brand, #6366f1); color: #ffffff;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-ok {
+      background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399;
+    }
+    html[data-mzo-theme="light"] .btn-ok { background: #ecfdf5; border-color: #6ee7b7; color: #047857; }
+    .btn-bad {
+      background: rgba(239, 68, 68, 0.14); border-color: rgba(248, 113, 113, 0.4); color: #fca5a5;
+    }
+    html[data-mzo-theme="light"] .btn-bad { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 16px; }
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 14px;
+    }
+    .tabs { display: inline-flex; gap: 6px; }
+    .tab-btn {
+      min-height: 36px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: transparent; color: var(--mzo-text-2, #94a3b8);
+      font: 600 12.5px 'Inter', sans-serif; cursor: pointer;
+    }
+    .tab-btn.is-active {
+      background: var(--mzo-brand, #6366f1); border-color: var(--mzo-brand, #6366f1); color: #ffffff;
+    }
+    .search-input {
+      min-height: 36px; min-width: 220px; flex: 0 1 300px; padding: 6px 12px; border-radius: 9px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
+      background: var(--mzo-surface, #1e293b); color: inherit; font: 400 13px 'Inter', sans-serif;
+    }
+
+    .sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+    .sheet-card {
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 15px 16px; border-radius: 14px;
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.22));
+    }
+    .sheet-card.is-urgent { border-color: rgba(248, 113, 113, 0.55); }
+    .card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .pill-urgent { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    html[data-mzo-theme="light"] .pill-urgent { background: #fee2e2; color: #b91c1c; }
+    .pill-open { background: rgba(99, 102, 241, 0.18); color: #c7d2fe; }
+    html[data-mzo-theme="light"] .pill-open { background: #e0e7ff; color: #3730a3; }
+    .pill-closed { background: rgba(148, 163, 184, 0.18); color: #94a3b8; }
+    .pill-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    html[data-mzo-theme="light"] .pill-ok { background: #d1fae5; color: #047857; }
+    .sheet-title { margin: 0; font-size: 15px; font-weight: 700; }
+    .sheet-meta { font-size: 12px; color: var(--mzo-text-2, #94a3b8); display: flex; flex-wrap: wrap; gap: 8px 12px; }
+    .sheet-inst { font-size: 12.5px; color: var(--mzo-text-2, #cbd5e1); white-space: pre-wrap; margin: 0; }
+    .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.14)); }
+
+    .notice {
+      padding: 12px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 13px;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d;
+    }
+    html[data-mzo-theme="light"] .notice { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .empty {
+      padding: 40px 18px; text-align: center; border-radius: 14px;
+      background: var(--mzo-surface, #1e293b); border: 1px dashed var(--mzo-line, rgba(148, 163, 184, 0.3));
+      color: var(--mzo-text-2, #94a3b8); font-size: 14px;
+    }
+
+    /* Embedded Google Sheet Viewer */
+    .viewer-shell {
+      position: fixed; inset: 0; z-index: 9000; display: none; flex-direction: column;
+      background: var(--mzo-bg, #0f172a);
+    }
+    .viewer-shell.open { display: flex; }
+    .viewer-bar {
+      flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 14px; background: var(--mzo-surface, #1e293b);
+      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.22));
+    }
+    .viewer-frame { flex: 1 1 auto; width: 100%; border: 0; background: #ffffff; }
+
+    /* Modal */
+    .overlay {
+      position: fixed; inset: 0; z-index: 9500; display: none;
+      align-items: center; justify-content: center; padding: 14px;
+      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
+    }
+    .overlay.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 580px; max-height: 90vh; overflow: auto;
+      padding: 18px; border-radius: 14px;
+      background: var(--mzo-surface, #1e293b); color: var(--mzo-text, #f1f5f9);
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
+    }
+    .modal h3 { margin: 0 0 12px; font-size: 16px; }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--mzo-text-2, #94a3b8); }
+    .field input, .field select, .field textarea {
+      min-height: 40px; padding: 8px 10px; border-radius: 9px;
+      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.3));
+      background: var(--mzo-bg, #0f172a); color: inherit; font: 400 13px 'Inter', sans-serif;
+    }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .sub-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .sub-table th, .sub-table td { padding: 8px 10px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.16)); text-align: left; }
+    .sub-table th { font-size: 11px; text-transform: uppercase; color: var(--mzo-text-2, #94a3b8); }
+    @media (max-width: 640px) {
+      .btn { min-height: 44px; }
+      .field-row { grid-template-columns: 1fr; }
+      .sheet-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1 class="topbar-title"><i class="fas fa-table-list" style="color:var(--mzo-brand,#818cf8);margin-right:7px;"></i>Live Sheets</h1>
+      <span class="topbar-sub" id="officeBadge"></span>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn" id="refreshBtn" title="Refresh"><i class="fas fa-rotate-right"></i></button>
+      <button type="button" class="btn btn-primary" id="postBtn" hidden><i class="fas fa-plus"></i><span>Post Sheet</span></button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="notice" id="deployNotice" hidden>
+      Live Sheets backend (<code>vm/live_sheets_vm.js</code>) is ready in code — deploy to Oracle VM (<code>:3817</code>) to start posting and tracking sheets.
+    </div>
+
+    <div class="controls">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn is-active" data-tab="active" role="tab" aria-selected="true">Active (<span id="activeCount">0</span>)</button>
+        <button type="button" class="tab-btn" data-tab="closed" role="tab" aria-selected="false">Closed (<span id="closedCount">0</span>)</button>
+      </div>
+      <input type="search" class="search-input" id="searchInput" placeholder="Search sheet title or scope…" aria-label="Search sheets" />
+    </div>
+
+    <div class="sheet-grid" id="sheetGrid"></div>
+    <div class="empty" id="emptyBox" hidden>No Live Sheets posted in this tab yet.</div>
+  </main>
+
+  <!-- In-App Embedded Google Sheet Viewer -->
+  <div class="viewer-shell" id="viewerShell" role="dialog" aria-modal="true" aria-label="Google Sheet Viewer">
+    <div class="viewer-bar">
+      <div class="topbar-left">
+        <button type="button" class="btn" id="viewerCloseBtn"><i class="fas fa-arrow-left"></i><span>Back</span></button>
+        <div>
+          <div style="font-weight:700;font-size:14px;" id="viewerTitle">Sheet</div>
+          <div class="topbar-sub" id="viewerMeta"></div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ok" id="viewerSubmitBtn"><i class="fas fa-check"></i><span>Mark Submitted</span></button>
+        <a class="btn" id="viewerExternalBtn" href="#" target="_blank" rel="noopener noreferrer"><i class="fas fa-arrow-up-right-from-square"></i><span>Open in New Tab</span></a>
+      </div>
+    </div>
+    <iframe class="viewer-frame" id="viewerFrame" title="Embedded Google Sheet" referrerpolicy="no-referrer-when-downgrade"></iframe>
+  </div>
+
+  <!-- Admin Post Sheet Modal -->
+  <div class="overlay" id="postOverlay" role="dialog" aria-modal="true" aria-labelledby="postModalTitle">
+    <div class="modal">
+      <h3 id="postModalTitle">Post Live Google Sheet</h3>
+      <form id="postForm">
+        <div class="field">
+          <label for="fTitle">Report Title *</label>
+          <input type="text" id="fTitle" required maxlength="160" placeholder="e.g., Urgent Transformer Oil Return — Dec 2026" />
+        </div>
+        <div class="field">
+          <label for="fUrl">Google Sheet / Form URL *</label>
+          <input type="url" id="fUrl" required placeholder="https://docs.google.com/spreadsheets/d/.../edit?usp=sharing" />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="fScope">Target Scope</label>
+            <input type="text" id="fScope" value="All Zone" placeholder="All Zone, Malda Div, etc." />
+          </div>
+          <div class="field">
+            <label for="fDue">Due Date</label>
+            <input type="date" id="fDue" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="fPriority">Priority</label>
+          <select id="fPriority">
+            <option value="urgent">Urgent (Highlighted)</option>
+            <option value="normal" selected>Normal</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fInst">Instructions (optional)</label>
+          <textarea id="fInst" rows="3" maxlength="800" placeholder="Short instructions for offices filling this sheet…"></textarea>
+        </div>
+        <div id="postErr" style="color:#f87171;font-size:12.5px;margin-bottom:8px;" hidden></div>
+        <div class="modal-foot">
+          <button type="button" class="btn" id="postCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="postSaveBtn">Post & Notify Users</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Mark Submitted Modal -->
+  <div class="overlay" id="submitOverlay" role="dialog" aria-modal="true" aria-labelledby="submitModalTitle">
+    <div class="modal" style="max-width:460px;">
+      <h3 id="submitModalTitle">Mark Return as Submitted</h3>
+      <p class="topbar-sub" id="submitOfficeNote" style="margin:0 0 12px;"></p>
+      <div class="field">
+        <label for="submitRemarks">Remarks (optional)</label>
+        <textarea id="submitRemarks" rows="2" maxlength="300" placeholder="e.g., Updated all 9 CCC rows"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="submitCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitConfirmBtn">Confirm Submitted</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Submissions Tracker Modal -->
+  <div class="overlay" id="subsOverlay" role="dialog" aria-modal="true" aria-labelledby="subsModalTitle">
+    <div class="modal" style="max-width:680px;">
+      <div class="card-top" style="margin-bottom:10px;">
+        <h3 id="subsModalTitle" style="margin:0;">Submissions</h3>
+        <button type="button" class="btn" id="subsCsvBtn" style="min-height:32px;font-size:12px;"><i class="fas fa-download"></i> CSV</button>
+      </div>
+      <div id="subsBody" style="overflow-x:auto;"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="subsCloseBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+      const SEEN_KEY = 'mzo_live_sheets_seen_v1';
+      const el = (id) => document.getElementById(id);
+      const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      let state = { items: [], canPost: false, office: '', level: '', tab: 'active', activeItem: null, submitId: '', subsItem: null };
+
+      function markAllSeen(items) {
+        try {
+          const seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'));
+          (items || []).filter((x) => x.status === 'active').forEach((x) => seen.add(x.id));
+          localStorage.setItem(SEEN_KEY, JSON.stringify(Array.from(seen).slice(-200)));
+        } catch (_) {}
+      }
+
+      function toEmbedUrl(rawUrl) {
+        const u = String(rawUrl || '').trim();
+        if (/docs\.google\.com\/spreadsheets\//i.test(u) && !/[?&]rm=/.test(u)) {
+          return u + (u.includes('?') ? '&' : '?') + 'rm=minimal';
+        }
+        return u;
+      }
+
+      function fmtDate(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+
+      function mySubmission(item) {
+        const off = String(state.office || '').toLowerCase();
+        return (item.submissions || []).find((s) => String(s.office || '').toLowerCase() === off) || null;
+      }
+
+      function render() {
+        const q = el('searchInput').value.trim().toLowerCase();
+        const active = state.items.filter((x) => x.status !== 'closed');
+        const closed = state.items.filter((x) => x.status === 'closed');
+        el('activeCount').textContent = String(active.length);
+        el('closedCount').textContent = String(closed.length);
+
+        const list = (state.tab === 'closed' ? closed : active).filter((x) => {
+          if (!q) return true;
+          return (x.title + ' ' + x.targetScope + ' ' + x.instructions + ' ' + x.createdBy).toLowerCase().includes(q);
+        });
+
+        const grid = el('sheetGrid');
+        el('emptyBox').hidden = list.length > 0;
+        grid.innerHTML = list.map((it) => {
+          const mine = mySubmission(it);
+          const subCount = (it.submissions || []).length;
+          const badge = it.status === 'closed'
+            ? '<span class="pill pill-closed">Closed</span>'
+            : (it.priority === 'urgent'
+                ? '<span class="pill pill-urgent"><i class="fas fa-bolt"></i> Urgent</span>'
+                : '<span class="pill pill-open">Open</span>');
+          const subBadge = mine
+            ? '<span class="pill pill-ok"><i class="fas fa-check"></i> Submitted</span>'
+            : '<span class="pill pill-closed">' + subCount + ' submitted</span>';
+          return '<article class="sheet-card' + (it.status === 'active' && it.priority === 'urgent' ? ' is-urgent' : '') + '">' +
+            '<div class="card-top">' + badge + subBadge + '</div>' +
+            '<h2 class="sheet-title">' + esc(it.title) + '</h2>' +
+            '<div class="sheet-meta">' +
+              '<span><i class="fas fa-bullseye"></i> ' + esc(it.targetScope || 'All Zone') + '</span>' +
+              (it.dueDate ? '<span><i class="fas fa-calendar"></i> Due ' + esc(fmtDate(it.dueDate)) + '</span>' : '') +
+              '<span><i class="fas fa-user"></i> ' + esc(it.createdBy || 'Admin') + (it.createdAt ? ' · ' + esc(fmtDate(it.createdAt)) : '') + '</span>' +
+            '</div>' +
+            (it.instructions ? '<p class="sheet-inst">' + esc(it.instructions) + '</p>' : '') +
+            '<div class="card-actions">' +
+              '<button type="button" class="btn btn-primary" data-open="' + esc(it.id) + '"><i class="fas fa-up-right-from-square"></i> Open &amp; Fill</button>' +
+              (it.status === 'active' ? '<button type="button" class="btn btn-ok" data-submit="' + esc(it.id) + '"><i class="fas fa-check"></i> ' + (mine ? 'Update Submitted' : 'Mark Submitted') + '</button>' : '') +
+              (state.canPost ? '<button type="button" class="btn" data-subs="' + esc(it.id) + '"><i class="fas fa-list-check"></i> ' + subCount + '</button>' : '') +
+              (state.canPost ? '<button type="button" class="btn" data-toggle="' + esc(it.id) + '">' + (it.status === 'closed' ? 'Reopen' : 'Close') + '</button>' : '') +
+              (state.canPost ? '<button type="button" class="btn btn-bad" data-del="' + esc(it.id) + '" title="Delete"><i class="fas fa-trash"></i></button>' : '') +
+            '</div>' +
+          '</article>';
+        }).join('');
+      }
+
+      async function load() {
+        try {
+          const res = await fetch('/api/live-sheets', { credentials: 'same-origin' });
+          if (res.status === 401) { location.href = '/login.html?next=/live_sheets.html'; return; }
+          const data = await res.json();
+          state.items = Array.isArray(data.items) ? data.items : [];
+          state.canPost = !!data.canPost;
+          state.office = data.office || '';
+          state.level = data.level || '';
+          el('postBtn').hidden = !state.canPost;
+          el('officeBadge').textContent = state.office ? ('Office: ' + state.office) : '';
+          el('deployNotice').hidden = !data.pendingDeploy;
+          markAllSeen(state.items);
+          render();
+        } catch (err) {
+          el('emptyBox').hidden = false;
+          el('emptyBox').textContent = 'Could not load Live Sheets. Check your connection and tap Refresh.';
+        }
+      }
+
+      function openViewer(item) {
+        state.activeItem = item;
+        el('viewerTitle').textContent = item.title;
+        el('viewerMeta').textContent = (item.targetScope || 'All Zone') + (item.dueDate ? ' · Due ' + fmtDate(item.dueDate) : '');
+        el('viewerExternalBtn').href = item.sheetUrl;
+        el('viewerSubmitBtn').hidden = item.status === 'closed';
+        el('viewerFrame').src = toEmbedUrl(item.sheetUrl);
+        el('viewerShell').classList.add('open');
+      }
+
+      function openSubmitModal(item) {
+        state.submitId = item.id;
+        el('submitOfficeNote').textContent = 'Submitting for: ' + (state.office || 'Your Office') + ' — ' + item.title;
+        const mine = mySubmission(item);
+        el('submitRemarks').value = mine ? (mine.remarks || '') : '';
+        el('submitOverlay').classList.add('open');
+      }
+
+      function openSubsModal(item) {
+        state.subsItem = item;
+        el('subsModalTitle').textContent = item.title + ' — Submissions (' + (item.submissions || []).length + ')';
+        const subs = item.submissions || [];
+        if (!subs.length) {
+          el('subsBody').innerHTML = '<div class="empty" style="padding:20px;">No offices have marked submitted yet.</div>';
+        } else {
+          el('subsBody').innerHTML = '<table class="sub-table"><thead><tr><th>Office</th><th>Submitted By</th><th>Date</th><th>Remarks</th></tr></thead><tbody>' +
+            subs.map((s) => '<tr><td><strong>' + esc(s.office) + '</strong></td><td>' + esc(s.submittedBy) + '</td><td>' + esc(fmtDate(s.submittedAt)) + '</td><td>' + esc(s.remarks || '—') + '</td></tr>').join('') +
+            '</tbody></table>';
+        }
+        el('subsOverlay').classList.add('open');
+      }
+
+      // Wire events
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.tab = btn.getAttribute('data-tab');
+          document.querySelectorAll('.tab-btn').forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle('is-active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          render();
+        });
+      });
+      el('searchInput').addEventListener('input', render);
+      el('refreshBtn').addEventListener('click', load);
+      el('postBtn').addEventListener('click', () => { el('postForm').reset(); el('postErr').hidden = true; el('postOverlay').classList.add('open'); });
+      el('postCancelBtn').addEventListener('click', () => el('postOverlay').classList.remove('open'));
+      el('viewerCloseBtn').addEventListener('click', () => { el('viewerShell').classList.remove('open'); el('viewerFrame').src = 'about:blank'; });
+      el('viewerSubmitBtn').addEventListener('click', () => { if (state.activeItem) openSubmitModal(state.activeItem); });
+      el('submitCancelBtn').addEventListener('click', () => el('submitOverlay').classList.remove('open'));
+      el('subsCloseBtn').addEventListener('click', () => el('subsOverlay').classList.remove('open'));
+
+      el('postForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        el('postErr').hidden = true;
+        el('postSaveBtn').disabled = true;
+        try {
+          const res = await fetch('/api/live-sheets', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: el('fTitle').value.trim(),
+              sheetUrl: el('fUrl').value.trim(),
+              targetScope: el('fScope').value.trim() || 'All Zone',
+              dueDate: el('fDue').value,
+              priority: el('fPriority').value,
+              instructions: el('fInst').value.trim()
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success') throw new Error(data.error || data.message || 'Failed to post sheet.');
+          el('postOverlay').classList.remove('open');
+          await load();
+        } catch (err) {
+          el('postErr').textContent = err.message;
+          el('postErr').hidden = false;
+        } finally {
+          el('postSaveBtn').disabled = false;
+        }
+      });
+
+      el('submitConfirmBtn').addEventListener('click', async () => {
+        if (!state.submitId) return;
+        el('submitConfirmBtn').disabled = true;
+        try {
+          const res = await fetch('/api/live-sheets/submit', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: state.submitId, remarks: el('submitRemarks').value.trim() })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success') throw new Error(data.error || data.message || 'Failed to save submission.');
+          el('submitOverlay').classList.remove('open');
+          await load();
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          el('submitConfirmBtn').disabled = false;
+        }
+      });
+
+      el('subsCsvBtn').addEventListener('click', () => {
+        const it = state.subsItem;
+        if (!it || !it.submissions || !it.submissions.length) return;
+        const c = (v) => /[,"\r\n]/.test(String(v || '')) ? '"' + String(v || '').replace(/"/g, '""') + '"' : String(v || '');
+        const lines = ['Office,Submitted By,Submitted At,Remarks'].concat(
+          it.submissions.map((s) => [s.office, s.submittedBy, s.submittedAt, s.remarks || ''].map(c).join(','))
+        );
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }));
+        a.download = 'live_sheet_submissions.csv';
+        a.click();
+      });
+
+      el('sheetGrid').addEventListener('click', async (e) => {
+        const openBtn = e.target.closest('[data-open]');
+        if (openBtn) {
+          const it = state.items.find((x) => x.id === openBtn.getAttribute('data-open'));
+          if (it) openViewer(it);
+          return;
+        }
+        const subBtn = e.target.closest('[data-submit]');
+        if (subBtn) {
+          const it = state.items.find((x) => x.id === subBtn.getAttribute('data-submit'));
+          if (it) openSubmitModal(it);
+          return;
+        }
+        const subsBtn = e.target.closest('[data-subs]');
+        if (subsBtn) {
+          const it = state.items.find((x) => x.id === subsBtn.getAttribute('data-subs'));
+          if (it) openSubsModal(it);
+          return;
+        }
+        const togBtn = e.target.closest('[data-toggle]');
+        if (togBtn) {
+          const it = state.items.find((x) => x.id === togBtn.getAttribute('data-toggle'));
+          if (!it) return;
+          const next = it.status === 'closed' ? 'active' : 'closed';
+          await fetch('/api/live-sheets/update', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: it.id, status: next })
+          });
+          load();
+          return;
+        }
+        const delBtn = e.target.closest('[data-del]');
+        if (delBtn) {
+          const id = delBtn.getAttribute('data-del');
+          if (!confirm('Delete this Live Sheet?')) return;
+          await fetch('/api/live-sheets/delete', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id })
+          });
+          load();
+        }
+      });
+
+      document.addEventListener('DOMContentLoaded', load);
+    })();
+  </script>
+</body>
+</html>
