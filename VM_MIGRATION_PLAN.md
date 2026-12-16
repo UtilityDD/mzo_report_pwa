@@ -1,6 +1,6 @@
 # VM_MIGRATION_PLAN.md — Option B: Unified Oracle VM Backend & Multi-Zone Scale Plan
 
-> **Status:** Approved (`Option B` locked in 2026-12-16) — Ready to begin **Phase 0**.
+> **Status:** Approved (`Option B` locked in 2026-12-16) — **Phase 0** mostly complete (only Vercel `LOGIN_USE_VM=1` + Supabase fallback cleanup remain); ready for **Phase 1**.
 > **Read alongside:** [AGENTS.md](AGENTS.md) and [DEVELOPER.md](DEVELOPER.md).
 > **For agents on any PC:** Check off tasks here as each phase ships, commit updates to `main`, and push to both `origin` and `smartlineman`.
 
@@ -40,10 +40,10 @@
 ## 3. Phased Execution Checklist
 
 ### Phase 0 — VM Relief, Safety & Security Hygiene (Zero User Impact)
-- [ ] Verify current weekly PocketBase backup integrity on `130.210.43.11`.
-- [ ] Archive/remove one-time stale backups (`/opt/mzo/backup/pb_data.pre-deploy` 595 MB, `/opt/mzo/backup/supabase-migration-20261214T023557Z` 228 MB) to reclaim ~823 MB disk.
-- [ ] Complete `LOGIN_USE_VM=1` cutover on Vercel + close AGENTS.md §9#8 (block anon reads of `pin` on old Supabase fallback project and remove `SUPABASE_FALLBACK_ANON_KEY` from `server.js`).
-- [ ] Add lightweight VM health check (warn if avail RAM `< 150 MB`, disk `> 80%`, or `mzo-sync` fails).
+- [x] Verify current weekly PocketBase backup integrity on `130.210.43.11` (`disha-backup-20261212-2139.tar.gz`, 232 MB, `gzip -t` OK; `portal_users.json` has 158 users).
+- [x] Archive/remove one-time stale backups (`/opt/mzo/backup/pb_data.pre-deploy` 595 MB, `/opt/mzo/backup/supabase-migration-20261214T023557Z` 228 MB) — `/opt/mzo/backup` reduced from `1.1 GB` → `236 MB` (`17.54 GB` free).
+- [ ] Complete `LOGIN_USE_VM=1` cutover on Vercel + close AGENTS.md §9#8 (block anon reads of `pin` on old Supabase fallback project and remove `SUPABASE_FALLBACK_ANON_KEY` from `server.js`). *(Requires owner Vercel/Supabase dashboard action.)*
+- [x] Add lightweight VM health check (`mzo-health.py` + `mzo-health.timer` every 5 min, zero resident RAM, writes `/opt/mzo/state/health.json`).
 
 ### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
 - [ ] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes).
