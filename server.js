@@ -632,8 +632,7 @@ function logsVmSecret_() {
 
 function logsVmConfigured_() {
     const f = String(process.env.LOGS_USE_VM || '').trim().toLowerCase();
-    const enabled = f === '1' || f === 'true' || f === 'yes';
-    if (!enabled) return false;
+    if (f === '0' || f === 'false' || f === 'no') return false;
     return logsVmBaseUrl_().length > 0 && logsVmSecret_().length >= 32;
 }
 
