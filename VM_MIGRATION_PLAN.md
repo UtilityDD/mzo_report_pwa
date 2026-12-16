@@ -46,11 +46,12 @@
 - [x] Add lightweight VM health check (`mzo-health.py` + `mzo-health.timer` every 5 min, zero resident RAM, writes `/opt/mzo/state/health.json`).
 
 ### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
-- [ ] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes).
-- [ ] Refactor `mzo_scope.js` to load hierarchy from `config/zones.json` (with Malda fallback) and expose `getZoneId()` / `getZoneLabel()`.
+- [x] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes) and expose via `/config/zones.json` + `/api/config/zones`.
+- [x] Refactor `mzo_scope.js` to load hierarchy from `config/zones.json` (with Malda fallback) and expose `getZoneId()`, `getZoneLabel()`, `listZones()`, `zoneOfCode()`, `loadZones()`, `setActiveZone()`.
 - [ ] Remove hardcoded `"Malda Zone"` labels across the 19 HTML files and `mzo_standing.js`.
 - [ ] Modularize `server.js` into `server/routes/*` (`auth`, `admin`, `stock`, `uploads`, `hub`, `news`, `followups`).
-- [ ] Mount `/api/stock-vm/allotments`, `/api/stock-vm/snapshot`, and `/api/login-vm/*` inside `server.js` (`:3000`); verify live on `:3000`; reload Caddy (`3817` → `3000`); stop/disable `stock-allotment-vm.service` (**saves ~48 MB RAM**).
+- [x] Mount `/api/stock-vm/allotments`, `/api/stock-vm/snapshot`, and `/api/login-vm/*` inside `server.js` (`:3000`, enabled via `MZO_ENABLE_VM_BRIDGE=1`).
+- [ ] On Oracle VM: enable `MZO_ENABLE_VM_BRIDGE=1` on `mzo-reports.service`, verify `:3000`, reload Caddy (`3817` → `3000`), and stop/disable `stock-allotment-vm.service` (**saves ~48 MB RAM**).
 - [ ] Migrate remaining Supabase tables (`portal_users`, `activity_logs`, `mzo_power_substations`, `mzo_power_corrections`, `important_unbilled_months`) fully to PocketBase.
 
 ### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine

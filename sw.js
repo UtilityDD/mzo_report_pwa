@@ -126,7 +126,7 @@
 // v387: add clickable consumer-wise drill-down modal (<1000 CCCs & Classes) + Detail tab upload
 // v388: remove local CSV picker from Unbilled consumer drill-down modal
 // v389: tabbed Unbilled Summary (Region, Division, CCC, Class, MRU/Portion)
-const CACHE_NAME = 'mzo-reports-cache-v393';
+const CACHE_NAME = 'mzo-reports-cache-v394';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -313,6 +313,7 @@ function isNetworkFirstPath(pathname) {
     pathname === '/mzo_presets_hub.js' ||
     pathname === '/mzo_docket_briefing.js' ||
     pathname === '/mzo_scope.js' ||
+    pathname === '/config/zones.json' ||
     pathname === '/mzo_origin_redirect.js' ||
     pathname === '/mzo_pwa_icons.js' ||
     pathname === '/manifest.json' ||

@@ -8,6 +8,35 @@ const PORT = process.env.PORT || 3000;
 
 const https = require('https');
 
+// Optional in-process Oracle VM bridge (saves ~48 MB RAM by retiring the separate Node process).
+// Mounted before express.json() because stock_allotment_vm.js parses raw JSON and CSV streams itself.
+if (process.env.MZO_ENABLE_VM_BRIDGE === '1' && !process.env.VERCEL) {
+    try {
+        const vmBridge = require('./vm/stock_allotment_vm');
+        app.use((req, res, next) => {
+            if (req.url.startsWith('/api/stock-vm/') || req.url.startsWith('/api/login-vm/')) {
+                return vmBridge.handleApi(req, res);
+            }
+            return next();
+        });
+        console.log('[VM Bridge] Mounted /api/stock-vm/* and /api/login-vm/* in-process.');
+    } catch (err) {
+        console.error('[VM Bridge] Failed to mount in-process bridge:', err.message);
+    }
+}
+
+// Multi-zone hierarchy registry (config/zones.json)
+app.get('/api/config/zones', (req, res) => {
+    try {
+        const raw = fs.readFileSync(path.join(__dirname, 'config', 'zones.json'), 'utf8');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.status(200).send(raw);
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: 'Failed to load zones config.' });
+    }
+});
+
 // Middleware to parse JSON bodies (raised for NSC/stock publish payloads on Vercel)
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));

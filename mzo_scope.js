@@ -76,8 +76,163 @@
     '6632101': 'Buniadpur', '6632102': 'Buniadpur', '6632103': 'Buniadpur', '6632104': 'Buniadpur'
   };
 
+  const ZONES_CACHE_KEY = 'mzo_zones_config_v1';
+  let _defaultZone = 'malda';
+  let _activeZoneId = 'malda';
+  let _zonesConfig = {
+    version: 1,
+    defaultZone: 'malda',
+    zones: {
+      malda: {
+        id: 'malda',
+        name: 'Malda Zone',
+        shortName: 'MZO',
+        codePrefix: '66',
+        regions: null
+      }
+    }
+  };
+  const CODE_TO_ZONE = {};
+  Object.keys(CODE_TO_CCC).forEach(function (c) { CODE_TO_ZONE[c] = 'malda'; });
+
   let _cachedScope = null;
   let _cachedKey = '';
+
+  function normalizeZoneId(raw) {
+    const s = String(raw == null ? '' : raw).trim().toLowerCase()
+      .replace(/\s*zone\s*$/i, '')
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_|_$/g, '');
+    if (!s || s === 'mzo' || s === 'malda') return 'malda';
+    return s;
+  }
+
+  function applyZoneToMaps(zoneObj) {
+    if (!zoneObj || !zoneObj.regions) return;
+    Object.keys(HIERARCHY).forEach(function (k) { delete HIERARCHY[k]; });
+    Object.keys(CODE_TO_CCC).forEach(function (k) { delete CODE_TO_CCC[k]; });
+    Object.keys(CODE_TO_DIV).forEach(function (k) { delete CODE_TO_DIV[k]; });
+    Object.keys(zoneObj.regions).forEach(function (regName) {
+      const reg = zoneObj.regions[regName] || {};
+      const divsOut = {};
+      const divs = reg.divisions || {};
+      Object.keys(divs).forEach(function (divName) {
+        const div = divs[divName] || {};
+        const cccNames = [];
+        (div.cccs || []).forEach(function (entry) {
+          if (typeof entry === 'string') {
+            cccNames.push(entry);
+          } else if (entry && entry.name) {
+            cccNames.push(entry.name);
+            (entry.codes || []).forEach(function (code) {
+              const c = String(code).trim();
+              if (!c) return;
+              CODE_TO_CCC[c] = entry.name;
+              CODE_TO_DIV[c] = divName;
+              CODE_TO_ZONE[c] = zoneObj.id || _activeZoneId;
+            });
+          }
+        });
+        divsOut[divName] = { prefix: String(div.prefix || ''), cccs: cccNames };
+      });
+      HIERARCHY[regName] = {
+        aliases: Array.isArray(reg.aliases) ? reg.aliases.slice() : [regName.toLowerCase()],
+        prefix: String(reg.prefix || ''),
+        divisions: divsOut
+      };
+    });
+    _cachedScope = null;
+    _cachedKey = '';
+  }
+
+  function indexAllZoneCodes(zones) {
+    Object.keys(zones || {}).forEach(function (zId) {
+      const z = zones[zId];
+      if (!z || !z.regions) return;
+      Object.keys(z.regions).forEach(function (regName) {
+        const divs = (z.regions[regName] && z.regions[regName].divisions) || {};
+        Object.keys(divs).forEach(function (divName) {
+          ((divs[divName] && divs[divName].cccs) || []).forEach(function (entry) {
+            if (entry && typeof entry === 'object' && Array.isArray(entry.codes)) {
+              entry.codes.forEach(function (code) {
+                const c = String(code).trim();
+                if (c) CODE_TO_ZONE[c] = zId;
+              });
+            }
+          });
+        });
+      });
+    });
+  }
+
+  function loadZones(config) {
+    if (!config || typeof config !== 'object' || !config.zones) return false;
+    _zonesConfig = config;
+    _defaultZone = normalizeZoneId(config.defaultZone || 'malda');
+    indexAllZoneCodes(config.zones);
+    const wanted = getZoneId();
+    if (config.zones[wanted] && config.zones[wanted].regions) {
+      _activeZoneId = wanted;
+      applyZoneToMaps(config.zones[wanted]);
+    } else if (config.zones[_defaultZone] && config.zones[_defaultZone].regions) {
+      _activeZoneId = _defaultZone;
+      applyZoneToMaps(config.zones[_defaultZone]);
+    }
+    return true;
+  }
+
+  function getZoneId() {
+    let raw = '';
+    try {
+      const p = typeof getProfile === 'function' ? getProfile() : null;
+      raw = (p && (p.zone_id || p.zone)) || '';
+    } catch (_) {}
+    if (!raw) return _activeZoneId || _defaultZone;
+    const normId = normalizeZoneId(raw);
+    if (_zonesConfig.zones && _zonesConfig.zones[normId]) return normId;
+    return normId || _defaultZone;
+  }
+
+  function getZoneLabel(zoneId) {
+    const id = normalizeZoneId(zoneId || getZoneId());
+    const z = _zonesConfig.zones && _zonesConfig.zones[id];
+    if (z && z.name) return z.name;
+    return id === 'malda' ? 'Malda Zone' : (id.charAt(0).toUpperCase() + id.slice(1) + ' Zone');
+  }
+
+  function listZones() {
+    const zones = (_zonesConfig && _zonesConfig.zones) || {};
+    return Object.keys(zones).map(function (id) {
+      const z = zones[id] || {};
+      return {
+        id: id,
+        name: z.name || (id + ' Zone'),
+        shortName: z.shortName || id.toUpperCase(),
+        codePrefix: z.codePrefix || ''
+      };
+    });
+  }
+
+  function zoneOfCode(rawCode) {
+    const c = String(rawCode == null ? '' : rawCode).trim();
+    if (!c) return '';
+    if (CODE_TO_ZONE[c]) return CODE_TO_ZONE[c];
+    const zones = (_zonesConfig && _zonesConfig.zones) || {};
+    const ids = Object.keys(zones);
+    for (let i = 0; i < ids.length; i++) {
+      const z = zones[ids[i]];
+      if (z && z.codePrefix && c.indexOf(String(z.codePrefix)) === 0) return ids[i];
+    }
+    return '';
+  }
+
+  function setActiveZone(zoneId) {
+    const id = normalizeZoneId(zoneId || _defaultZone);
+    if (!_zonesConfig.zones || !_zonesConfig.zones[id]) return false;
+    _activeZoneId = id;
+    if (_zonesConfig.zones[id].regions) applyZoneToMaps(_zonesConfig.zones[id]);
+    return true;
+  }
 
   function norm(v) {
     return String(v == null ? '' : v)
@@ -758,6 +913,12 @@
     getProfile: getProfile,
     getScope: getScope,
     isUnscoped: function () { return !!(getScope() || {}).unscoped; },
+    getZoneId: getZoneId,
+    getZoneLabel: getZoneLabel,
+    listZones: listZones,
+    zoneOfCode: zoneOfCode,
+    loadZones: loadZones,
+    setActiveZone: setActiveZone,
     matchRow: matchRow,
     filterRows: filterRows,
     lockFilters: lockFilters,
@@ -777,12 +938,34 @@
 
   global.MzoScope = api;
 
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const cachedZones = localStorage.getItem(ZONES_CACHE_KEY);
+      if (cachedZones) loadZones(JSON.parse(cachedZones));
+    }
+  } catch (_) {}
+
+  function refreshZonesConfig() {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+    fetch('/config/zones.json', { cache: 'no-cache' })
+      .then(function (r) { return r && r.ok ? r.json() : null; })
+      .then(function (cfg) {
+        if (!cfg || !cfg.zones) return;
+        loadZones(cfg);
+        try { localStorage.setItem(ZONES_CACHE_KEY, JSON.stringify(cfg)); } catch (_) {}
+      })
+      .catch(function () {});
+  }
+
   function boot() {
     try { mountBanner(); } catch (_) {}
+    try { refreshZonesConfig(); } catch (_) {}
   }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
-  } else {
-    boot();
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot);
+    } else {
+      boot();
+    }
   }
 })(typeof window !== 'undefined' ? window : this);

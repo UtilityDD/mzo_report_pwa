@@ -334,7 +334,11 @@ async function handleApi(req, res) {
   jsonResponse(res, 404, { status: 'error', error: 'Not found.' });
 }
 
-const server = http.createServer(handleApi);
-server.listen(PORT, '127.0.0.1', () => {
-  console.log('Stock VM bridge listening on 127.0.0.1:' + PORT);
-});
+module.exports = { handleApi };
+
+if (require.main === module) {
+  const server = http.createServer(handleApi);
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log('Stock VM bridge listening on 127.0.0.1:' + PORT);
+  });
+}
