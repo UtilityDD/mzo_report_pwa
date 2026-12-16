@@ -4924,6 +4924,40 @@
     }
     .ds-modal-pager button:hover:not(:disabled) { background: rgba(148, 163, 184, 0.14); }
     .ds-modal-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .ds-split {
+      display: flex; align-items: stretch; justify-content: space-between; gap: 8px;
+      margin: 2px 0 1px; width: 100%;
+    }
+    .ds-split-item {
+      flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+    }
+    .ds-split-lbl {
+      font-size: 10px; font-weight: 600; color: var(--desk-text-2);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ds-split-val {
+      font-size: 20px; font-weight: 800; line-height: 1.15;
+      color: var(--desk-text); font-variant-numeric: tabular-nums;
+    }
+    .ds-split-div {
+      width: 1px; align-self: stretch; background: var(--desk-line); opacity: 0.7; flex: 0 0 auto;
+    }
+    .ds-modal-tabs {
+      display: none; align-items: center; gap: 6px; padding: 8px 16px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(15, 23, 42, 0.25);
+    }
+    body.light-theme .ds-modal-tabs { border-bottom-color: #e2e8f0; background: #f8fafc; }
+    .ds-modal-tab {
+      min-height: 34px; padding: 4px 12px; border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: transparent; color: inherit;
+      font: 600 12px 'Inter', 'Segoe UI', Roboto, sans-serif; cursor: pointer;
+    }
+    .ds-modal-tab.is-active {
+      background: #6366f1; border-color: #6366f1; color: #ffffff;
+    }
+    body.light-theme .ds-modal-tab { border-color: #cbd5e1; color: #334155; }
+    body.light-theme .ds-modal-tab.is-active { background: #4f46e5; border-color: #4f46e5; color: #ffffff; }
     @media (max-width: 640px) {
       .ds-modal { max-height: 92vh; }
       .ds-modal-head { flex-wrap: wrap; }
@@ -9223,7 +9257,7 @@
       }
 
       var standingCardLabels = {
-        nsc30: 'NSC >30d',
+        nsc30: 'Pending NSC',
         mc90: 'Master Card >3m',
         def10: 'Def Meter>10y',
         cmo: 'CMO pending',
@@ -9263,6 +9297,8 @@
         head.appendChild(headLeft);
         head.appendChild(actions);
 
+        var tabsBar = el('div', 'ds-modal-tabs');
+        tabsBar.setAttribute('role', 'tablist');
         var tools = el('div', 'ds-modal-tools');
         var search = el('input', 'ds-modal-search');
         search.type = 'search';
@@ -9292,13 +9328,14 @@
         foot.appendChild(pager);
 
         box.appendChild(head);
+        box.appendChild(tabsBar);
         box.appendChild(tools);
         box.appendChild(body);
         box.appendChild(foot);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
 
-        var state = { columns: [], allRows: [], filtered: [], page: 1, pageUrl: '', pageTitle: '', exportName: '' };
+        var state = { columns: [], allRows: [], filtered: [], page: 1, pageUrl: '', pageTitle: '', exportName: '', tabs: null, activeTab: 0, baseExportName: '', asOn: '' };
 
         function csvCell(v) {
           var s = v == null ? '' : String(v);
@@ -9409,7 +9446,7 @@
           }
         });
 
-        dsModal = { overlay: overlay, title: title, sub: sub, openBtn: openBtn, csvBtn: csvBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
+        dsModal = { overlay: overlay, title: title, sub: sub, tabsBar: tabsBar, openBtn: openBtn, csvBtn: csvBtn, search: search, note: note, tools: tools, body: body, foot: foot, state: state, renderPage: renderPage, close: close };
         return dsModal;
       }
 
@@ -9424,6 +9461,12 @@
         m.state.pageUrl = c.page;
         m.state.pageTitle = c.title;
         m.state.exportName = cardTitle + '_' + officeLabel;
+        m.state.baseExportName = cardTitle + '_' + officeLabel;
+        m.state.asOn = c.asOn || '';
+        m.state.tabs = null;
+        m.state.activeTab = 0;
+        m.tabsBar.textContent = '';
+        m.tabsBar.style.display = 'none';
         m.search.value = '';
 
         var srcKey = { nsc30: 'nsc', mc90: 'mc', def10: 'defective', dd7: 'dd', top20def: 'disconnection' }[c.key] || c.key;
@@ -9448,21 +9491,60 @@
           vendors: lastStandingSources.vendors
         });
         var countUnit = c.key === 'def10' ? ' meters' : (c.key === 'capex' ? ' vendors' : ' items');
-        var parts = [data.totalCount.toLocaleString('en-IN') + countUnit];
-        if (data.totalAmountDisplay) parts.push('Total ' + data.totalAmountDisplay);
-        if (c.asOn) parts.push('As on ' + c.asOn);
-        m.sub.textContent = parts.join(' · ');
-        m.note.textContent = data.note || '';
-        m.note.style.display = data.note ? 'block' : 'none';
-        m.tools.style.display = data.rows.length ? 'flex' : 'none';
+        function activateTab(idx) {
+          var tabs = m.state.tabs;
+          var tab = tabs && tabs[idx];
+          if (!tab) return;
+          m.state.activeTab = idx;
+          m.state.allRows = tab.rows;
+          var q = m.search.value.trim().toLowerCase();
+          m.state.filtered = q ? tab.rows.filter(function (cells) {
+            return cells.some(function (v) { return String(v || '').toLowerCase().indexOf(q) >= 0; });
+          }) : tab.rows;
+          m.state.page = 1;
+          m.state.exportName = m.state.baseExportName + '_' + tab.key;
+          var p2 = [tab.label + ': ' + tab.totalCount.toLocaleString('en-IN') + countUnit];
+          if (m.state.asOn) p2.push('As on ' + m.state.asOn);
+          m.sub.textContent = p2.join(' · ');
+          m.tools.style.display = tab.rows.length ? 'flex' : 'none';
+          Array.prototype.forEach.call(m.tabsBar.querySelectorAll('.ds-modal-tab'), function (b, bi) {
+            var on = bi === idx;
+            b.classList.toggle('is-active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          m.renderPage();
+        }
 
         m.state.columns = data.columns;
-        m.state.allRows = data.rows;
-        m.state.filtered = data.rows;
-        m.state.page = 1;
-        m.renderPage();
+        m.note.textContent = data.note || '';
+        m.note.style.display = data.note ? 'block' : 'none';
+
+        if (Array.isArray(data.tabs) && data.tabs.length > 1) {
+          m.state.tabs = data.tabs;
+          m.tabsBar.textContent = '';
+          data.tabs.forEach(function (t, ti) {
+            var tb = el('button', 'ds-modal-tab' + (ti === 0 ? ' is-active' : ''), t.label + ' (' + t.totalCount.toLocaleString('en-IN') + ')');
+            tb.type = 'button';
+            tb.setAttribute('role', 'tab');
+            tb.setAttribute('aria-selected', ti === 0 ? 'true' : 'false');
+            tb.addEventListener('click', function () { activateTab(ti); });
+            m.tabsBar.appendChild(tb);
+          });
+          m.tabsBar.style.display = 'flex';
+          activateTab(0);
+        } else {
+          var parts = [data.totalCount.toLocaleString('en-IN') + countUnit];
+          if (data.totalAmountDisplay) parts.push('Total ' + data.totalAmountDisplay);
+          if (c.asOn) parts.push('As on ' + c.asOn);
+          m.sub.textContent = parts.join(' · ');
+          m.tools.style.display = data.rows.length ? 'flex' : 'none';
+          m.state.allRows = data.rows;
+          m.state.filtered = data.rows;
+          m.state.page = 1;
+          m.renderPage();
+        }
         m.overlay.classList.add('is-open');
-        (data.rows.length ? m.search : m.openBtn).focus();
+        (m.state.allRows.length ? m.search : m.openBtn).focus();
       }
 
       function renderStandingSkeleton() {
@@ -9533,7 +9615,23 @@
           b.setAttribute('aria-label', ariaText);
           b.title = c.label + (c.amountDisplay && !c.missing ? ' · ' + c.amountDisplay : '') + (c.asOn && !c.missing ? ' · As on ' + c.asOn : '') + ' — Open ' + c.title;
           b.appendChild(el('span', 'ds-label', cardLabel));
-          b.appendChild(el('span', 'ds-value', c.display));
+          if (Array.isArray(c.splitItems) && c.splitItems.length && !c.missing) {
+            var split = el('div', 'ds-split');
+            c.splitItems.forEach(function (si, idx) {
+              if (idx > 0) {
+                var sepEl = el('span', 'ds-split-div');
+                sepEl.setAttribute('aria-hidden', 'true');
+                split.appendChild(sepEl);
+              }
+              var box = el('span', 'ds-split-item');
+              box.appendChild(el('span', 'ds-split-lbl', si.label));
+              box.appendChild(el('span', 'ds-split-val', si.display));
+              split.appendChild(box);
+            });
+            b.appendChild(split);
+          } else {
+            b.appendChild(el('span', 'ds-value', c.display));
+          }
           if (c.amountDisplay && !c.missing) b.appendChild(el('span', 'ds-amount', c.amountDisplay));
           if (c.best && c.worst) {
             var extremes = el('span', 'ds-rank ds-extremes');

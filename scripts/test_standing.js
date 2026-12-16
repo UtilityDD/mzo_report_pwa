@@ -203,13 +203,18 @@ assert.strictEqual(ddListCcc.totalAmountDisplay, '₹1.5 L');
 assert.strictEqual(ddListCcc.rows[0][4], '₹1,20,000', 'sorted by highest OSD first');
 
 const nscListCcc = S.rowsForCard(Scope, cccScope, 'nsc30', [
-  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45' },
-  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45' },
-  { APPL_NO: 'A2', NAME: 'Beta', CCC_CODE: '6611108', DelaySerial: '4', DelayInSC: '20' },
-  { APPL_NO: 'A3', NAME: 'Gamma', CCC_CODE: '6621101', DelaySerial: '7', DelayInSC: '90' }
+  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45', NO_OF_POLES: '2' },
+  { APPL_NO: 'A1', NAME: 'Alpha', CCC_CODE: '6611108', DelaySerial: '6', DelayInSC: '45', NO_OF_POLES: '2' },
+  { APPL_NO: 'A2', NAME: 'Beta', CCC_CODE: '6611108', DelaySerial: '4', DelayInSC: '20', NO_OF_POLES: '0' },
+  { APPL_NO: 'A3', NAME: 'Gamma', CCC_CODE: '6621101', DelaySerial: '7', DelayInSC: '90', NO_OF_POLES: '1' }
 ]);
-assert.strictEqual(nscListCcc.totalCount, 1);
-assert.strictEqual(nscListCcc.rows[0][0], 'A1');
+assert.strictEqual(nscListCcc.tabs.length, 2);
+assert.strictEqual(nscListCcc.tabs[0].key, 'nonPole7');
+assert.strictEqual(nscListCcc.tabs[0].totalCount, 1);
+assert.strictEqual(nscListCcc.tabs[0].rows[0][0], 'A2');
+assert.strictEqual(nscListCcc.tabs[1].key, 'pole30');
+assert.strictEqual(nscListCcc.tabs[1].totalCount, 1);
+assert.strictEqual(nscListCcc.tabs[1].rows[0][0], 'A1');
 
 const mcListCcc = S.rowsForCard(Scope, cccScope, 'mc90', [
   { APPL_NO: 'M1', FNAME: 'Ravi', LNAME: 'Das', CCC_CODE: '6611108', 'Report Date': '01-12-2026', 'Meter Installation Date': '01-09-2026' },

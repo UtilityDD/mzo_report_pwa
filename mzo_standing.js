@@ -127,10 +127,44 @@
     });
   }
 
+  function nscHasPole(r) {
+    if (r && r._hasPole != null) return !!r._hasPole;
+    var raw = str(r && r.NO_OF_POLES);
+    var n = parseInt(raw, 10);
+    return raw !== '' && raw !== '0' && !isNaN(n) && n > 0;
+  }
+
+  function nscDelaySerial(r) {
+    var s = parseInt(r && (r._delaySerial != null ? r._delaySerial : r.DelaySerial), 10);
+    if (!isNaN(s) && s > 0) return s;
+    var d = num(r && (r.DelayInSC || r.DELAY_IN_SC || r.Delay));
+    if (d == null) return 0;
+    if (d > 30) return 5;
+    if (d > 7) return 3;
+    return 1;
+  }
+
   // NSC page "More than 1 month" = DelaySerial 5..8.
   function nsc30Figures(scopeApi, rows) {
     return nscFigures(scopeApi, (rows || []).filter(function (r) {
-      var s = parseInt(r && (r._delaySerial != null ? r._delaySerial : r.DelaySerial), 10);
+      var s = nscDelaySerial(r);
+      return s >= 5 && s <= 8;
+    }));
+  }
+
+  // Home NSC KPI split: Non-Pole >7d (DelaySerial 3..8) and Pole >30d (DelaySerial 5..8).
+  function nscNonPole7Figures(scopeApi, rows) {
+    return nscFigures(scopeApi, (rows || []).filter(function (r) {
+      if (nscHasPole(r)) return false;
+      var s = nscDelaySerial(r);
+      return s >= 3 && s <= 8;
+    }));
+  }
+
+  function nscPole30Figures(scopeApi, rows) {
+    return nscFigures(scopeApi, (rows || []).filter(function (r) {
+      if (!nscHasPole(r)) return false;
+      var s = nscDelaySerial(r);
       return s >= 5 && s <= 8;
     }));
   }
@@ -444,7 +478,13 @@
     if (sources.capex && sources.costcenter) figs.capex = capexFigures(scopeApi, sources.capex, sources.costcenter);
     if (sources.defective) figs.defective = defectiveFigures(scopeApi, sources.defective);
     if (sources.loadext) figs.loadext = loadExtFigures(scopeApi, sources.loadext);
-    if (sources.nsc) figs.nsc30 = nsc30Figures(scopeApi, sources.nsc);
+    if (sources.nsc) {
+      figs.nsc30 = nsc30Figures(scopeApi, sources.nsc);
+      figs.nsc30.split = {
+        nonPole7: nscNonPole7Figures(scopeApi, sources.nsc),
+        pole30: nscPole30Figures(scopeApi, sources.nsc)
+      };
+    }
     if (sources.mc) figs.mc90 = mc90Figures(scopeApi, sources.mc);
     if (sources.defective) figs.def10 = def10Figures(scopeApi, sources.defective);
     if (sources.cmo) figs.cmo = cmoFigures(scopeApi, sources.cmo);
@@ -494,6 +534,14 @@
       }
       card.value = value;
       card.display = fmt(value, c.kind);
+      if (f.split) {
+        var np7 = unit.level === 'zone' ? f.split.nonPole7.zone : (f.split.nonPole7[unit.level][unit.name] || 0);
+        var p30 = unit.level === 'zone' ? f.split.pole30.zone : (f.split.pole30[unit.level][unit.name] || 0);
+        card.splitItems = [
+          { key: 'nonPole7', label: 'Non-Pole >7d', value: np7, display: fmt(np7, 'count') },
+          { key: 'pole30', label: 'Pole >30d', value: p30, display: fmt(p30, 'count') }
+        ];
+      }
       if (f.amount) {
         var amtVal = unit.level === 'zone' ? f.amount.zone : (f.amount[unit.level][unit.name] || 0);
         card.amount = amtVal;
@@ -595,10 +643,14 @@
     var list = Array.isArray(rawRows) ? rawRows : [];
     if (cardKey === 'nsc30') {
       var seen = Object.create(null);
-      var out = [];
+      var np7 = [];
+      var p30 = [];
       list.forEach(function (r) {
-        var s = parseInt(r && (r._delaySerial != null ? r._delaySerial : r.DelaySerial), 10);
-        if (!(s >= 5 && s <= 8)) return;
+        var s = nscDelaySerial(r);
+        var hasPole = nscHasPole(r);
+        var isNp7 = !hasPole && s >= 3 && s <= 8;
+        var isP30 = hasPole && s >= 5 && s <= 8;
+        if (!isNp7 && !isP30) return;
         var a = str(r && r.APPL_NO);
         var ak = a.toLowerCase();
         if (!ak || seen[ak]) return;
@@ -607,28 +659,40 @@
         if (!inScope(scope, p)) return;
         var delayDays = num(r && (r.DelayInSC || r.DELAY_IN_SC || r.Delay));
         var delayLabel = pick(r, ['DelayRange', 'DELAY_RANGE']) || (delayDays != null ? (Math.round(delayDays) + ' d') : ('Band ' + s));
-        out.push({
+        var poles = hasPole ? (parseInt(str(r && r.NO_OF_POLES), 10) || 1) : 0;
+        var item = {
           sortKey: delayDays != null ? delayDays : s * 1000,
           cells: [
             a,
             pick(r, ['NAME', 'CON_NAME', 'CONSUMER_NAME']) || '—',
             p.ccc || p.division || pick(r, ['SUPP_OFF', 'CCC']) || '—',
             pick(r, ['CONN_CLASS', 'CLASS', 'BASE_CLASS']) || '—',
+            hasPole ? String(poles) : '0',
             delayLabel
           ]
-        });
+        };
+        if (isNp7) np7.push(item);
+        if (isP30) p30.push(item);
       });
-      out.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      np7.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      p30.sort(function (x, y) { return y.sortKey - x.sortKey; });
+      var np7Rows = np7.map(function (x) { return x.cells; });
+      var p30Rows = p30.map(function (x) { return x.cells; });
       return {
         columns: [
           { label: 'Appl No' },
           { label: 'Consumer' },
           { label: 'Office' },
           { label: 'Class' },
+          { label: 'Poles', align: 'right' },
           { label: 'Delay', align: 'right' }
         ],
-        rows: out.map(function (x) { return x.cells; }),
-        totalCount: out.length
+        tabs: [
+          { key: 'nonPole7', label: 'Non-Pole >7d', rows: np7Rows, totalCount: np7Rows.length },
+          { key: 'pole30', label: 'Pole >30d', rows: p30Rows, totalCount: p30Rows.length }
+        ],
+        rows: np7Rows,
+        totalCount: np7Rows.length
       };
     }
 
