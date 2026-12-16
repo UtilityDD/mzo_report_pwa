@@ -1,6 +1,6 @@
 # VM_MIGRATION_PLAN.md — Option B: Unified Oracle VM Backend & Multi-Zone Scale Plan
 
-> **Status:** Approved (`Option B` locked in 2026-12-16) — **Phase 0** mostly complete (only Vercel `LOGIN_USE_VM=1` + Supabase fallback cleanup remain); ready for **Phase 1**.
+> **Status:** Approved (`Option B` locked in 2026-12-16) — **Phase 0**, **Phase 1A–1C**, **Phase 2 code** (`zone_snapshot_engine.js`, DataHub dual-run, server dual-publish, `sync_sheets_to_zones_vm.js`), and **Phase 3A–3C code** (`followups_vm.js`, `/api/followups`, `nsc.html` + `dd_visit.html` dual-write, `upload.html` scope preview) are **all committed on `main`**. **Next step:** deploy the updated `vm/` + Caddy files to `130.210.43.11` from a network with SSH port 22 access (see §5).
 > **Read alongside:** [AGENTS.md](AGENTS.md) and [DEVELOPER.md](DEVELOPER.md).
 > **For agents on any PC:** Check off tasks here as each phase ships, commit updates to `main`, and push to both `origin` and `smartlineman`.
 
@@ -108,3 +108,31 @@ When switching to another PC, **never commit secrets to git**. Instead:
    git push origin main
    git push smartlineman main
    ```
+
+---
+
+## 5. Resume Handoff (Next Actions on SSH-Enabled PC)
+
+1. **Pull latest `main`:**
+   ```powershell
+   git pull origin main
+   ```
+2. **Deploy Phase 2 + 3A VM modules to `130.210.43.11` (`:3817`, do NOT touch `:3000`):**
+   - Inspect existing `/opt/mzo/` paths first (`systemctl cat stock-allotment-vm` and `/etc/caddy/Caddyfile`), then copy:
+     - `vm/zone_snapshot_engine.js`
+     - `vm/followups_vm.js`
+     - `vm/stock_allotment_vm.js`
+     - `vm/stock-allotment-vm.caddy` (includes `/api/zones-vm/*`, `/api/followups-vm/*`, and `/data-zones/*` static `.csv.gz` with CORS)
+     - `config/zones.json`
+   - Create `/opt/mzo/data/zones`, restart `stock-allotment-vm`, reload `caddy`, and verify `curl -s https://stock-vm.130.210.43.11.sslip.io/data-zones/malda/manifest.json`.
+3. **Seed all 12 per-zone `.csv.gz` snapshots (auto-detects Windows proxy if any):**
+   ```powershell
+   node scripts/sync_sheets_to_zones_vm.js --preview
+   node scripts/sync_sheets_to_zones_vm.js
+   ```
+   Once seeded, `mzo_data_hub.js` automatically loads `.csv.gz` from Caddy with silent fallback to Google Sheets.
+4. **Optional follow-up tasks (in order):**
+   - Add a 15-minute VM systemd timer (`zones-sync.timer`) to keep `/opt/mzo/data/zones/malda/*.csv.gz` refreshed automatically.
+   - Migrate existing NSC & DD Visit follow-ups via `node scripts/migrate_followups_to_vm.js --module <nsc|dd_visit> --file <export.csv> --dry-run`.
+   - Move remaining direct Google Sheet `fetch()` pages (`dd/dd_visit.html`, `dd/upcomingDD.html`) onto `mzoDataHub`.
+   - Complete Vercel `LOGIN_USE_VM=1` cutover + old Supabase fallback `pin` lockdown (Phase 0).
