@@ -2593,6 +2593,34 @@ function stockAllotmentVmConfigured_() {
     return STOCK_ALLOTMENT_VM_URL.length > 0 && STOCK_ALLOTMENT_VM_SECRET.length >= 32;
 }
 
+// Non-blocking Phase 2 dual-publish into Oracle VM per-zone Scoped Merge Engine (/api/zones-vm/ingest).
+async function dualPublishZoneSnapshot_(dataset, csv, reportDate) {
+    if (!stockAllotmentVmConfigured_() || !dataset || !csv) return null;
+    try {
+        const qs = new URLSearchParams({
+            dataset: String(dataset).trim().toLowerCase(),
+            reportDate: String(reportDate || '').trim()
+        });
+        const resp = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: String(csv),
+            redirect: 'follow'
+        });
+        if (!resp.ok) {
+            console.warn('[Zones VM dual-publish]', dataset, 'HTTP', resp.status);
+            return null;
+        }
+        return await resp.json().catch(() => null);
+    } catch (e) {
+        console.warn('[Zones VM dual-publish]', dataset, e && e.message);
+        return null;
+    }
+}
+
 async function proxyStockAllotmentVm_(payload, res) {
     if (!stockAllotmentVmConfigured_()) return null;
     try {
@@ -3751,6 +3779,8 @@ app.post('/api/unbilled/publish', async (req, res) => {
             return res.status(502).json({ status: 'error', message: data.error || 'Apps Script publish failed.' });
         }
         const version = (target === 'detail' ? 'ud:' : 'u:') + Date.now();
+        // Best-effort dual-publish to Oracle VM per-zone .csv.gz store
+        dualPublishZoneSnapshot_(target === 'detail' ? 'unbilled_detail' : 'unbilled', csv, '').catch(() => {});
         await logActivity({
             username: req.user.Username || req.user.username || 'user',
             name: req.user.Name || req.user.name || '',
@@ -4806,6 +4836,8 @@ app.post('/api/stock/publish', (req, res) => {
                             message: vmData.error || 'Stock VM snapshot publish failed.'
                         });
                     }
+                    // Best-effort dual-publish into per-zone .csv.gz store
+                    dualPublishZoneSnapshot_('stock', csv, reportDateRaw).catch(() => {});
                     return res.json({
                         status: 'success',
                         message: `Published ${body.publishedRows || vmData.meta?.publishedRows || clientStats.publishedRows || 0} stock rows to Oracle VM.`,

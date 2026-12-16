@@ -74,6 +74,26 @@ const PARSED_COMPANIONS = {
 
 const HUB_VERSIONS_URL = '/api/hub/versions';
 const PROBE_MAX_BYTES = 2048;
+const VM_ZONES_BASE = (typeof window !== 'undefined' && window.MZO_VM_ZONES_BASE)
+    ? String(window.MZO_VM_ZONES_BASE).replace(/\/+$/, '')
+    : 'https://stock-vm.130.210.43.11.sslip.io/data-zones';
+const VM_DATASET_SLUGS = {
+    CACHE_UNBILLED: 'unbilled',
+    CACHE_NSC_v5: 'nsc',
+    CACHE_WITHHELD_v4: 'withheld',
+    CACHE_STOCK: 'stock',
+    CACHE_DEFECTIVE: 'defective',
+    CACHE_DEFECTIVE_DETAILS: 'defective_details',
+    CACHE_DISCONNECTION: 'disconnection',
+    CACHE_PENDING_MC: 'pending_mc',
+    CACHE_LOAD_EXT: 'load_ext',
+    CACHE_LOSS: 'loss',
+    CACHE_COLLECTION: 'collection',
+    CACHE_DOCKET: 'docket',
+    CACHE_CMO: 'cmo',
+    CACHE_UPCOMING_DD: 'upcoming_dd',
+    CACHE_DD_VISIT: 'dd_visit'
+};
 
 class DataHub {
     constructor() {
@@ -97,6 +117,47 @@ class DataHub {
         this._autoSyncStarted = false;
         this._pendingViewRefresh = false;
         this._pendingKeys = [];
+        this._vmManifestCache = Object.create(null);
+        this._vmManifestPromise = Object.create(null);
+    }
+
+    _activeZoneId() {
+        try {
+            if (typeof window !== 'undefined' && window.MzoScope && typeof window.MzoScope.getZoneId === 'function') {
+                return String(window.MzoScope.getZoneId() || 'malda').toLowerCase();
+            }
+        } catch (e) {}
+        return 'malda';
+    }
+
+    async _getVmZoneManifest(force) {
+        if (!VM_ZONES_BASE || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
+        const zoneId = this._activeZoneId();
+        const cached = this._vmManifestCache[zoneId];
+        if (!force && cached && (Date.now() - cached.at < 60000)) return cached.data;
+        if (!force && this._vmManifestPromise[zoneId]) return this._vmManifestPromise[zoneId];
+        this._vmManifestPromise[zoneId] = (async () => {
+            try {
+                const res = await this._fetchWithTimeout(
+                    VM_ZONES_BASE + '/' + encodeURIComponent(zoneId) + '/manifest.json',
+                    { credentials: 'omit', cache: 'no-store' },
+                    3000
+                );
+                if (!res || !res.ok) {
+                    this._vmManifestCache[zoneId] = { at: Date.now(), data: null };
+                    return null;
+                }
+                const data = await res.json().catch(() => null);
+                this._vmManifestCache[zoneId] = { at: Date.now(), data };
+                return data;
+            } catch (e) {
+                this._vmManifestCache[zoneId] = { at: Date.now(), data: null };
+                return null;
+            } finally {
+                delete this._vmManifestPromise[zoneId];
+            }
+        })();
+        return this._vmManifestPromise[zoneId];
     }
 
     resetVersionChecks() {
@@ -735,6 +796,7 @@ class DataHub {
             try {
                 let remoteVer = '';
                 let fetchUrl = dataset.url;
+                let fallbackUrl = '';
                 let metaJson = null;
                 const noteDepth = this._suppressPageNote || 0;
                 this._suppressPageNote = noteDepth + 1;
@@ -763,29 +825,40 @@ class DataHub {
                     remoteVer = this._usableVersion(
                         catalogVer.indexOf(':') === 1 ? catalogVer : 'v:' + catalogVer
                     );
-                } else if (dataset.versionUrl) {
-                    try {
-                        metaJson = await this._getDatasetMeta(dataset);
-                    } catch (e) {}
-                    remoteVer = String(
-                        (metaJson && dataset.versionField && metaJson[dataset.versionField]) ||
-                        (metaJson && metaJson.version) ||
-                        ''
-                    ).trim();
-                    if (remoteVer) remoteVer = this._usableVersion('v:' + remoteVer);
-                    const field = dataset.csvUrlField || 'csvUrl';
-                    if (metaJson && metaJson[field]) fetchUrl = String(metaJson[field]);
-                } else if (
-                    !force &&
-                    hasBody &&
-                    !(skipVercelBody && dataset.lazySync) &&
-                    !(skipVercelBody && this._isVercelApiUrl(fetchUrl))
-                ) {
-                    remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
-                } else if (forceCheck && hasBody) {
-                    remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
-                } else if (!hasBody) {
-                    remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
+                } else if (VM_DATASET_SLUGS[key]) {
+                    const vmManifest = await this._getVmZoneManifest(force);
+                    const vmEntry = vmManifest && vmManifest.datasets && vmManifest.datasets[VM_DATASET_SLUGS[key]];
+                    if (vmEntry && vmEntry.file) {
+                        fallbackUrl = fetchUrl;
+                        fetchUrl = VM_ZONES_BASE + '/' + encodeURIComponent(this._activeZoneId()) + '/' + vmEntry.file;
+                        if (vmEntry.version) remoteVer = this._usableVersion(vmEntry.version);
+                    }
+                }
+                if (!fallbackUrl && !catalogVer) {
+                    if (dataset.versionUrl) {
+                        try {
+                            metaJson = await this._getDatasetMeta(dataset);
+                        } catch (e) {}
+                        remoteVer = String(
+                            (metaJson && dataset.versionField && metaJson[dataset.versionField]) ||
+                            (metaJson && metaJson.version) ||
+                            ''
+                        ).trim();
+                        if (remoteVer) remoteVer = this._usableVersion('v:' + remoteVer);
+                        const field = dataset.csvUrlField || 'csvUrl';
+                        if (metaJson && metaJson[field]) fetchUrl = String(metaJson[field]);
+                    } else if (
+                        !force &&
+                        hasBody &&
+                        !(skipVercelBody && dataset.lazySync) &&
+                        !(skipVercelBody && this._isVercelApiUrl(fetchUrl))
+                    ) {
+                        remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
+                    } else if (forceCheck && hasBody) {
+                        remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
+                    } else if (!hasBody) {
+                        remoteVer = this._usableVersion(await this._probeRemoteVersion(fetchUrl));
+                    }
                 }
 
                 let expectedRows = 0;
@@ -877,12 +950,27 @@ class DataHub {
                             headers
                         }, timeoutMs);
                     } catch (fetchErr) {
+                        // Zero-downtime dual-run: if VM .csv.gz fails, retry legacy Google Sheet / Supabase URL
+                        if (fallbackUrl && fetchUrl !== fallbackUrl) {
+                            fetchUrl = fallbackUrl;
+                            fallbackUrl = '';
+                            remoteVer = '';
+                            allowConditional = false;
+                            continue;
+                        }
                         if (skipVercelBody && hasBody) {
                             this.syncStatus[key] = 'done';
                             this._reportDataFailure(key, { cached: true, fetched: this._readFetchedDay(key) });
                             return 'unchanged';
                         }
                         throw fetchErr;
+                    }
+                    if (!response.ok && response.status !== 304 && fallbackUrl && fetchUrl !== fallbackUrl) {
+                        fetchUrl = fallbackUrl;
+                        fallbackUrl = '';
+                        remoteVer = '';
+                        allowConditional = false;
+                        continue;
                     }
                     if (response.status !== 304) break;
                     const cached = await this._peek(key);
