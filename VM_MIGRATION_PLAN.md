@@ -58,12 +58,12 @@
 ### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine
 - [x] Build streaming Scoped Merge Engine (`vm/zone_snapshot_engine.js`, tested by `scripts/test_zone_snapshot_engine.js`) mounted in `vm/stock_allotment_vm.js` (`/api/zones-vm/ingest`, `/api/zones-vm/preview`, `/api/zones-vm/manifest`) to map rows via `config/zones.json`, auto-detect scope (multi-zone / zone / division / CCC), and write atomic `/opt/mzo/data/zones/<zone_id>/<dataset>.csv.gz` + `manifest.json` without `.rows.json` duplication.
 - [ ] Deploy updated `vm/` + `vm/stock-allotment-vm.caddy` (`/api/zones-vm/*` + `/data-zones/*` static `.csv.gz` with `ETag`, `Cache-Control`, CORS) on Oracle VM `130.210.43.11` and retire old uncompressed `.rows.json` snapshots (**reclaims ~80 MB RAM + ~900 MB disk**).
-- [x] Wire upload endpoints (`/api/unbilled/publish`, `/api/stock/publish`) to non-blocking dual-publish into `/api/zones-vm/ingest` (remaining uploaders & `mzo-sync` next).
+- [x] Wire upload endpoints (`/api/unbilled/publish`, `/api/stock/publish`) to non-blocking dual-publish into `/api/zones-vm/ingest` + add `scripts/sync_sheets_to_zones_vm.js` to mirror all published Google Sheets into `/opt/mzo/data/zones/<zone_id>/*.csv.gz`.
 - [x] Update `mzo_data_hub.js` to check VM Caddy `/data-zones/<zone_id>/manifest.json` + `.csv.gz` first with automatic Google Sheets/Supabase fallback during 14-day dual-run.
 - [ ] Move direct Google Sheet fetches in active report pages onto DataHub.
 
 ### Phase 3 — Unified Consumer Follow-Ups & Frontend Consolidation
-- [x] Create unified `consumer_followups` collection auto-bootstrap in PocketBase (`vm/followups_vm.js`, mounted in `:3817` under `/api/followups-vm/*`, tested by `scripts/test_followups_vm.js`) + authenticated, zone-scoped `/api/followups` routes in `server.js`.
+- [x] Create unified `consumer_followups` collection auto-bootstrap in PocketBase (`vm/followups_vm.js`, mounted in `:3817` under `/api/followups-vm/*`, tested by `scripts/test_followups_vm.js`) + authenticated, zone-scoped `/api/followups` routes in `server.js` + `scripts/migrate_followups_to_vm.js` bulk importer.
 - [ ] Export existing follow-ups from Pending NSC, DD Visit, and Upcoming DD Google Sheets into `consumer_followups`; verify counts; switch `nsc.html`, `dd/dd_visit.html`, and `dd/upcomingDD.html` off Apps Script.
 - [ ] Archive legacy/duplicate HTML files (`1.0`, `1.1`, unused backups) out of active navigation/precache.
 - [ ] Standardize active report pages on `data-mzo-ui`, `mzo_scope.js`, `mzo_data_hub.js`, and shared table/CSV download helper.
