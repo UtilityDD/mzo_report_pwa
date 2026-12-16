@@ -49,7 +49,7 @@
 ### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
 - [x] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes) and expose via `/config/zones.json` + `/api/config/zones`.
 - [x] Refactor `mzo_scope.js` to load hierarchy from `config/zones.json` (with Malda fallback) and expose `getZoneId()`, `getZoneLabel()`, `listZones()`, `zoneOfCode()`, `loadZones()`, `setActiveZone()`.
-- [ ] Remove hardcoded `"Malda Zone"` labels across the 19 HTML files and `mzo_standing.js`.
+- [x] Replace hardcoded runtime `"Malda Zone"` labels across `index.html`, `executive_briefing.html`, `meter_utilization.html`, `stock/allotment*.js`, `historical_nsc.html`, `power_map/map.html`, and `theft_assessment.html` using `MzoScope.getZoneLabel()` (CSV row keys in `loss.html` preserved until Phase 2 per-zone CSVs).
 - [ ] Modularize `server.js` into `server/routes/*` (`auth`, `admin`, `stock`, `uploads`, `hub`, `news`, `followups`).
 - [x] Export `handleApi` in `vm/stock_allotment_vm.js` and mount optional in-process bridge in `server.js` (`MZO_ENABLE_VM_BRIDGE=1`).
 - [x] Verified VM service isolation: `mzo-reports.service` (`:3000`) belongs to `Karma-path/Disha` — keep `stock-allotment-vm.service` (`:3817`, `stock-vm.130.210.43.11.sslip.io`) as the single dedicated Option B VM backend for `mzo-reports.vercel.app` (no second Node process added).

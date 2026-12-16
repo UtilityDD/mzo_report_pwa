@@ -826,7 +826,7 @@
             }Kindly arrange to take delivery / update records accordingly and ensure timely utilization of the allotted materials.</p>
             <div class="sign-block">
                 <div>Zonal Manager</div>
-                <div>Malda Zone</div>
+                <div>${escapeHtml((window.MzoScope && window.MzoScope.getZoneLabel) ? window.MzoScope.getZoneLabel() : 'Malda Zone')}</div>
             </div>
             </div>
         `;
