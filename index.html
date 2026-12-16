@@ -8736,149 +8736,224 @@
       const datalabelsPlugin = (typeof ChartDataLabels !== 'undefined') ? ChartDataLabels : (typeof window.ChartDataLabels !== 'undefined' ? window.ChartDataLabels : null);
       if (!datalabelsPlugin) console.warn("updateHomepageChart: ChartDataLabels plugin not found!");
 
-      const blinkingHighlightPlugin = {
-        id: 'blinkingHighlight',
-        afterDraw: (chart) => {
-          const ctx = chart.ctx;
-          const timestamp = Date.now();
-          // Smooth yellow blinking (opacity between 0.1 and 1)
-          const alpha = 0.1 + ((Math.sin(timestamp / 200) + 1) / 2) * 0.9;
+      const isLightTheme = document.body.classList.contains('light-theme');
+      const ctx2d = ctxElem.getContext('2d');
 
+      const atcColor = isLightTheme ? '#e11d48' : '#fb7185';
+      const tdColor = isLightTheme ? '#4f46e5' : '#818cf8';
+      const tickColor = isLightTheme ? '#475569' : '#94a3b8';
+      const gridColor = isLightTheme ? 'rgba(15, 23, 42, 0.06)' : 'rgba(148, 163, 184, 0.10)';
+
+      function isMilestoneIndex(index) {
+        const item = chartMonths[index];
+        if (!item) return false;
+        const isCurrent = item.year === maxYear && item.month === maxMonth;
+        const isPrevYear = item.year === maxYear - 1 && item.month === maxMonth;
+        const isMarch = item.month === 3 && item.year === (maxMonth > 3 ? maxYear : maxYear - 1);
+        return isCurrent || isPrevYear || isMarch;
+      }
+
+      const verticalCrosshairPlugin = {
+        id: 'verticalCrosshair',
+        beforeDatasetsDraw(chart) {
+          const active = chart.tooltip && chart.tooltip.getActiveElements && chart.tooltip.getActiveElements();
+          if (!active || !active.length) return;
+          const x = active[0].element.x;
+          const { top, bottom } = chart.chartArea;
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.beginPath();
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, bottom);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = isLightTheme ? 'rgba(71, 85, 105, 0.35)' : 'rgba(148, 163, 184, 0.35)';
+          ctx.stroke();
+          ctx.restore();
+        }
+      };
+
+      const milestoneHaloPlugin = {
+        id: 'milestoneHalo',
+        afterDatasetsDraw(chart) {
+          const ctx = chart.ctx;
           chart.data.datasets.forEach((dataset, datasetIndex) => {
             const meta = chart.getDatasetMeta(datasetIndex);
             if (!meta || meta.hidden) return;
-
             meta.data.forEach((point, index) => {
-              const item = chartMonths[index];
-              if (!item) return;
-
-              const isCurrent = item.year === maxYear && item.month === maxMonth;
-              const isPrevYear = item.year === maxYear - 1 && item.month === maxMonth;
-              const isMarch =
-                item.month === 3 &&
-                item.year === (maxMonth > 3 ? maxYear : maxYear - 1);
-
-              if (isCurrent || isPrevYear || isMarch) {
-                const { x, y } = point.getProps(['x', 'y'], true);
-                if (x !== undefined && y !== undefined && !isNaN(x) && !isNaN(y)) {
-                  ctx.save();
-                  ctx.beginPath();
-                  ctx.arc(x, y, 5, 0, 2 * Math.PI);
-                  ctx.fillStyle = `rgba(255, 215, 0, ${alpha})`; // Bright yellow
-                  ctx.strokeStyle = `rgba(0, 0, 0, ${alpha * 0.4})`;
-                  ctx.lineWidth = 1;
-                  ctx.fill();
-                  ctx.stroke();
-                  ctx.restore();
-                }
-              }
+              if (!isMilestoneIndex(index)) return;
+              const { x, y } = point.getProps(['x', 'y'], true);
+              if (x === undefined || y === undefined || isNaN(x) || isNaN(y)) return;
+              const isCurrent = chartMonths[index] && chartMonths[index].year === maxYear && chartMonths[index].month === maxMonth;
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(x, y, isCurrent ? 8 : 6.5, 0, Math.PI * 2);
+              ctx.fillStyle = datasetIndex === 0
+                ? (isLightTheme ? 'rgba(225, 29, 72, 0.16)' : 'rgba(251, 113, 133, 0.22)')
+                : (isLightTheme ? 'rgba(79, 70, 229, 0.14)' : 'rgba(129, 140, 248, 0.20)');
+              ctx.fill();
+              ctx.restore();
             });
           });
         }
       };
 
-      console.log("updateHomepageChart: Creating Dual-Line Chart.");
+      function makeGradient(colorTop, colorBottom) {
+        return (context) => {
+          const chart = context.chart;
+          const area = chart.chartArea;
+          if (!area) return colorTop;
+          const grad = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+          grad.addColorStop(0, colorTop);
+          grad.addColorStop(1, colorBottom);
+          return grad;
+        };
+      }
+
       try {
-        homepageChart = new Chart(ctxElem.getContext('2d'), {
+        homepageChart = new Chart(ctx2d, {
           type: 'line',
           data: {
             labels: trimmedLabels,
             datasets: [
               {
-                label: 'AT&C Loss %',
+                label: 'AT&C Loss',
                 data: trimmedATC,
-                borderColor: '#e74c3c',
-                backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                borderColor: atcColor,
+                backgroundColor: makeGradient(
+                  isLightTheme ? 'rgba(225, 29, 72, 0.18)' : 'rgba(251, 113, 133, 0.24)',
+                  isLightTheme ? 'rgba(225, 29, 72, 0.00)' : 'rgba(251, 113, 133, 0.00)'
+                ),
                 fill: true,
-                tension: 0.4,
-                pointRadius: 4,
-                pointHoverRadius: 6,
-                borderWidth: 3
+                tension: 0.38,
+                borderWidth: 2.5,
+                pointRadius: (ctx) => isMilestoneIndex(ctx.dataIndex) ? 4.2 : 0,
+                pointBackgroundColor: atcColor,
+                pointBorderColor: isLightTheme ? '#ffffff' : '#0f172a',
+                pointBorderWidth: 2,
+                pointHoverRadius: 5.5,
+                pointHoverBackgroundColor: atcColor,
+                pointHoverBorderColor: '#ffffff',
+                pointHoverBorderWidth: 2
               },
               {
-                label: 'T&D Loss %',
+                label: 'T&D Loss',
                 data: trimmedTD,
-                borderColor: '#9b59b6',
-                backgroundColor: 'rgba(155, 89, 182, 0.1)',
+                borderColor: tdColor,
+                backgroundColor: makeGradient(
+                  isLightTheme ? 'rgba(79, 70, 229, 0.11)' : 'rgba(129, 140, 248, 0.15)',
+                  isLightTheme ? 'rgba(79, 70, 229, 0.00)' : 'rgba(129, 140, 248, 0.00)'
+                ),
                 fill: true,
-                tension: 0.4,
-                pointRadius: 4,
-                pointHoverRadius: 6,
-                borderWidth: 3
+                tension: 0.38,
+                borderWidth: 2,
+                pointRadius: (ctx) => isMilestoneIndex(ctx.dataIndex) ? 3.8 : 0,
+                pointBackgroundColor: tdColor,
+                pointBorderColor: isLightTheme ? '#ffffff' : '#0f172a',
+                pointBorderWidth: 2,
+                pointHoverRadius: 5,
+                pointHoverBackgroundColor: tdColor,
+                pointHoverBorderColor: '#ffffff',
+                pointHoverBorderWidth: 2
               }
             ]
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            layout: { padding: { top: 18, right: 12, bottom: 2, left: 4 } },
             plugins: {
-              legend: { 
-                display: true, 
+              legend: {
+                display: true,
                 position: 'top',
-                labels: { 
-                  color: document.body.classList.contains('light-theme') ? '#2d3436' : '#9ca3af', 
-                  boxWidth: 12, 
-                  font: { size: 10, weight: 'bold' } 
+                align: 'end',
+                labels: {
+                  color: tickColor,
+                  usePointStyle: true,
+                  pointStyle: 'circle',
+                  boxWidth: 8,
+                  boxHeight: 8,
+                  padding: 14,
+                  font: { family: "'Inter', system-ui, sans-serif", size: 11, weight: '600' }
+                }
+              },
+              tooltip: {
+                backgroundColor: isLightTheme ? 'rgba(15, 23, 42, 0.94)' : 'rgba(15, 23, 42, 0.96)',
+                titleColor: '#f8fafc',
+                bodyColor: '#e2e8f0',
+                borderColor: 'rgba(148, 163, 184, 0.25)',
+                borderWidth: 1,
+                cornerRadius: 10,
+                padding: 10,
+                displayColors: true,
+                boxPadding: 5,
+                titleFont: { family: "'Inter', system-ui, sans-serif", size: 12, weight: '700' },
+                bodyFont: { family: "'Inter', system-ui, sans-serif", size: 12, weight: '500' },
+                callbacks: {
+                  label: (ctx) => {
+                    const v = ctx.parsed && ctx.parsed.y;
+                    return v != null ? ` ${ctx.dataset.label}: ${v.toFixed(2)}%` : '';
+                  },
+                  afterBody: (items) => {
+                    if (items.length >= 2 && items[0].parsed.y != null && items[1].parsed.y != null) {
+                      const gap = items[0].parsed.y - items[1].parsed.y;
+                      return `\n Coll. Gap: ${gap >= 0 ? '+' : ''}${gap.toFixed(2)} pp`;
+                    }
+                    return '';
+                  }
                 }
               },
               datalabels: {
-                display: (context) => {
-                  const item = chartMonths[context.dataIndex];
-                  if (!item) return false;
-                  return (item.year === maxYear && item.month === maxMonth) ||
-                    (item.year === maxYear - 1 && item.month === maxMonth) ||
-                    (item.month === 3 && item.year === (maxMonth > 3 ? maxYear : maxYear - 1));
-                },
-                align: 'top',
-                anchor: 'end',
-                formatter: (v) => (v !== null && v !== undefined) ? v.toFixed(1) : '',
-                font: { weight: 'bold', size: 9 },
-                color: (context) => context.dataset.borderColor
+                display: (context) => isMilestoneIndex(context.dataIndex),
+                align: (context) => context.datasetIndex === 0 ? 'top' : 'bottom',
+                offset: 6,
+                formatter: (v) => (v !== null && v !== undefined) ? v.toFixed(1) + '%' : '',
+                font: { family: "'Inter', system-ui, sans-serif", weight: '700', size: 10 },
+                color: (context) => context.dataset.borderColor,
+                backgroundColor: isLightTheme ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 23, 42, 0.78)',
+                borderRadius: 4,
+                padding: { top: 1, bottom: 1, left: 4, right: 4 }
               }
             },
             scales: {
-              y: { 
+              y: {
                 beginAtZero: false,
-                grid: { 
-                  color: document.body.classList.contains('light-theme') ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)' 
-                }, 
-                ticks: { 
-                  color: document.body.classList.contains('light-theme') ? '#2d3436' : '#9ca3af', 
-                  font: { size: 10, weight: 'bold' } 
-                } 
+                border: { display: false },
+                grid: { color: gridColor, tickLength: 0 },
+                ticks: {
+                  color: tickColor,
+                  padding: 8,
+                  font: { family: "'Inter', system-ui, sans-serif", size: 10.5, weight: '500' },
+                  callback: (v) => Number(v).toFixed(0) + '%'
+                }
               },
-              x: { 
-                grid: { display : false }, 
-                ticks: { 
-                  color: document.body.classList.contains('light-theme') ? '#2d3436' : '#9ca3af', 
-                  font: { size: 10, weight: 'bold' },
+              x: {
+                border: { display: false },
+                grid: { display: false },
+                ticks: {
+                  color: tickColor,
+                  padding: 6,
+                  font: { family: "'Inter', system-ui, sans-serif", size: 10.5, weight: '500' },
                   autoSkip: true,
-                  maxTicksLimit: 18,
+                  maxTicksLimit: 14,
                   maxRotation: 0
-                } 
+                }
               }
             }
           },
           plugins: [
             ...(datalabelsPlugin ? [datalabelsPlugin] : []),
-            blinkingHighlightPlugin
+            verticalCrosshairPlugin,
+            milestoneHaloPlugin
           ]
         });
-        
-        function animateHomepageChart() {
-          if (homepageChart && homepageChart.ctx) {
-            homepageChart.draw();
-            window.homepageChartAnimFrame = requestAnimationFrame(animateHomepageChart);
-          }
-        }
-        window.homepageChartAnimFrame = requestAnimationFrame(animateHomepageChart);
 
         const loader = document.getElementById('homepageLossChartLoader');
         if (loader) {
           loader.style.opacity = '0';
           setTimeout(() => { loader.style.display = 'none'; }, 300);
         }
-        console.log("updateHomepageChart: Chart created successfully.");
       } catch (err) {
         console.error("updateHomepageChart: Error creating Chart.js instance:", err);
       }
