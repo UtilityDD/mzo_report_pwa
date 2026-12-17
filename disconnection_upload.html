@@ -73,8 +73,12 @@
 
     .du-drop {
       border: 1.5px dashed var(--du-border); border-radius: 10px;
-      padding: 16px; text-align: center; background: rgba(148, 163, 184, 0.04);
-      margin: 10px 0;
+      padding: 18px 16px; text-align: center; background: rgba(148, 163, 184, 0.04);
+      margin: 10px 0; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+    }
+    .du-drop:hover, .du-drop.dragover {
+      border-color: var(--du-brand);
+      background: rgba(59, 130, 246, 0.12);
     }
     .du-drop input[type="file"] { max-width: 100%; font-size: 0.82rem; }
 
@@ -146,9 +150,10 @@
           Streams large SAP files (even 180+ MB tab/comma CSV or .xlsx) directly in your browser.
           Uses <code>NOTOSD_UPD</code> &amp; <code>UPD_DT</code> when present, else <code>NOTOSD</code> &amp; <code>BDATE</code>.
         </p>
-        <div class="du-drop">
+        <div class="du-drop" id="baseDropZone">
+          <div style="font-weight:600;font-size:0.84rem;margin-bottom:6px;"><i class="fas fa-cloud-upload-alt" style="color:var(--du-brand);margin-right:6px;"></i>Drop 1–3 Base CSV / Excel files here, or choose files</div>
           <input type="file" id="baseFilesInput" multiple accept=".csv,.tsv,.txt,.xlsx,.xls" />
-          <div class="du-muted" style="margin-top:6px;">You can select 1–3 files together (e.g. <code>1312.csv</code> + <code>DT_1.xlsx</code>).</div>
+          <div class="du-muted" style="margin-top:6px;">You can drop/select multiple files together (e.g. <code>1312.csv</code> + <code>DT_1.xlsx</code>).</div>
         </div>
         <div class="du-progress" id="baseProgress"></div>
         <div id="baseConsistency" class="du-alert" style="display:none;"></div>
@@ -201,7 +206,8 @@
           Filters strictly to <strong>Revenue</strong> rows matching active Base <code>CON_ID</code>s (all dates included).
           Multiple payments per consumer are automatically summed and deduplicated by <code>RECEIPT_NO</code>.
         </p>
-        <div class="du-drop">
+        <div class="du-drop" id="payDropZone">
+          <div style="font-weight:600;font-size:0.84rem;margin-bottom:6px;"><i class="fas fa-cloud-upload-alt" style="color:var(--du-brand);margin-right:6px;"></i>Drop Payment .xlsx / .csv here, or choose file</div>
           <input type="file" id="payFileInput" accept=".csv,.xlsx,.xls" />
           <div class="du-muted" style="margin-top:6px;">Tip: 26 MB <code>PAYMENT_*.xlsx</code> parses locally in ~6–8 sec (CSV parses in ~1 sec); only ~150 KB matched rows upload.</div>
         </div>
@@ -227,7 +233,8 @@
           keeps any row with a non-blank <strong>Discon Date</strong> matching active Base <code>CON_ID</code>s.
           Consumers who are both Paid and Disconnected are counted as Paid in summary and flagged <strong>Reconnection Needed</strong>.
         </p>
-        <div class="du-drop">
+        <div class="du-drop" id="disconDropZone">
+          <div style="font-weight:600;font-size:0.84rem;margin-bottom:6px;"><i class="fas fa-cloud-upload-alt" style="color:var(--du-brand);margin-right:6px;"></i>Drop Disconnection .XLS / .csv / .xlsx file(s) here, or choose files</div>
           <input type="file" id="disconFilesInput" multiple accept=".xls,.xlsx,.csv,.tsv,.txt" />
         </div>
         <div class="du-row">
@@ -390,8 +397,15 @@
         }
         const m = data.meta;
         const s = m.summary || {};
-        hl.textContent = 'Active VM Drive: ' + (m.createdAt ? new Date(m.createdAt).toLocaleDateString('en-GB') : m.driveId) + ' (' + (m.createdBy || 'user') + ')';
+        const bdEntries = m.baseDates && typeof m.baseDates === 'object'
+          ? Object.entries(m.baseDates).filter(([, v]) => v)
+          : [];
+        const bdStr = bdEntries.length
+          ? bdEntries.map(([k, v]) => k + ': ' + v).join(' · ')
+          : (m.createdAt ? new Date(m.createdAt).toLocaleDateString('en-GB') : m.driveId);
+        hl.textContent = 'Active VM Drive — ' + bdStr;
         const parts = [];
+        if (m.createdBy) parts.push('By ' + m.createdBy);
         if (m.lastPaymentAt) parts.push('Payment: ' + new Date(m.lastPaymentAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
         if (m.lastDisconAt) parts.push('Discon: ' + new Date(m.lastDisconAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
         if (data.pastDrives && data.pastDrives.length) parts.push(data.pastDrives.length + ' archived drive(s)');
@@ -517,10 +531,13 @@
           baseScannedRows.forEach((r) => {
             if (!baseClassStats[r.classDesc]) {
               const defMin = DEFAULT_MIN_OSD[r.classDesc] != null ? DEFAULT_MIN_OSD[r.classDesc] : 0;
-              baseClassStats[r.classDesc] = { count: 0, dates: new Set(), use: true, minOsd: defMin, maxOsd: '' };
+              baseClassStats[r.classDesc] = { count: 0, dateCounts: {}, dates: new Set(), use: true, minOsd: defMin, maxOsd: '' };
             }
             baseClassStats[r.classDesc].count++;
-            if (r.baseDate) baseClassStats[r.classDesc].dates.add(r.baseDate);
+            if (r.baseDate) {
+              baseClassStats[r.classDesc].dates.add(r.baseDate);
+              baseClassStats[r.classDesc].dateCounts[r.baseDate] = (baseClassStats[r.classDesc].dateCounts[r.baseDate] || 0) + 1;
+            }
           });
 
           prog.textContent = '';
@@ -642,7 +659,9 @@
           Object.keys(baseClassStats).forEach((cls) => {
             const st = baseClassStats[cls];
             if (!st.use) return;
-            baseDates[cls] = Array.from(st.dates)[0] || '';
+            const dc = st.dateCounts || {};
+            const topDate = Object.entries(dc).sort((a, b) => b[1] - a[1])[0];
+            baseDates[cls] = topDate ? topDate[0] : (Array.from(st.dates)[0] || '');
             filtersUsed[cls] = { minOsd: st.minOsd, maxOsd: st.maxOsd };
           });
           const packed = await gzipJsonBase64(selected);
@@ -956,6 +975,42 @@
           btn.disabled = false;
         }
       });
+
+      // Drag-and-drop wiring for all 3 upload zones
+      function wireDropZone(zoneId, inputId) {
+        const zone = document.getElementById(zoneId);
+        const inp = document.getElementById(inputId);
+        if (!zone || !inp) return;
+        zone.addEventListener('click', (e) => {
+          if (e.target !== inp) inp.click();
+        });
+        zone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zone.classList.add('dragover');
+        });
+        zone.addEventListener('dragleave', (e) => {
+          e.preventDefault();
+          zone.classList.remove('dragover');
+        });
+        zone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zone.classList.remove('dragover');
+          const files = e.dataTransfer && e.dataTransfer.files;
+          if (!files || !files.length) return;
+          try {
+            const dt = new DataTransfer();
+            const max = inp.multiple ? files.length : 1;
+            for (let i = 0; i < max; i++) dt.items.add(files[i]);
+            inp.files = dt.files;
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch (_) {}
+        });
+      }
+      wireDropZone('baseDropZone', 'baseFilesInput');
+      wireDropZone('payDropZone', 'payFileInput');
+      wireDropZone('disconDropZone', 'disconFilesInput');
 
       refreshMeta();
     })();

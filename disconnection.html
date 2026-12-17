@@ -1621,7 +1621,51 @@
             return { domCom, ind };
         }
 
-        function renderOsdBaseDates() {
+        function renderOsdBaseDates(explicitMap) {
+            const host = document.getElementById('osdBaseDates');
+            if (!host) return;
+            const byClass = {};
+            if (explicitMap && typeof explicitMap === 'object') {
+                Object.entries(explicitMap).forEach(([k, v]) => {
+                    if (k && v) byClass[String(k).trim().toUpperCase()] = String(v).trim();
+                });
+            }
+            if (!Object.keys(byClass).length && Array.isArray(allConsumers) && allConsumers.length) {
+                const counts = {};
+                allConsumers.forEach((c) => {
+                    const cls = String(c.classDesc || '').trim().toUpperCase();
+                    const bd = String(c.baseDate || '').trim();
+                    if (!cls || !bd) return;
+                    if (!counts[cls]) counts[cls] = {};
+                    counts[cls][bd] = (counts[cls][bd] || 0) + 1;
+                });
+                Object.keys(counts).forEach((cls) => {
+                    const top = Object.entries(counts[cls]).sort((a, b) => b[1] - a[1])[0];
+                    if (top) byClass[cls] = top[0];
+                });
+            }
+            const shortLabel = (cls) => {
+                if (cls === 'DOMESTIC') return 'DOM';
+                if (cls === 'COMMERCIAL') return 'COM';
+                if (cls === 'INDUSTRIAL') return 'IND';
+                if (cls === 'AGRICULTURE') return 'AGRI';
+                return cls.length > 8 ? cls.slice(0, 8) : cls;
+            };
+            const keys = Object.keys(byClass);
+            if (keys.length) {
+                const order = ['DOMESTIC', 'COMMERCIAL', 'INDUSTRIAL', 'AGRICULTURE'];
+                keys.sort((a, b) => {
+                    const ia = order.indexOf(a), ib = order.indexOf(b);
+                    if (ia >= 0 && ib >= 0) return ia - ib;
+                    if (ia >= 0) return -1;
+                    if (ib >= 0) return 1;
+                    return a.localeCompare(b);
+                });
+                host.innerHTML = keys.map((cls) =>
+                    `<span class="osd-chip" title="${escapeHtml(cls)} Base Date"><span class="osd-k">${escapeHtml(shortLabel(cls))}</span> <span class="osd-v">${escapeHtml(byClass[cls])}</span></span>`
+                ).join('');
+                return;
+            }
             const domEl = document.getElementById('osdDomCom');
             const indEl = document.getElementById('osdInd');
             if (domEl) domEl.textContent = osdBaseDates.domCom || '—';
@@ -1731,6 +1775,7 @@
                 const hasDisconDate = (disconDateRaw !== '' && disconDateRaw.toLowerCase() !== '#n/a' && disconDateRaw !== '0');
                 const paidDateRaw = (row['PAID DATE'] || '').trim();
                 const hasPaidDate = (paidDateRaw !== '' && paidDateRaw.toLowerCase() !== '#n/a' && paidDateRaw !== '0');
+                const baseDateRaw = (row['BASE_DATE'] || '').trim();
                 const reconnectFlag = String(row['RECONNECT_NEEDED'] || '').trim().toUpperCase() === 'YES' || (hasPaidAmount && hasDisconDate);
                 const paymentHistory = String(row['PAYMENT_HISTORY'] || '').trim();
 
@@ -1745,6 +1790,7 @@
                     outstandingOSD: outstandingOSD,
                     finalPaidAmount: finalPaidAmount,
                     dateStr: hasDate ? dateStr : '',
+                    baseDate: baseDateRaw,
                     disconDate: hasDisconDate ? disconDateRaw : '',
                     paidDate: hasPaidDate ? paidDateRaw : '',
                     reconnectNeeded: reconnectFlag,
@@ -3786,8 +3832,10 @@
                 }
                 if (vmMetaData && vmMetaData.hasBase && vmMetaData.meta) {
                     const m = vmMetaData.meta;
+                    if (m.baseDates && typeof renderOsdBaseDates === 'function') {
+                        renderOsdBaseDates(m.baseDates);
+                    }
                     const bits = [];
-                    if (m.createdAt) bits.push('Base: ' + new Date(m.createdAt).toLocaleDateString('en-GB'));
                     if (m.lastPaymentAt) bits.push('Pay: ' + new Date(m.lastPaymentAt).toLocaleDateString('en-GB'));
                     if (m.lastDisconAt) bits.push('Discon: ' + new Date(m.lastDisconAt).toLocaleDateString('en-GB'));
                     if (bits.length) leftParts.push(`<span class="text-secondary">${bits.join(' · ')}</span>`);
@@ -3817,9 +3865,6 @@
                         spark = `<svg width="46" height="16" viewBox="0 0 46 16" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="1.7" points="${pts}"/></svg>`;
                     }
                     rightParts.push(`<button type="button" class="discon-drive-pill" id="btnShowPastDrives" title="View Base Data Snapshot Trend">${spark}<span>Base Trend (${allDrives.length})</span></button>`);
-                }
-                if (vmMetaData && vmMetaData.canUpload) {
-                    rightParts.push(`<a href="/disconnection_upload.html" class="btn btn-outline-primary btn-sm py-1 px-2"><i class="bi bi-cloud-upload me-1"></i>VM Upload</a>`);
                 }
 
                 if (!leftParts.length && !rightParts.length) {
