@@ -846,8 +846,38 @@
       });
     }
 
-    // Fetch Remote Apps Script Follow-Up Sync Data
+    // Fetch Follow-Ups from Oracle VM PocketBase first, with Apps Script fallback
     async function fetchRemoteFollowUps() {
+      try {
+        const vmRes = await fetch('/api/followups?module=dd_visit', { credentials: 'same-origin', cache: 'no-store' });
+        if (vmRes.ok) {
+          const vmJson = await vmRes.json();
+          if (vmJson && vmJson.status === 'success' && Array.isArray(vmJson.items)) {
+            vmJson.items.forEach(item => {
+              const conId = String(item.consumerId || '').trim();
+              if (!conId) return;
+              const extra = item.extra && typeof item.extra === 'object' ? item.extra : {};
+              const remoteRec = {
+                ...extra,
+                conId,
+                status: item.status || extra.status || '',
+                remarks: item.remarks || extra.remarks || '',
+                visitDate: item.nextActionDate || extra.visitDate || '',
+                updatedBy: item.updatedBy || extra.updatedBy || '',
+                updatedAt: item.updatedAt || extra.updatedAt || ''
+              };
+              const localRec = followUpMap[conId];
+              if (!localRec || new Date(remoteRec.updatedAt || 0) > new Date(localRec.updatedAt || 0)) {
+                followUpMap[conId] = remoteRec;
+              }
+            });
+            saveLocalFollowUps();
+            applyFilters();
+            return;
+          }
+        }
+      } catch (e) {}
+
       try {
         const res = await fetch(`${SYNC_ENDPOINT}?t=${Date.now()}`);
         if (res.ok) {

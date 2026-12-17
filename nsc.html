@@ -5544,25 +5544,36 @@
         boardFp = '';
       }
       function postJob(job) {
-        const payload = job.op === 'delete'
-          ? { action: 'delete', id: job.id }
-          : { action: 'add', id: job.id, applNo: job.applNo, at: job.at, by: job.by || '', note: job.note };
-        const body = 'data=' + encodeURIComponent(JSON.stringify(payload));
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
-        return fetch(scriptUrl, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: body, signal: ctrl ? ctrl.signal : undefined })
-          .then((res) => res.text()).then((text) => {
-            const data = parseJson(text);
-            if (!data || (data.status !== 'success' && data.status !== 'ok')) throw new Error('sync');
-            if (job.op === 'add') {
-              // Phase 3 non-blocking dual-write to Oracle VM PocketBase (/api/followups)
-              fetch('/api/followups', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ module: 'nsc', consumerId: job.applNo, remarks: job.note, updatedAt: job.at, extra: { id: job.id } })
-              }).catch(() => {});
-            }
+        const vmReq = job.op === 'delete'
+          ? fetch('/api/followups', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ module: 'nsc', entryId: job.id })
+            })
+          : fetch('/api/followups', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ module: 'nsc', consumerId: job.applNo, entryId: job.id, remarks: job.note, updatedBy: job.by || '', updatedAt: job.at, extra: { id: job.id } })
+            });
+
+        // Non-blocking Apps Script mirror during dual-run
+        if (scriptUrl) {
+          const payload = job.op === 'delete'
+            ? { action: 'delete', id: job.id }
+            : { action: 'add', id: job.id, applNo: job.applNo, at: job.at, by: job.by || '', note: job.note };
+          fetch(scriptUrl, {
+            method: 'POST',
+            credentials: 'omit',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(JSON.stringify(payload))
+          }).catch(() => {});
+        }
+
+        return vmReq.then((res) => res.json().then((data) => {
+            if (!res.ok || !data || data.status !== 'success') throw new Error('vm_sync');
             const queue = readOutbox().filter((item) => !(item && item.id === job.id && item.op === job.op));
             writeOutbox(queue);
             if (job.op === 'add') {
@@ -5570,32 +5581,53 @@
               (store[job.applNo] || []).forEach((entry) => { if (entry && entry.id === job.id) entry.sync = 'ok'; });
               writeStore(store);
             }
-          }).catch(() => {}).finally(() => { if (timer) clearTimeout(timer); });
+          })).catch(() => {});
       }
       function flushOutbox() {
-        if (!scriptUrl) return;
         if (!canDelete()) writeOutbox(readOutbox().filter((job) => job && job.op !== 'delete'));
         const job = readOutbox()[0];
         if (!job) return;
         postJob(job).then(() => { if (readOutbox().length) flushOutbox(); });
       }
       function pullComments() {
-        if (!scriptUrl || pulling) return;
+        if (pulling) return;
         pulling = true;
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
-        const join = scriptUrl.indexOf('?') >= 0 ? '&' : '?';
-        fetch(scriptUrl + join + 'list=1&t=' + Date.now(), { method: 'GET', credentials: 'omit', redirect: 'follow', signal: ctrl ? ctrl.signal : undefined })
-          .then((res) => res.text()).then((text) => {
-            const data = parseJson(text);
-            if (!data || (data.status !== 'success' && data.status !== 'ok') || !Array.isArray(data.comments)) return;
-            const before = shownFp;
-            applyRemote(data);
-            const appl = currentAppl();
-            const next = notesFor(appl).map((entry) => entry.id).sort().join('|');
-            if (next !== before) refreshOpen();
-            else if (window.nscShowingFollowups) renderNscFollowupBoard();
-          }).catch(() => {}).finally(() => { if (timer) clearTimeout(timer); pulling = false; });
+        const finishPull = (data) => {
+          if (!data || !Array.isArray(data.comments)) return;
+          const before = shownFp;
+          applyRemote(data);
+          const appl = currentAppl();
+          const next = notesFor(appl).map((entry) => entry.id).sort().join('|');
+          if (next !== before) refreshOpen();
+          else if (window.nscShowingFollowups) renderNscFollowupBoard();
+        };
+        fetch('/api/followups?module=nsc', { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+          .then((res) => res.ok ? res.json() : Promise.reject(new Error('vm_read')))
+          .then((vmData) => {
+            if (!vmData || vmData.status !== 'success' || !Array.isArray(vmData.items)) throw new Error('vm_empty');
+            finishPull({
+              status: 'success',
+              comments: vmData.items.map((x) => ({
+                id: x.entryId || x.id,
+                applNo: x.consumerId,
+                at: x.updatedAt || '',
+                by: x.updatedBy || '',
+                note: x.remarks || ''
+              })),
+              deletedIds: []
+            });
+          })
+          .catch(() => {
+            if (!scriptUrl) return;
+            const join = scriptUrl.indexOf('?') >= 0 ? '&' : '?';
+            return fetch(scriptUrl + join + 'list=1&t=' + Date.now(), { method: 'GET', credentials: 'omit', redirect: 'follow' })
+              .then((res) => res.text())
+              .then((text) => {
+                const data = parseJson(text);
+                if (data && (data.status === 'success' || data.status === 'ok')) finishPull(data);
+              }).catch(() => {});
+          })
+          .finally(() => { pulling = false; });
       }
       function enqueueUnsynced() {
         const store = readStore();
@@ -5607,23 +5639,22 @@
         });
       }
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'visible' || !scriptUrl) return;
+        if (document.visibilityState !== 'visible') return;
         pullComments();
         flushOutbox();
       });
+      enqueueUnsynced();
+      flushOutbox();
+      pullComments();
+      setInterval(() => {
+        if (document.visibilityState === 'hidden') return;
+        pullComments();
+        flushOutbox();
+      }, POLL_MS);
       fetch('/api/nsc/followup-meta', { credentials: 'same-origin' })
         .then((res) => res.ok ? res.json() : null)
         .then((data) => {
           scriptUrl = data && data.sheetScriptUrl ? String(data.sheetScriptUrl).trim() : '';
-          if (!scriptUrl) return;
-          enqueueUnsynced();
-          flushOutbox();
-          pullComments();
-          setInterval(() => {
-            if (document.visibilityState === 'hidden') return;
-            pullComments();
-            flushOutbox();
-          }, POLL_MS);
         }).catch(() => {});
     })();
 

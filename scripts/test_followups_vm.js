@@ -40,6 +40,10 @@ async function run() {
         if (mMod && r.module !== mMod[1]) return false;
         const mCon = filter.match(/consumer_id="([^"]+)"/);
         if (mCon && r.consumer_id !== mCon[1]) return false;
+        const mEntry = filter.match(/entry_id="([^"]+)"/);
+        if (mEntry && r.entry_id !== mEntry[1]) return false;
+        const mId = filter.match(/\bid="([^"]+)"/);
+        if (mId && r.id !== mId[1]) return false;
         return true;
       });
       return send(200, { items: filtered, totalItems: filtered.length });
@@ -55,6 +59,13 @@ async function run() {
       if (idx < 0) return send(404, { message: 'Not found' });
       records[idx] = { ...records[idx], ...body };
       return send(200, records[idx]);
+    }
+    if (req.method === 'DELETE' && u.pathname.startsWith('/api/collections/consumer_followups/records/')) {
+      const id = u.pathname.split('/').pop();
+      const idx = records.findIndex((r) => r.id === id);
+      if (idx < 0) return send(404, { message: 'Not found' });
+      records.splice(idx, 1);
+      return send(200, {});
     }
     return send(404, { message: 'Unhandled mock path: ' + u.pathname });
   });
@@ -113,7 +124,32 @@ async function run() {
     assert.strictEqual(zone2List.length, 1);
     assert.strictEqual(zone2List[0].consumerId, '700999888');
 
-    console.log('followups_vm tests passed (auto-collection, upsert/patch, zone isolation)');
+    // 4. Multi-entry timeline (entryId) keeps multiple comments per consumer and supports delete
+    await followupsVm.upsertFollowup({
+      zoneId: 'malda',
+      module: 'disconnection',
+      consumerId: '401649039',
+      entryId: 'uuid-1',
+      remarks: 'First visit',
+      updatedBy: 'AE'
+    });
+    await followupsVm.upsertFollowup({
+      zoneId: 'malda',
+      module: 'disconnection',
+      consumerId: '401649039',
+      entryId: 'uuid-2',
+      remarks: 'Second visit',
+      updatedBy: 'ZM'
+    });
+    const dcList = await followupsVm.listFollowups({ zoneId: 'malda', module: 'disconnection' });
+    assert.strictEqual(dcList.length, 2);
+    const delOut = await followupsVm.deleteFollowup({ zoneId: 'malda', module: 'disconnection', entryId: 'uuid-1' });
+    assert.strictEqual(delOut.deletedCount, 1);
+    const dcAfter = await followupsVm.listFollowups({ zoneId: 'malda', module: 'disconnection' });
+    assert.strictEqual(dcAfter.length, 1);
+    assert.strictEqual(dcAfter[0].entryId, 'uuid-2');
+
+    console.log('followups_vm tests passed (auto-collection, upsert/patch, zone isolation, timeline, delete)');
   } finally {
     mockPb.close();
   }

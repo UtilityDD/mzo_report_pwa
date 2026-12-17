@@ -5619,9 +5619,39 @@ app.post('/api/followups', async (req, res) => {
         const payload = {
             ...body,
             zoneId: userZoneId_(req.user),
-            updatedBy: req.user.Username || req.user.username || 'user'
+            updatedBy: String(body.updatedBy || req.user.Name || req.user.Username || req.user.username || 'user').trim()
         };
         const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/followups-vm/upsert', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify(payload)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 ? 400 : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Follow-ups VM bridge unavailable.', detail: err.message });
+    }
+});
+
+app.delete('/api/followups', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!isPortalAdmin_(req.user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Follow-ups VM bridge is not configured.' });
+    }
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const payload = {
+            zoneId: userZoneId_(req.user),
+            module: String(body.module || req.query.module || '').trim(),
+            entryId: String(body.entryId || req.query.entryId || '').trim(),
+            id: String(body.id || req.query.id || '').trim()
+        };
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/followups-vm/delete', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',

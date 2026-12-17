@@ -66,7 +66,13 @@ async function pbReq(method, apiPath, body) {
 async function ensureCollection() {
   if (collectionEnsured) return;
   try {
-    await pbReq('GET', '/api/collections/' + COLLECTION);
+    const col = await pbReq('GET', '/api/collections/' + COLLECTION);
+    const fields = Array.isArray(col && col.fields) ? col.fields : [];
+    if (fields.length && !fields.some((f) => f && f.name === 'entry_id')) {
+      await pbReq('PATCH', '/api/collections/' + COLLECTION, {
+        fields: fields.concat([{ name: 'entry_id', type: 'text' }])
+      });
+    }
     collectionEnsured = true;
     return;
   } catch (err) {
@@ -79,6 +85,7 @@ async function ensureCollection() {
       { name: 'zone_id', type: 'text', required: true },
       { name: 'module', type: 'text', required: true },
       { name: 'consumer_id', type: 'text', required: true },
+      { name: 'entry_id', type: 'text' },
       { name: 'office_code', type: 'text' },
       { name: 'office_name', type: 'text' },
       { name: 'status', type: 'text' },
@@ -99,6 +106,7 @@ function normalizeRecord(rec) {
   }
   return {
     id: rec.id,
+    entryId: rec.entry_id || (extra && extra.id ? String(extra.id) : ''),
     zoneId: rec.zone_id || '',
     module: rec.module || '',
     consumerId: rec.consumer_id || '',
@@ -154,11 +162,13 @@ async function upsertFollowup(payload) {
   const consumerId = String(payload.consumerId || '').trim();
   if (!consumerId) throw Object.assign(new Error('consumerId is required.'), { status: 400 });
 
+  const entryId = String(payload.entryId || (payload.extra && payload.extra.id) || '').trim();
   const nowIso = new Date().toISOString();
   const recordBody = {
     zone_id: z,
     module: m,
     consumer_id: consumerId,
+    entry_id: entryId,
     office_code: String(payload.officeCode || '').trim(),
     office_name: String(payload.officeName || '').trim(),
     status: String(payload.status || '').trim(),
@@ -169,11 +179,13 @@ async function upsertFollowup(payload) {
     updated_at: String(payload.updatedAt || nowIso)
   };
 
-  const filter = [
+  const filterParts = [
     'zone_id="' + escapePbFilter(z) + '"',
     'module="' + escapePbFilter(m) + '"',
     'consumer_id="' + escapePbFilter(consumerId) + '"'
-  ].join(' && ');
+  ];
+  if (entryId) filterParts.push('entry_id="' + escapePbFilter(entryId) + '"');
+  const filter = filterParts.join(' && ');
   const existing = await pbReq(
     'GET',
     '/api/collections/' + COLLECTION + '/records?' + new URLSearchParams({ perPage: '1', filter }).toString()
@@ -186,6 +198,31 @@ async function upsertFollowup(payload) {
     saved = await pbReq('POST', '/api/collections/' + COLLECTION + '/records', recordBody);
   }
   return normalizeRecord(saved);
+}
+
+async function deleteFollowup(payload) {
+  await ensureCollection();
+  const { z, m } = validateZoneAndModule(payload.zoneId, payload.module);
+  const entryId = String(payload.entryId || '').trim();
+  const recId = String(payload.id || '').trim();
+  if (!entryId && !recId) throw Object.assign(new Error('entryId or id is required.'), { status: 400 });
+
+  const filterParts = ['zone_id="' + escapePbFilter(z) + '"'];
+  if (m) filterParts.push('module="' + escapePbFilter(m) + '"');
+  if (entryId) filterParts.push('entry_id="' + escapePbFilter(entryId) + '"');
+  else filterParts.push('id="' + escapePbFilter(recId) + '"');
+
+  const found = await pbReq(
+    'GET',
+    '/api/collections/' + COLLECTION + '/records?' + new URLSearchParams({ perPage: '10', filter: filterParts.join(' && ') }).toString()
+  );
+  const items = Array.isArray(found && found.items) ? found.items : [];
+  let deletedCount = 0;
+  for (const item of items) {
+    await pbReq('DELETE', '/api/collections/' + COLLECTION + '/records/' + encodeURIComponent(item.id));
+    deletedCount++;
+  }
+  return { deletedCount };
 }
 
 async function readJsonBody(req) {
@@ -227,6 +264,11 @@ async function handle(req, res, url) {
       }
       return jsonOut(res, 200, { status: 'success', savedCount, errorCount: errors.length, errors: errors.slice(0, 20) });
     }
+    if (req.method === 'POST' && url.pathname === '/api/followups-vm/delete') {
+      const body = await readJsonBody(req);
+      const out = await deleteFollowup(body);
+      return jsonOut(res, 200, { status: 'success', deletedCount: out.deletedCount });
+    }
     return jsonOut(res, 404, { status: 'error', error: 'Not found.' });
   } catch (err) {
     const status = err && err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
@@ -243,6 +285,7 @@ function resetCacheForTest() {
 module.exports = {
   listFollowups,
   upsertFollowup,
+  deleteFollowup,
   handle,
   resetCacheForTest
 };

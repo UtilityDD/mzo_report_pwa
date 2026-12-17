@@ -2889,7 +2889,6 @@
         }
 
         function enqueueUnsyncedFollowups() {
-            if (!followupScriptUrl) return;
             const store = readFollowupStore();
             const hidden = hiddenFollowupIds();
             let changed = false;
@@ -2985,30 +2984,50 @@
         }
 
         function postFollowupJob(job) {
-            const payload = job.op === 'delete'
-                ? { action: 'delete', id: job.id }
-                : { action: 'add', id: job.id, conId: job.conId, at: job.at, by: job.by || '', note: job.note };
-            const body = 'data=' + encodeURIComponent(JSON.stringify(payload));
-            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
-            return fetch(followupScriptUrl, {
-                method: 'POST',
-                credentials: 'omit',
-                redirect: 'follow',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: body,
-                signal: ctrl ? ctrl.signal : undefined
-            }).then((res) => res.text().then((text) => {
-                const data = parseFollowupJson(text);
-                if (!data || (data.status !== 'success' && data.status !== 'ok')) {
+            const vmReq = job.op === 'delete'
+                ? fetch('/api/followups', {
+                    method: 'DELETE',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ module: 'disconnection', entryId: job.id })
+                })
+                : fetch('/api/followups', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        module: 'disconnection',
+                        consumerId: job.conId,
+                        entryId: job.id,
+                        remarks: job.note,
+                        updatedBy: job.by || '',
+                        updatedAt: job.at,
+                        extra: { id: job.id }
+                    })
+                });
+            // Non-blocking Apps Script mirror during dual-run
+            if (followupScriptUrl) {
+                const payload = job.op === 'delete'
+                    ? { action: 'delete', id: job.id }
+                    : { action: 'add', id: job.id, conId: job.conId, at: job.at, by: job.by || '', note: job.note };
+                fetch(followupScriptUrl, {
+                    method: 'POST',
+                    credentials: 'omit',
+                    redirect: 'follow',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'data=' + encodeURIComponent(JSON.stringify(payload))
+                }).catch(() => {});
+            }
+            return vmReq.then((res) => res.json().then((data) => {
+                if (!res.ok || !data || data.status !== 'success') {
                     throw new Error((data && data.message) || 'Follow-up sync failed');
                 }
                 return data;
-            })).finally(() => { if (timer) clearTimeout(timer); });
+            }));
         }
 
         function flushFollowupOutbox() {
-            if (followupFlushing || !followupScriptUrl) return Promise.resolve();
+            if (followupFlushing) return Promise.resolve();
             followupFlushing = true;
             if (!canDeleteFollowup()) {
                 writeFollowupOutbox(readFollowupOutbox().filter((job) => job && job.op !== 'delete'));
@@ -3043,24 +3062,39 @@
         }
 
         function pullFollowupComments() {
-            if (followupPulling || !followupScriptUrl) return Promise.resolve();
+            if (followupPulling) return Promise.resolve();
             followupPulling = true;
-            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
-            const join = followupScriptUrl.indexOf('?') >= 0 ? '&' : '?';
-            const url = followupScriptUrl + join + 'list=1&t=' + Date.now();
-            return fetch(url, {
+            return fetch('/api/followups?module=disconnection', {
                 method: 'GET',
-                credentials: 'omit',
-                redirect: 'follow',
-                signal: ctrl ? ctrl.signal : undefined
-            }).then((res) => res.text()).then((text) => {
-                const data = parseFollowupJson(text);
-                if (!data || (data.status !== 'success' && data.status !== 'ok') || !Array.isArray(data.comments)) return;
-                applyRemoteFollowups(data);
+                credentials: 'same-origin',
+                cache: 'no-store'
+            }).then((res) => res.ok ? res.json() : Promise.reject(new Error('vm_read'))).then((vmData) => {
+                if (!vmData || vmData.status !== 'success' || !Array.isArray(vmData.items)) throw new Error('vm_empty');
+                applyRemoteFollowups({
+                    status: 'success',
+                    comments: vmData.items.map((x) => ({
+                        id: x.entryId || x.id,
+                        conId: x.consumerId,
+                        at: x.updatedAt || '',
+                        by: x.updatedBy || '',
+                        note: x.remarks || ''
+                    })),
+                    deletedIds: []
+                });
                 maybeRefreshFollowupList();
-            }).catch(() => {}).finally(() => {
-                if (timer) clearTimeout(timer);
+            }).catch(() => {
+                if (!followupScriptUrl) return;
+                const join = followupScriptUrl.indexOf('?') >= 0 ? '&' : '?';
+                const url = followupScriptUrl + join + 'list=1&t=' + Date.now();
+                return fetch(url, { method: 'GET', credentials: 'omit', redirect: 'follow' })
+                    .then((res) => res.text())
+                    .then((text) => {
+                        const data = parseFollowupJson(text);
+                        if (!data || (data.status !== 'success' && data.status !== 'ok') || !Array.isArray(data.comments)) return;
+                        applyRemoteFollowups(data);
+                        maybeRefreshFollowupList();
+                    }).catch(() => {});
+            }).finally(() => {
                 followupPulling = false;
             });
         }
@@ -3068,23 +3102,22 @@
         function startFollowupSync() {
             if (followupPollTimer) return;
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState !== 'visible' || !followupScriptUrl) return;
+                if (document.visibilityState !== 'visible') return;
                 pullFollowupComments();
                 flushFollowupOutbox();
             });
+            enqueueUnsyncedFollowups();
+            flushFollowupOutbox();
+            pullFollowupComments();
+            followupPollTimer = setInterval(() => {
+                if (document.visibilityState === 'hidden') return;
+                pullFollowupComments();
+                flushFollowupOutbox();
+            }, FOLLOWUP_POLL_MS);
             fetch('/api/disconnection/meta', { credentials: 'same-origin' })
                 .then((res) => res.ok ? res.json() : null)
                 .then((data) => {
                     followupScriptUrl = data && data.sheetScriptUrl ? String(data.sheetScriptUrl).trim() : '';
-                    if (!followupScriptUrl) return;
-                    enqueueUnsyncedFollowups();
-                    flushFollowupOutbox();
-                    pullFollowupComments();
-                    followupPollTimer = setInterval(() => {
-                        if (document.visibilityState === 'hidden') return;
-                        pullFollowupComments();
-                        flushFollowupOutbox();
-                    }, FOLLOWUP_POLL_MS);
                 })
                 .catch(() => {});
         }
