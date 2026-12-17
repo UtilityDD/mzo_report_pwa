@@ -386,6 +386,7 @@ class DataHub {
     // the caller sets contentCheck.
     _trustProbeVersion(dataset, opts, remoteVer) {
         if (!remoteVer) return false;
+        if (String(remoteVer).indexOf('z:') === 0) return true;
         const forceCheck = !!(opts && opts.forceCheck);
         const contentCheck = !!(opts && opts.contentCheck);
         if (contentCheck && this._isLengthOnlyVersion(remoteVer)) return false;
@@ -821,18 +822,23 @@ class DataHub {
                 const catalogCsv = String((opts && opts.catalogCsvUrl) || '').trim();
                 if (catalogCsv) fetchUrl = catalogCsv;
 
-                if (catalogVer) {
+                let isVmZoneFetch = false;
+                if (VM_DATASET_SLUGS[key]) {
+                    const vmManifest = await this._getVmZoneManifest(force || forceCheck);
+                    const vmEntry = vmManifest && vmManifest.datasets && vmManifest.datasets[VM_DATASET_SLUGS[key]];
+                    if (vmEntry && vmEntry.file) {
+                        isVmZoneFetch = true;
+                        fallbackUrl = fetchUrl;
+                        const vmVer = vmEntry.version ? this._usableVersion(vmEntry.version) : '';
+                        fetchUrl = VM_ZONES_BASE + '/' + encodeURIComponent(this._activeZoneId()) + '/' + vmEntry.file
+                            + (vmVer ? ('?v=' + encodeURIComponent(vmVer)) : '');
+                        if (vmVer) remoteVer = vmVer;
+                    }
+                }
+                if (!isVmZoneFetch && catalogVer) {
                     remoteVer = this._usableVersion(
                         catalogVer.indexOf(':') === 1 ? catalogVer : 'v:' + catalogVer
                     );
-                } else if (VM_DATASET_SLUGS[key]) {
-                    const vmManifest = await this._getVmZoneManifest(force);
-                    const vmEntry = vmManifest && vmManifest.datasets && vmManifest.datasets[VM_DATASET_SLUGS[key]];
-                    if (vmEntry && vmEntry.file) {
-                        fallbackUrl = fetchUrl;
-                        fetchUrl = VM_ZONES_BASE + '/' + encodeURIComponent(this._activeZoneId()) + '/' + vmEntry.file;
-                        if (vmEntry.version) remoteVer = this._usableVersion(vmEntry.version);
-                    }
                 }
                 if (!fallbackUrl && !catalogVer) {
                     if (dataset.versionUrl) {
@@ -931,7 +937,7 @@ class DataHub {
                 for (let attempt = 0; attempt < 2; attempt++) {
                     const headers = {};
                     const stored = this._readStoredVersion(key);
-                    if (allowConditional && stored && !/docs\.google\.com|spreadsheets\.google\.com/i.test(fetchUrl)) {
+                    if (allowConditional && stored && !isVmZoneFetch && !/docs\.google\.com|spreadsheets\.google\.com/i.test(fetchUrl)) {
                         if (stored.indexOf('m:') === 0) {
                             const lm = stored.slice(2).split('|')[0];
                             if (lm) headers['If-Modified-Since'] = lm;
@@ -946,7 +952,7 @@ class DataHub {
                     try {
                         response = await this._fetchWithTimeout(fetchUrl, {
                             credentials: /\/api\//.test(fetchUrl) ? 'same-origin' : 'omit',
-                            cache: /docs\.google\.com|spreadsheets\.google\.com|googleusercontent\.com/i.test(fetchUrl) ? 'no-store' : 'default',
+                            cache: (isVmZoneFetch || /docs\.google\.com|spreadsheets\.google\.com|googleusercontent\.com/i.test(fetchUrl)) ? 'no-store' : 'default',
                             headers
                         }, timeoutMs);
                     } catch (fetchErr) {
@@ -954,6 +960,7 @@ class DataHub {
                         if (fallbackUrl && fetchUrl !== fallbackUrl) {
                             fetchUrl = fallbackUrl;
                             fallbackUrl = '';
+                            isVmZoneFetch = false;
                             remoteVer = '';
                             allowConditional = false;
                             continue;
@@ -968,6 +975,7 @@ class DataHub {
                     if (!response.ok && response.status !== 304 && fallbackUrl && fetchUrl !== fallbackUrl) {
                         fetchUrl = fallbackUrl;
                         fallbackUrl = '';
+                        isVmZoneFetch = false;
                         remoteVer = '';
                         allowConditional = false;
                         continue;
@@ -1017,7 +1025,7 @@ class DataHub {
                     data,
                     remoteVer,
                     headerVer,
-                    preferBody: forceCheck && !dataset.versionUrl
+                    preferBody: forceCheck && !dataset.versionUrl && !/^z:/.test(String(remoteVer || ''))
                 });
                 if (decision.same) {
                     if (decision.storeVer) this._writeStoredVersion(key, decision.storeVer);
