@@ -59,10 +59,9 @@
   <main class="wrap">
     <section class="card">
       <h1>CMO Grievance Register</h1>
-      <p class="muted">Replace the raw register from an Excel or CSV file.</p>
+      <p class="muted">Publish the CMO Grievance register directly to Oracle VM (with parallel Google Sheet sync during transition).</p>
       <div id="setupNotice" class="notice" hidden>
-        Upload is not configured. An administrator must deploy the CMO Apps Script and set
-        <code>CMO_UPLOAD_SCRIPT_URL</code> and <code>CMO_UPLOAD_SHARED_SECRET</code> on the server.
+        Upload is not configured. Configure the Oracle VM bridge (<code>STOCK_ALLOTMENT_VM_URL</code>) or CMO Apps Script on the server.
       </div>
       <p id="accessStatus" class="muted" role="status">Checking admin access…</p>
 
@@ -73,20 +72,21 @@
         <strong id="fileName"></strong>
         <p id="rowSummary" class="muted" style="margin:.35rem 0 0;"></p>
         <p class="muted" style="margin:.55rem 0 0;">
-          The replacement writes <strong>Sheet1, columns A:L from row 2</strong> and ignores the source S.No.
-          Row 1, formula columns M:O, and Sheet4 are left untouched. If a Report Date is entered below, it is applied to column P for imported rows; otherwise existing dates in P are preserved.
+          Publishes directly to <strong>Oracle VM (<code>cmo.csv.gz</code>)</strong> — automatically computing
+          <strong>Name, Phone, Pending With, Report Date, and Grievance Since</strong> from the 12 raw columns (ignoring S.No).
+          Parallel Google Sheet sync also runs in the background while active.
         </p>
-        <label class="muted" for="reportDate"><strong>Report Date (optional)</strong></label>
+        <label class="muted" for="reportDate"><strong>Report Date</strong></label>
         <div class="row"><input id="reportDate" type="date" aria-describedby="reportDateHelp" /></div>
         <p id="reportDateHelp" class="muted" style="margin:.35rem 0 0;">
-          Leave blank to keep the current dates in column P.
+          Auto-filled from filename when detected; defaults to today if left blank.
         </p>
         <label class="confirm">
           <input id="confirmReplace" type="checkbox" />
-          <span>I confirm that this file should replace the existing raw register rows and, if entered, set the Report Date for those rows.</span>
+          <span>I confirm that this file should replace the live CMO Grievance dataset on Oracle VM.</span>
         </label>
         <div class="row">
-          <button id="uploadBtn" class="primary" type="button" disabled>Replace raw register</button>
+          <button id="uploadBtn" class="primary" type="button" disabled>Publish to Oracle VM</button>
           <a class="link" href="/cmo.html">Open CMO report</a>
           <a class="link" href="/index.html">Home</a>
         </div>
@@ -163,6 +163,8 @@
         try {
           const result = await parseFile(file);
           prepared = result;
+          const dm = String(file.name || '').match(/(\d{2})[_.-](\d{2})[_.-](20\d{2})/);
+          if (dm) $('reportDate').value = dm[3] + '-' + dm[2] + '-' + dm[1];
           $('fileName').textContent = file.name;
           $('rowSummary').textContent =
             result.rowsRead.toLocaleString() + ' rows read · ' +
@@ -186,7 +188,7 @@
         if (!prepared || !selectedFile || !configured || !$('confirmReplace').checked || busy) return;
         busy = true;
         updateButton();
-        showMessage('', 'Replacing the raw register… Keep this page open.');
+        showMessage('', 'Publishing CMO Grievance dataset to Oracle VM… Keep this page open.');
         try {
           const requestBody = JSON.stringify({
             headers: prepared.headers,
@@ -216,14 +218,12 @@
             refreshNote = ' The sheet was updated, but this browser could not refresh the CMO report data; reload the report later.';
           }
           showMessage('ok',
-            'Replaced ' + Number(result.rowsReplaced).toLocaleString() + ' raw rows in Sheet1 (' +
+            'Published ' + Number(result.rowsReplaced).toLocaleString() + ' rows to ' + (result.targetTab || 'Oracle VM') + ' (' +
             Number(result.rowsAccepted).toLocaleString() + ' accepted, ' +
-            Number(result.rowsRejected).toLocaleString() + ' rejected). ' +
-            'Row 1, formula columns M:O, and Sheet4 were not changed. ' +
-            (result.reportDate
-              ? 'Column P was set to ' + result.reportDate + ' for imported rows.'
-              : 'Existing dates in column P were preserved.') +
-            (datasetVersion ? ' New local CMO dataset version: ' + datasetVersion + '.' : '') +
+            Number(result.rowsRejected).toLocaleString() + ' rejected)' +
+            (result.sheetSynced ? ' · Parallel Google Sheet synced' : '') +
+            (result.reportDate ? ' · Report Date: ' + result.reportDate : '') +
+            (datasetVersion ? ' · Version: ' + datasetVersion : '') + '.' +
             refreshNote);
           prepared = null;
           $('preview').hidden = true;

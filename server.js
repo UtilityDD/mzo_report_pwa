@@ -3823,8 +3823,8 @@ app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
     return res.json({
         status: 'success',
         canUpload: true,
-        configured: Boolean(cmoUploadScriptUrl_()),
-        targetTab: 'Sheet1',
+        configured: Boolean(stockAllotmentVmConfigured_() || cmoUploadScriptUrl_()),
+        targetTab: stockAllotmentVmConfigured_() ? 'Oracle VM (cmo.csv.gz)' : 'Sheet1',
         firstDataRow: 2
     });
 });
