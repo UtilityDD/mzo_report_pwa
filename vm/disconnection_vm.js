@@ -102,6 +102,7 @@ function computeSummary(base, payments, discons) {
   let totalOsd = 0;
   let paidCount = 0;
   let paidAmt = 0;
+  let rawPaidAmt = 0;
   let disconOnlyCount = 0;
   let reconnectCount = 0;
   let pendingCount = 0;
@@ -118,7 +119,10 @@ function computeSummary(base, payments, discons) {
 
     if (hasPay) {
       paidCount++;
-      paidAmt += Number(pay.totalPaid) || 0;
+      const actualPaid = Number(pay.totalPaid) || 0;
+      rawPaidAmt += actualPaid;
+      // Cap summary recovery at Base OSD so post-base new bills don't inflate recovery > 100%
+      paidAmt += Math.min(actualPaid, osd);
       if (hasDisc) reconnectCount++;
     } else if (hasDisc) {
       disconOnlyCount++;
@@ -132,6 +136,7 @@ function computeSummary(base, payments, discons) {
     totalOsd: Math.round(totalOsd * 100) / 100,
     paidCount,
     paidAmt: Math.round(paidAmt * 100) / 100,
+    rawPaidAmt: Math.round(rawPaidAmt * 100) / 100,
     disconOnlyCount,
     reconnectCount,
     pendingCount,
@@ -139,13 +144,44 @@ function computeSummary(base, payments, discons) {
   };
 }
 
+function loadRepeatCounts(zoneId) {
+  const drivesDir = path.join(disconDir(zoneId), 'drives');
+  const counts = Object.create(null);
+  if (!fs.existsSync(drivesDir)) return counts;
+  const files = fs.readdirSync(drivesDir)
+    .filter((f) => f.startsWith('pending_ids_') && f.endsWith('.json.gz'))
+    .sort()
+    .slice(-3);
+  for (const f of files) {
+    const arr = readJsonGz(path.join(drivesDir, f), []);
+    if (!Array.isArray(arr)) continue;
+    for (const id of arr) {
+      const cid = normConId(id);
+      if (cid) counts[cid] = (counts[cid] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+function prunePendingIdFiles(drivesDir) {
+  if (!fs.existsSync(drivesDir)) return;
+  const files = fs.readdirSync(drivesDir)
+    .filter((f) => f.startsWith('pending_ids_') && f.endsWith('.json.gz'))
+    .sort();
+  while (files.length > 3) {
+    const oldest = files.shift();
+    try { fs.unlinkSync(path.join(drivesDir, oldest)); } catch (_) {}
+  }
+}
+
 function compileAndPublishCsv(zoneId, state, reportDate) {
   const { base, payments, discons, meta } = state;
+  const repeatCounts = loadRepeatCounts(zoneId);
   const header = [
     'CCC_CODE', 'MRU', 'CON_ID', 'NAME', 'ADDRESS', 'NOTOSD', 'CLASS_DESC',
     'METER_NO', 'REG_MOB_NO', 'PAID DATE', 'PAID AMOUNT', 'DISCONNECTION DATE',
     'PAID/DISCON DATE', 'FINAL PAID AMOUNT', 'BILL DISPUTE', 'GOVT STAT',
-    'BASE_DATE', 'RECONNECT_NEEDED', 'PAYMENT_HISTORY'
+    'BASE_DATE', 'RECONNECT_NEEDED', 'PAYMENT_HISTORY', 'REPEAT_COUNT'
   ];
 
   const lines = [header.join(',')];
@@ -187,7 +223,8 @@ function compileAndPublishCsv(zoneId, state, reportDate) {
       r.govtStat || '',
       fmtDateDot(r.baseDate || ''),
       reconnectFlag,
-      payHist
+      payHist,
+      String(repeatCounts[cid] || 0)
     ];
     lines.push(row.map(csvCell).join(','));
   }
@@ -247,6 +284,18 @@ function saveBaseDrive(zoneId, payload) {
       path.join(prev.dir, 'drives', `${stamp}_${archId}.json`),
       JSON.stringify(archivedDrive, null, 2)
     );
+    // Save compact gzipped list of still-pending CON_IDs (keep last 3 drives only for Repeat/Chronic Defaulter badge)
+    const stillPendingIds = [];
+    for (const r of prev.base) {
+      const cid = normConId(r.conId);
+      const pay = prev.payments[cid];
+      const disc = prev.discons[cid];
+      const hasPay = !!(pay && (Number(pay.totalPaid) > 0 || pay.latestPaidDate));
+      const hasDisc = !!(disc && disc.disconDate);
+      if (!hasPay && !hasDisc && cid) stillPendingIds.push(cid);
+    }
+    writeJsonGz(path.join(prev.dir, 'drives', `pending_ids_${stamp}_${archId}.json.gz`), stillPendingIds);
+    prunePendingIdFiles(path.join(prev.dir, 'drives'));
   }
 
   // Deduplicate by normalized CON_ID (keep newer baseDate if duplicate)

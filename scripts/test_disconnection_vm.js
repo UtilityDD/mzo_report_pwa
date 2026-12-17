@@ -68,7 +68,7 @@ try {
   assert(csv.includes('15.12.2026,5000.00,12.12.2026,15.12.2026,5000.00'));
   assert(csv.includes('10.12.2026:2000.00 | 15.12.2026:3000.00'));
 
-  // 5. Replace Base Drive -> archives old drive cleanly
+  // 5. Replace Base Drive -> archives old drive cleanly & tracks Repeat/Chronic pending CON_ID (304060281)
   const b2 = disconVm.saveBaseDrive('malda', {
     uploadedBy: 'admin',
     rows: [{ cccCode: '6611101', conId: '304060281', name: 'NEW', osd: 1000, classDesc: 'DOMESTIC', baseDate: '20261217' }]
@@ -76,8 +76,18 @@ try {
   assert.strictEqual(b2.archivedPrevious, true);
   assert.strictEqual(b2.summary.baseCount, 1);
   assert.strictEqual(disconVm.listPastDrives('malda').length, 1);
+  const csv2 = zlib.gunzipSync(fs.readFileSync(path.join(tmpDir, 'malda', 'disconnection.csv.gz'))).toString('utf8');
+  assert(csv2.includes('REPEAT_COUNT'));
+  assert(csv2.includes(',1\n'));
 
-  console.log('disconnection_vm tests passed (base, multi-pay sum/dedupe, reconnect flag, archive)');
+  // 6. Verify overpayment is capped at OSD in summary (rawPaidAmt preserves actual payment)
+  const pOver = disconVm.applyPayments('malda', {
+    entries: [{ conId: '304060281', date: '20261217', amount: 1850, receiptNo: 'OVR1' }]
+  });
+  assert.strictEqual(pOver.summary.paidAmt, 1000);
+  assert.strictEqual(pOver.summary.rawPaidAmt, 1850);
+
+  console.log('disconnection_vm tests passed (base, multi-pay sum/dedupe, reconnect flag, archive, repeat count, capped recovery)');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
