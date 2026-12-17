@@ -2598,7 +2598,8 @@ async function dualPublishZoneSnapshot_(dataset, csv, reportDate) {
     try {
         const qs = new URLSearchParams({
             dataset: String(dataset).trim().toLowerCase(),
-            reportDate: String(reportDate || '').trim()
+            reportDate: String(reportDate || '').trim(),
+            replaceScope: 'zone'
         });
         const resp = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
             method: 'POST',
@@ -3890,6 +3891,20 @@ app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
             : 'Apps Script did not confirm the replacement.';
         console.error('[CMO upload] Apps Script replacement failed (HTTP ' + response.status + '): ' + message);
         return res.status(502).json({ status: 'error', message: message });
+    }
+
+    // Immediately mirror updated formula-evaluated CMO sheet into Oracle VM so users see it without waiting 15 min
+    try {
+        const cmoSheetUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv&_t=' + Date.now();
+        const csvRes = await fetch(cmoSheetUrl, { redirect: 'follow' });
+        if (csvRes.ok) {
+            const cmoCsv = await csvRes.text();
+            if (cmoCsv && cmoCsv.trim()) {
+                await dualPublishZoneSnapshot_('cmo', cmoCsv, prepared.reportDate || '');
+            }
+        }
+    } catch (e) {
+        console.warn('[CMO upload] Immediate VM mirror skipped:', e && e.message);
     }
 
     return res.json({
