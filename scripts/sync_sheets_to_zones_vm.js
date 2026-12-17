@@ -49,11 +49,12 @@ function loadEnvFile(filePath) {
 }
 
 function parseArgs(argv) {
-  const args = { only: null, preview: false, replaceScope: '' };
+  const args = { only: null, exclude: null, preview: false, replaceScope: '' };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--preview' || a === '--dry-run') args.preview = true;
     else if (a === '--only' && argv[i + 1]) args.only = new Set(argv[++i].split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+    else if (a === '--exclude' && argv[i + 1]) args.exclude = new Set(argv[++i].split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
     else if (a === '--replace-scope' && argv[i + 1]) args.replaceScope = argv[++i].trim().toLowerCase();
   }
   return args;
@@ -70,7 +71,8 @@ async function run() {
     process.exit(1);
   }
 
-  const list = args.only ? DATASETS.filter((d) => args.only.has(d.slug)) : DATASETS;
+  let list = args.only ? DATASETS.filter((d) => args.only.has(d.slug)) : DATASETS.slice();
+  if (args.exclude) list = list.filter((d) => !args.exclude.has(d.slug));
   if (!list.length) {
     console.error('No matching datasets selected. Available:', DATASETS.map((d) => d.slug).join(', '));
     process.exit(1);
