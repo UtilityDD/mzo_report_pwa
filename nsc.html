@@ -2345,8 +2345,11 @@
 
 
     <!-- Detailed Analysis: one flat table. A row opens the next tab already filtered. -->
-    <h2 class="section-title mb-2">Detailed Analysis <span id="kpiFilterBadge" class="badge ms-2"
-        style="font-size:0.7rem;display:none;"></span></h2>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+      <h2 class="section-title mb-0">Detailed Analysis <span id="kpiFilterBadge" class="badge ms-2"
+          style="font-size:0.7rem;display:none;"></span></h2>
+      <span id="nscZoneTrendHost"></span>
+    </div>
     <div id="analysisBreadcrumb" class="d-flex flex-wrap align-items-center gap-1 mb-2" style="font-size:0.78rem;"></div>
     <ul class="nav nav-pills mb-3 flex-wrap" id="pills-tab" role="tablist" style="gap:6px;">
       <li class="nav-item" id="regionTabItem"><button class="nav-link" type="button" data-analysis="region">Region</button></li>
@@ -4556,27 +4559,33 @@
       if (!list.length || (tab !== 'delay2' && !total)) {
         return note + '<div class="card-body text-center p-4"><h5 class="mb-0">No pending cases in this view</h5></div>';
       }
+      const isOfficeTab = ['region', 'division', 'ccc'].indexOf(tab) !== -1;
+      const showTrendCol = isOfficeTab && window.nscTrendReady && typeof window.nscTrendCellHtml === 'function';
       let body = '';
       list.forEach((row) => {
         const percent = total ? ((row.count / total) * 100).toFixed(1) : '0.0';
         const avgPoles = row.count ? (row.poleSum / row.count).toFixed(1) : '0.0';
+        const trendCell = showTrendCol ? window.nscTrendCellHtml(tab, row.key, row.count) : '';
         body += '<tr data-drill="' + tab + '" data-value="' + escHtml(row.key) + '" style="cursor:pointer;">' +
           '<td>' + escHtml(row.key) + '</td>' +
+          trendCell +
           '<td class="text-end">' + row.count + '</td>' +
           '<td class="text-end">' + row.poleSum + '</td>' +
-          (['region', 'division', 'ccc'].indexOf(tab) !== -1
+          (isOfficeTab
             ? '<td class="text-end">' + avgPoles + '</td>'
             : '') +
           '<td class="text-end">' + percent + '%</td></tr>';
       });
       const active = summarySort[tab] || ((tab === 'delay' || tab === 'delay2') ? null : { key: 'count', dir: 'desc' });
-      const officeAverageColumn = ['region', 'division', 'ccc'].indexOf(tab) !== -1
+      const officeAverageColumn = isOfficeTab
         ? sortTh('avgPole', 'Poles / Consumer', 'text-end', active)
         : '';
+      const trendHeader = showTrendCol ? '<th class="text-end" style="white-space:nowrap;">Trend</th>' : '';
       return note +
         '<div class="analysis-block">' +
         '<div class="table-responsive"><table class="table table-hover table-sm mb-0"><thead><tr>' +
         sortTh('name', summaryTitle(tab), '', active) +
+        trendHeader +
         sortTh('count', 'Count', 'text-end', active) +
         sortTh('pole', 'Pole Count', 'text-end', active) +
         officeAverageColumn +
@@ -5129,6 +5138,53 @@
 
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 
+  <!-- NSC Trading-App Trend Modal -->
+  <div class="modal fade" id="nscTrendModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content">
+        <div class="modal-header border-bottom-0 pb-1">
+          <div>
+            <div class="d-flex align-items-center gap-2">
+              <h5 class="modal-title fw-bold mb-0" id="nscTrendModalTitle">Trend</h5>
+              <span class="badge bg-secondary-subtle text-secondary-emphasis" id="nscTrendLevelBadge" style="font-size:0.68rem;"></span>
+            </div>
+            <div class="d-flex align-items-baseline gap-2 mt-1 flex-wrap">
+              <span class="fs-4 fw-bold font-monospace" id="nscTrendCurrentVal">—</span>
+              <span id="nscTrendDeltaBadge" class="nsc-trend-delta-lg"></span>
+              <span id="nscTrendAvgBadge" class="small text-secondary"></span>
+            </div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body pt-1">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div class="btn-group btn-group-sm" role="group" id="nscTrendRangeGroup">
+              <button type="button" class="btn btn-outline-secondary" data-range="14">14D</button>
+              <button type="button" class="btn btn-outline-secondary" data-range="30">30D</button>
+              <button type="button" class="btn btn-outline-secondary active" data-range="90">90D</button>
+              <button type="button" class="btn btn-outline-secondary" data-range="all">ALL</button>
+            </div>
+            <label class="d-flex align-items-center gap-1 small text-secondary mb-0" style="cursor:pointer;">
+              <input type="checkbox" id="nscTrendOver30Chk" class="form-check-input mt-0" />
+              Show &gt;30d line
+            </label>
+          </div>
+          <div style="position:relative;height:250px;width:100%;">
+            <canvas id="nscTrendChartCanvas"></canvas>
+          </div>
+          <div class="nsc-trend-stats mt-3" id="nscTrendStats"></div>
+          <div id="nscTrendAdminBar" class="d-none mt-3 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span class="small text-secondary">Admin: drop a bad snapshot day</span>
+            <div class="d-flex align-items-center gap-2">
+              <select id="nscTrendDeleteSelect" class="form-select form-select-sm" style="width:auto;"></select>
+              <button type="button" id="nscTrendDeleteBtn" class="btn btn-outline-danger btn-sm">Delete day</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- NSC follow-up modal -->
   <div class="modal fade" id="nscFollowupModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
@@ -5171,6 +5227,43 @@
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow: hidden; text-overflow: ellipsis; white-space: normal;
     }
+    .nsc-trend-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 7px 2px 5px; border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(148, 163, 184, 0.08);
+      color: inherit; font-size: 0.72rem; line-height: 1;
+      cursor: pointer; transition: border-color 0.15s, background 0.15s;
+      white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .nsc-trend-pill:hover { border-color: #3b82f6; background: rgba(59, 130, 246, 0.12); }
+    .nsc-trend-spark { display: block; width: 54px; height: 18px; overflow: visible; }
+    .nsc-trend-delta { font-weight: 600; font-size: 0.7rem; }
+    .nsc-trend-good { color: #10b981; }
+    .nsc-trend-bad { color: #ef4444; }
+    .nsc-trend-flat { color: #94a3b8; }
+    .nsc-trend-delta-lg {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .nsc-trend-delta-lg.nsc-trend-good { background: rgba(16, 185, 129, 0.14); color: #10b981; }
+    .nsc-trend-delta-lg.nsc-trend-bad { background: rgba(239, 68, 68, 0.14); color: #ef4444; }
+    .nsc-trend-delta-lg.nsc-trend-flat { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+    .nsc-trend-stats {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+    }
+    @media (max-width: 576px) {
+      .nsc-trend-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nsc-trend-spark { width: 42px; height: 16px; }
+    }
+    .nsc-trend-stat {
+      border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px;
+      padding: 6px 8px; background: rgba(148, 163, 184, 0.05);
+    }
+    .nsc-trend-stat-lbl { font-size: 0.68rem; color: var(--mzo-text-2, #6c757d); text-transform: uppercase; letter-spacing: 0.03em; }
+    .nsc-trend-stat-val { font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .nsc-trend-stat-sub { font-size: 0.66rem; color: var(--mzo-text-2, #6c757d); }
   </style>
 
   <!-- Consumer Detail Modal -->
@@ -5195,6 +5288,341 @@
   </div>
 
   <script>
+    (function nscInlineTrend() {
+      let trendPayload = null;
+      let trendChart = null;
+      let modalInst = null;
+      let activeCtx = null; // { level, name, liveCount }
+      let activeRange = '90';
+      let showOver30 = false;
+
+      const REGION_ALIASES = {
+        'malda': 'Malda', 'malda region': 'Malda',
+        'raiganj': 'Raiganj', 'uttar dinajpur': 'Raiganj', 'u/dinajpur': 'Raiganj', 'u/d': 'Raiganj', 'ud': 'Raiganj', 'uttar dinajpur region': 'Raiganj', 'u/dinajpur region': 'Raiganj',
+        'balurghat': 'Balurghat', 'dakshin dinajpur': 'Balurghat', 'd/dinajpur': 'Balurghat', 'd/d': 'Balurghat', 'dd': 'Balurghat', 'dakshin dinajpur region': 'Balurghat', 'd/dinajpur region': 'Balurghat'
+      };
+
+      function normName(raw) {
+        return String(raw || '').trim().replace(/\s+(region|division|ccc)$/i, '').replace(/\s+/g, ' ').toLowerCase();
+      }
+
+      function lookupSeries(level, officeName) {
+        if (!trendPayload || !Array.isArray(trendPayload.days) || !trendPayload.days.length) return null;
+        if (level === 'zone') return trendPayload.zone || null;
+        const bucket = trendPayload[level];
+        if (!bucket) return null;
+        if (bucket[officeName]) return bucket[officeName];
+        const nk = normName(officeName);
+        if (level === 'region' && REGION_ALIASES[nk] && bucket[REGION_ALIASES[nk]]) {
+          return bucket[REGION_ALIASES[nk]];
+        }
+        const keys = Object.keys(bucket);
+        for (let i = 0; i < keys.length; i++) {
+          if (normName(keys[i]) === nk) return bucket[keys[i]];
+        }
+        return null;
+      }
+
+      function buildPoints(level, officeName, liveCount) {
+        const ser = lookupSeries(level, officeName);
+        if (!ser || !Array.isArray(ser.total)) return [];
+        const pts = [];
+        for (let i = 0; i < trendPayload.days.length; i++) {
+          const v = ser.total[i];
+          if (v == null || isNaN(v)) continue;
+          pts.push({
+            date: trendPayload.days[i],
+            total: Number(v),
+            over30: ser.over30 && ser.over30[i] != null ? Number(ser.over30[i]) : null
+          });
+        }
+        if (typeof liveCount === 'number' && !isNaN(liveCount) && liveCount > 0 && pts.length) {
+          const last = pts[pts.length - 1];
+          const todayIso = new Date().toISOString().slice(0, 10);
+          if (last.date < todayIso && last.total !== liveCount) {
+            pts.push({ date: 'Live', total: liveCount, over30: null, isLive: true });
+          }
+        }
+        return pts;
+      }
+
+      function sparklineSvg(values, strokeColor) {
+        const w = 54, h = 18, pad = 2;
+        if (!values || values.length < 2) return '';
+        const slice = values.slice(-18);
+        const min = Math.min.apply(null, slice);
+        const max = Math.max.apply(null, slice);
+        const span = max - min || 1;
+        const coords = slice.map((v, idx) => {
+          const x = pad + (idx / (slice.length - 1)) * (w - pad * 2);
+          const y = h - pad - ((v - min) / span) * (h - pad * 2);
+          return [x.toFixed(1), y.toFixed(1)];
+        });
+        const linePath = 'M' + coords.map((p) => p[0] + ',' + p[1]).join(' L');
+        const areaPath = linePath + ' L' + (w - pad).toFixed(1) + ',' + (h - pad).toFixed(1) + ' L' + pad.toFixed(1) + ',' + (h - pad).toFixed(1) + ' Z';
+        return '<svg class="nsc-trend-spark" viewBox="0 0 ' + w + ' ' + h + '" aria-hidden="true">' +
+          '<path d="' + areaPath + '" fill="' + strokeColor + '" fill-opacity="0.14"></path>' +
+          '<path d="' + linePath + '" fill="none" stroke="' + strokeColor + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>' +
+          '<circle cx="' + coords[coords.length - 1][0] + '" cy="' + coords[coords.length - 1][1] + '" r="2" fill="' + strokeColor + '"></circle>' +
+          '</svg>';
+      }
+
+      function deltaInfo(pts) {
+        if (!pts || pts.length < 2) return { cls: 'nsc-trend-flat', color: '#94a3b8', shortText: '—', fullText: 'No prior day' };
+        const cur = pts[pts.length - 1].total;
+        const prev = pts[pts.length - 2].total;
+        const diff = cur - prev;
+        const pct = prev ? ((diff / prev) * 100).toFixed(1) : '0.0';
+        if (diff < 0) {
+          return {
+            cls: 'nsc-trend-good',
+            color: '#10b981',
+            shortText: '▼ ' + Math.abs(diff),
+            fullText: '▼ ' + Math.abs(diff) + ' (' + pct + '%) vs prev'
+          };
+        }
+        if (diff > 0) {
+          return {
+            cls: 'nsc-trend-bad',
+            color: '#ef4444',
+            shortText: '▲ +' + diff,
+            fullText: '▲ +' + diff + ' (+' + pct + '%) vs prev'
+          };
+        }
+        return { cls: 'nsc-trend-flat', color: '#94a3b8', shortText: '— 0', fullText: 'Unchanged vs prev' };
+      }
+
+      function renderPill(level, name, liveCount, labelPrefix) {
+        const pts = buildPoints(level, name, liveCount);
+        if (pts.length < 2) return '';
+        const d = deltaInfo(pts);
+        const svg = sparklineSvg(pts.map((p) => p.total), d.color);
+        const safeLevel = String(level).replace(/'/g, "\\'");
+        const safeName = String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        const safeCount = typeof liveCount === 'number' && !isNaN(liveCount) ? liveCount : 'null';
+        return '<button type="button" class="nsc-trend-pill" title="' +
+          escHtml((labelPrefix ? labelPrefix + ' · ' : '') + d.fullText + ' · Click for chart') +
+          '" onclick="event.stopPropagation();window.openNscTrendModal(\'' + safeLevel + '\',\'' + safeName + '\',' + safeCount + ')">' +
+          (labelPrefix ? '<span class="fw-semibold" style="font-size:0.7rem;">' + escHtml(labelPrefix) + '</span>' : '') +
+          svg +
+          '<span class="nsc-trend-delta ' + d.cls + '">' + escHtml(d.shortText) + '</span>' +
+          '</button>';
+      }
+
+      window.nscTrendReady = false;
+      window.nscTrendCellHtml = function nscTrendCellHtml(level, officeName, liveCount) {
+        const pill = renderPill(level, officeName, liveCount, '');
+        return '<td class="text-end" style="vertical-align:middle;">' + (pill || '<span class="text-secondary small">—</span>') + '</td>';
+      };
+
+      function paintZonePill() {
+        const host = document.getElementById('nscZoneTrendHost');
+        if (!host || !trendPayload || !trendPayload.days || trendPayload.days.length < 2) return;
+        const liveTotal = Array.isArray(window.rawData) && window.rawData.length ? window.rawData.length : null;
+        const zoneLabel = (trendPayload.zoneName || 'Zone') + ' Trend';
+        host.innerHTML = renderPill('zone', trendPayload.zoneName || 'Zone', liveTotal, zoneLabel);
+      }
+
+      function fmtDateShort(iso) {
+        if (!iso || iso === 'Live') return iso || '';
+        const p = String(iso).split('-');
+        if (p.length !== 3) return iso;
+        const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        return Number(p[2]) + ' ' + (months[Number(p[1]) - 1] || p[1]) + ' ' + p[0].slice(2);
+      }
+
+      function renderTrendModal() {
+        if (!activeCtx || !trendPayload) return;
+        const allPts = buildPoints(activeCtx.level, activeCtx.name, activeCtx.liveCount);
+        if (!allPts.length) return;
+
+        let pts = allPts;
+        if (activeRange !== 'all') {
+          const daysBack = Number(activeRange) || 90;
+          const cutoff = new Date();
+          cutoff.setDate(cutoff.getDate() - daysBack);
+          const cutIso = cutoff.toISOString().slice(0, 10);
+          const filtered = allPts.filter((p) => p.isLive || p.date >= cutIso);
+          if (filtered.length >= 2) pts = filtered;
+        }
+
+        const latest = pts[pts.length - 1];
+        const d = deltaInfo(pts);
+        const avg = Math.round(pts.reduce((s, p) => s + p.total, 0) / pts.length);
+        let hi = pts[0], lo = pts[0];
+        pts.forEach((p) => { if (p.total > hi.total) hi = p; if (p.total < lo.total) lo = p; });
+
+        document.getElementById('nscTrendModalTitle').textContent = activeCtx.name || 'Pending NSC Trend';
+        document.getElementById('nscTrendLevelBadge').textContent = String(activeCtx.level || '').toUpperCase();
+        document.getElementById('nscTrendCurrentVal').textContent = latest.total.toLocaleString('en-IN');
+        const deltaEl = document.getElementById('nscTrendDeltaBadge');
+        deltaEl.className = 'nsc-trend-delta-lg ' + d.cls;
+        deltaEl.textContent = d.fullText;
+
+        const vsAvg = latest.total - avg;
+        const avgSign = vsAvg > 0 ? '+' : '';
+        document.getElementById('nscTrendAvgBadge').textContent =
+          'Avg ' + avg.toLocaleString('en-IN') + ' (' + avgSign + vsAvg.toLocaleString('en-IN') + ' vs avg)';
+
+        document.getElementById('nscTrendStats').innerHTML =
+          '<div class="nsc-trend-stat"><div class="nsc-trend-stat-lbl">Period High</div><div class="nsc-trend-stat-val">' + hi.total.toLocaleString('en-IN') + '</div><div class="nsc-trend-stat-sub">' + escHtml(fmtDateShort(hi.date)) + '</div></div>' +
+          '<div class="nsc-trend-stat"><div class="nsc-trend-stat-lbl">Period Low</div><div class="nsc-trend-stat-val">' + lo.total.toLocaleString('en-IN') + '</div><div class="nsc-trend-stat-sub">' + escHtml(fmtDateShort(lo.date)) + '</div></div>' +
+          '<div class="nsc-trend-stat"><div class="nsc-trend-stat-lbl">Average</div><div class="nsc-trend-stat-val">' + avg.toLocaleString('en-IN') + '</div><div class="nsc-trend-stat-sub">' + activeRange.toUpperCase() + ' window</div></div>' +
+          '<div class="nsc-trend-stat"><div class="nsc-trend-stat-lbl">Snapshots</div><div class="nsc-trend-stat-val">' + pts.length + '</div><div class="nsc-trend-stat-sub">' + escHtml(fmtDateShort(pts[0].date)) + ' → ' + escHtml(fmtDateShort(latest.date)) + '</div></div>';
+
+        const adminBar = document.getElementById('nscTrendAdminBar');
+        if (adminBar) {
+          if (trendPayload.canDelete && trendPayload.days.length) {
+            adminBar.classList.remove('d-none');
+            const sel = document.getElementById('nscTrendDeleteSelect');
+            if (sel) {
+              sel.innerHTML = trendPayload.days.slice().reverse().map((day) =>
+                '<option value="' + escHtml(day) + '">' + escHtml(day) + '</option>'
+              ).join('');
+            }
+          } else {
+            adminBar.classList.add('d-none');
+          }
+        }
+
+        const canvas = document.getElementById('nscTrendChartCanvas');
+        if (!canvas || typeof Chart === 'undefined') return;
+        const ctx = canvas.getContext('2d');
+        if (trendChart) { trendChart.destroy(); trendChart = null; }
+
+        const lineColor = d.color === '#94a3b8' ? '#3b82f6' : d.color;
+        const grad = ctx.createLinearGradient(0, 0, 0, 240);
+        grad.addColorStop(0, lineColor + '38');
+        grad.addColorStop(1, lineColor + '00');
+
+        const datasets = [
+          {
+            label: 'Pending NSC',
+            data: pts.map((p) => p.total),
+            borderColor: lineColor,
+            backgroundColor: grad,
+            borderWidth: 2.2,
+            fill: true,
+            tension: 0.25,
+            pointRadius: pts.length > 25 ? 2 : 3.5,
+            pointHoverRadius: 5,
+            pointBackgroundColor: lineColor
+          },
+          {
+            label: 'Average (' + avg.toLocaleString('en-IN') + ')',
+            data: pts.map(() => avg),
+            borderColor: 'rgba(148, 163, 184, 0.7)',
+            borderDash: [5, 5],
+            borderWidth: 1.4,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 0
+          }
+        ];
+
+        if (showOver30 && pts.some((p) => p.over30 != null)) {
+          datasets.push({
+            label: '>30 Days',
+            data: pts.map((p) => p.over30),
+            borderColor: '#f59e0b',
+            backgroundColor: 'transparent',
+            borderWidth: 1.8,
+            tension: 0.25,
+            spanGaps: true,
+            pointRadius: 2
+          });
+        }
+
+        trendChart = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels: pts.map((p) => fmtDateShort(p.date)),
+            datasets
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { display: true, position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  title: (items) => {
+                    const idx = items[0] ? items[0].dataIndex : 0;
+                    return pts[idx] ? pts[idx].date : '';
+                  }
+                }
+              }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxTicksLimit: 8, font: { size: 10 } } },
+              y: { grid: { color: 'rgba(148,163,184,0.12)' }, ticks: { font: { size: 10 } } }
+            }
+          }
+        });
+      }
+
+      window.openNscTrendModal = function openNscTrendModal(level, officeName, liveCount) {
+        activeCtx = { level, name: officeName, liveCount: typeof liveCount === 'number' ? liveCount : null };
+        const el = document.getElementById('nscTrendModal');
+        if (!el || typeof bootstrap === 'undefined') return;
+        if (!modalInst) modalInst = bootstrap.Modal.getOrCreateInstance(el);
+        modalInst.show();
+        setTimeout(renderTrendModal, 80);
+      };
+
+      const rangeGroup = document.getElementById('nscTrendRangeGroup');
+      if (rangeGroup) {
+        rangeGroup.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-range]');
+          if (!btn) return;
+          activeRange = btn.getAttribute('data-range') || '90';
+          rangeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+          renderTrendModal();
+        });
+      }
+      const o30Chk = document.getElementById('nscTrendOver30Chk');
+      if (o30Chk) {
+        o30Chk.addEventListener('change', () => {
+          showOver30 = !!o30Chk.checked;
+          renderTrendModal();
+        });
+      }
+      const delBtn = document.getElementById('nscTrendDeleteBtn');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          const sel = document.getElementById('nscTrendDeleteSelect');
+          const d = sel ? sel.value : '';
+          if (!d || !window.confirm('Remove snapshot day ' + d + ' from trend?')) return;
+          delBtn.disabled = true;
+          try {
+            const res = await fetch('/api/nsc/trend/' + encodeURIComponent(d), { method: 'DELETE', credentials: 'same-origin' });
+            if (res.ok) {
+              await loadTrend();
+              renderTrendModal();
+            }
+          } finally {
+            delBtn.disabled = false;
+          }
+        });
+      }
+
+      async function loadTrend() {
+        try {
+          const res = await fetch('/api/nsc/trend', { credentials: 'same-origin' });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data || data.status !== 'success' || !Array.isArray(data.days) || data.days.length < 2) return;
+          trendPayload = data;
+          window.nscTrendReady = true;
+          paintZonePill();
+          if (typeof drawTables === 'function') drawTables();
+        } catch (_) {}
+      }
+
+      loadTrend();
+    })();
+
     (function nscFollowups() {
       const STORE_KEY = 'mzo_nsc_followups';
       const OUTBOX_KEY = 'mzo_nsc_followup_outbox';

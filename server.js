@@ -4458,6 +4458,19 @@ app.post('/api/nsc/publish-vm', async (req, res) => {
         console.log(
             `[NSC publish-vm] ${uploadUser.Username || 'user'} published ${dataset} (${zInfo.rowsTotal || 0} rows, ver=${zInfo.version || ''})`
         );
+        // Record daily summary snapshot automatically whenever Pending NSC is published
+        if (dataset === 'nsc') {
+            const snapQs = new URLSearchParams({ zone: zoneId });
+            if (reportDate) snapQs.set('reportDate', reportDate);
+            fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/nsc-snapshots/record?' + snapQs.toString(), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'text/csv; charset=utf-8',
+                    'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+                },
+                body: csvText
+            }).catch((snapErr) => console.warn('[NSC publish-vm] snapshot record skipped:', snapErr.message));
+        }
         return res.json({
             status: 'success',
             dataset,
@@ -4470,6 +4483,56 @@ app.post('/api/nsc/publish-vm', async (req, res) => {
     } catch (e) {
         console.error('[NSC publish-vm] Error:', e.message);
         return res.status(500).json({ status: 'error', message: e.message });
+    }
+});
+
+app.get('/api/nsc/trend', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(req.user);
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/nsc-snapshots?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET } }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: data.error || 'Trend unavailable' });
+        }
+        return res.json({
+            ...data,
+            canDelete: isPortalAdmin_(req.user)
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Trend bridge unavailable.', detail: err.message });
+    }
+});
+
+app.delete('/api/nsc/trend/:date', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!isPortalAdmin_(req.user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(req.user);
+        const date = String(req.params.date || '').trim();
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/nsc-snapshots/delete', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify({ zoneId, date })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : 400).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Trend delete failed.', detail: err.message });
     }
 });
 
