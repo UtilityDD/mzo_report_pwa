@@ -42,7 +42,7 @@ function formatStockDisplay(materialCode, stockMt, opts) {
         return MzoStockPoleCount.formatStockWithNo(materialCode, stockMt, opts);
     }
     const mt = Number(stockMt);
-    if (!Number.isFinite(mt)) return String(stockMt ?? '');
+    if (!Number.isFinite(mt)) return String(stockMt == null ? '' : stockMt);
     return mt.toLocaleString(undefined, {
         minimumFractionDigits: opts && opts.minimumFractionDigits != null ? opts.minimumFractionDigits : 0,
         maximumFractionDigits: opts && opts.maximumFractionDigits != null ? opts.maximumFractionDigits : 3
@@ -311,7 +311,7 @@ function populateKpiCards(data) {
         // Special condition for POLE group to exclude a specific item
         if (groupName === 'POLE') {
             groupData = groupData.filter(item =>
-                item['Material Description']?.toUpperCase() !== 'RAIL POLE 11-13M (52KG.)'
+                (item['Material Description'] ? item['Material Description'].toUpperCase() : '') !== 'RAIL POLE 11-13M (52KG.)'
             );
         }
 
@@ -362,7 +362,7 @@ function showBreakdownModal(groupName) {
     // Apply the same special condition for the POLE modal breakdown
     if (groupName === 'POLE') {
         groupData = groupData.filter(item =>
-            item['Material Description']?.toUpperCase() !== 'RAIL POLE 11-13M (52KG.)'
+            (item['Material Description'] ? item['Material Description'].toUpperCase() : '') !== 'RAIL POLE 11-13M (52KG.)'
         );
     }
 
@@ -608,29 +608,41 @@ function parseMetadata(csvData) {
 }
 
 function fetchMetadataFromNetwork() {
-    return new Promise((resolve, reject) => {
-        Papa.parse(METADATA_URL, {
-            download: true,
-            header: true,
-            complete: function (results) {
-                results.data.forEach(row => {
-                    const matCode = String(row['Mat Code'] || '').trim();
-                    if (matCode) {
-                        materialMetadata[matCode] = {
-                            category: String(row['Category'] || '').trim().toUpperCase(),
-                            desc: row['Mat Desc'],
-                            uom: row['UOM'],
-                            price: parseFloat(String(row['Material Price'] || '').replace(/,/g, '')) || 0
-                        };
-                    }
-                });
-                resolve();
-            },
-            error: function (error) {
-                console.error('Error loading metadata from network:', error);
-                reject(error);
-            }
-        });
+    return new Promise((resolve) => {
+        var settled = false;
+        var finish = function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+        };
+        var timer = setTimeout(finish, 6000);
+        try {
+            Papa.parse(METADATA_URL, {
+                download: true,
+                header: true,
+                complete: function (results) {
+                    (results && results.data || []).forEach(function (row) {
+                        var matCode = String(row['Mat Code'] || '').trim();
+                        if (matCode) {
+                            materialMetadata[matCode] = {
+                                category: String(row['Category'] || '').trim().toUpperCase(),
+                                desc: row['Mat Desc'],
+                                uom: row['UOM'],
+                                price: parseFloat(String(row['Material Price'] || '').replace(/,/g, '')) || 0
+                            };
+                        }
+                    });
+                    finish();
+                },
+                error: function (error) {
+                    console.warn('Metadata network fetch skipped:', error);
+                    finish();
+                }
+            });
+        } catch (err) {
+            finish();
+        }
     });
 }
 
@@ -670,41 +682,50 @@ async function initDashboard() {
                         }
                     }).catch(function () {});
                 }
-                if (!cachedMetadata) {
-                    try {
-                        await mzoDataHub.waitForDataset('CACHE_STOCK_METADATA');
-                        cachedMetadata = await mzoDataHub._peek('CACHE_STOCK_METADATA');
-                    } catch (_) {}
-                } else {
-                    mzoDataHub.waitForDataset('CACHE_STOCK_METADATA').catch(function () {});
-                }
             }
         }
 
+        // Apply cached metadata immediately if present; never block Stock table on metadata network fetch
         if (cachedMetadata) {
-            console.log("Successfully fetched Stock Metadata from DataHub.");
             parseMetadata(cachedMetadata);
+            if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.waitForDataset === 'function') {
+                mzoDataHub.waitForDataset('CACHE_STOCK_METADATA').catch(function () {});
+            }
         } else {
-            console.log("Downloading Stock Metadata from network...");
-            await fetchMetadataFromNetwork().catch(console.error);
+            const refreshWithMeta = function () {
+                if (allData && allData.length) {
+                    if (cachedData) {
+                        const res = Papa.parse(cachedData, { header: true, skipEmptyLines: true });
+                        handleResults(res.data);
+                    } else {
+                        applyFilters();
+                    }
+                }
+            };
+            if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.waitForDataset === 'function') {
+                mzoDataHub.waitForDataset('CACHE_STOCK_METADATA').then(async function () {
+                    const m = await mzoDataHub._peek('CACHE_STOCK_METADATA');
+                    if (m) { parseMetadata(m); refreshWithMeta(); }
+                    else { fetchMetadataFromNetwork().then(refreshWithMeta); }
+                }).catch(function () {
+                    fetchMetadataFromNetwork().then(refreshWithMeta);
+                });
+            } else {
+                fetchMetadataFromNetwork().then(refreshWithMeta);
+            }
         }
 
         if (cachedData) {
-            console.log("Successfully fetched Stock Data from DataHub.");
             const results = Papa.parse(cachedData, {
                 header: true,
                 skipEmptyLines: true
             });
             handleResults(results.data);
         } else {
-            console.log("Downloading Stock Data from network...");
             fetchFromNetwork();
         }
     } catch (e) {
         console.error("DataHub fetch failed, falling back to network.", e);
-        if (Object.keys(materialMetadata).length === 0) {
-            await fetchMetadataFromNetwork().catch(console.error);
-        }
         fetchFromNetwork();
     }
 }
@@ -842,7 +863,7 @@ function handleResults(data) {
 function fetchFromNetwork() {
     var loader = (window.MzoErrors && MzoErrors.fetchText)
         ? MzoErrors.fetchText(DATA_URL, { timeoutMs: 60000 })
-        : fetch(DATA_URL).then(function (res) {
+        : fetch(DATA_URL, { credentials: 'same-origin' }).then(function (res) {
             if (!res.ok) throw new Error('HTTP ' + res.status);
             return res.text();
         });
