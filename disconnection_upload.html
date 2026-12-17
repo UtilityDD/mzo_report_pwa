@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+<head>
+  <meta charset="UTF-8" />
+  <script src="/mzo_errors.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Disconnection Tracker — VM Upload Center</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="/mzo_data_hub.js"></script>
+  <style>
+    :root {
+      --du-bg: var(--mzo-bg, #0b1120);
+      --du-surface: var(--mzo-surface, #111827);
+      --du-surface-2: var(--mzo-surface-2, #1e293b);
+      --du-border: var(--mzo-border, rgba(148, 163, 184, 0.2));
+      --du-text: var(--mzo-text, #f1f5f9);
+      --du-muted: var(--mzo-text-2, #94a3b8);
+      --du-brand: #3b82f6;
+      --du-ok: #10b981;
+      --du-warn: #f59e0b;
+      --du-bad: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--du-bg); color: var(--du-text);
+      min-height: 100vh; padding-bottom: 64px; line-height: 1.45;
+    }
+    .du-header {
+      position: sticky; top: 0; z-index: 30;
+      background: var(--du-surface); border-bottom: 1px solid var(--du-border);
+      padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .du-title { font-size: 1.02rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .du-links { display: flex; gap: 6px; flex-wrap: wrap; }
+    .du-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-height: 36px; padding: 6px 12px; border-radius: 8px;
+      border: 1px solid var(--du-border); background: var(--du-surface-2);
+      color: var(--du-text); font-size: 0.8rem; font-weight: 600;
+      text-decoration: none; cursor: pointer;
+    }
+    .du-btn.primary { background: var(--du-brand); border-color: var(--du-brand); color: #fff; }
+    .du-btn.danger { background: var(--du-bad); border-color: var(--du-bad); color: #fff; }
+    .du-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .du-wrap { max-width: 1040px; margin: 0 auto; padding: 14px; }
+    .du-status-bar {
+      background: var(--du-surface); border: 1px solid var(--du-border);
+      border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .du-kpis { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; }
+    .du-kpi-item strong { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+    .du-muted { color: var(--du-muted); font-size: 0.78rem; }
+
+    .du-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    .du-tab {
+      padding: 8px 14px; border-radius: 10px; font-size: 0.82rem; font-weight: 700;
+      border: 1px solid var(--du-border); background: var(--du-surface); color: var(--du-muted);
+      cursor: pointer; min-height: 40px; display: inline-flex; align-items: center; gap: 7px;
+    }
+    .du-tab.active { background: var(--du-brand); border-color: var(--du-brand); color: #fff; }
+
+    .du-card {
+      background: var(--du-surface); border: 1px solid var(--du-border);
+      border-radius: 12px; padding: 16px; margin-bottom: 14px;
+    }
+    .du-card h2 { font-size: 0.96rem; margin-bottom: 6px; }
+    .du-pane { display: none; }
+    .du-pane.active { display: block; }
+
+    .du-drop {
+      border: 1.5px dashed var(--du-border); border-radius: 10px;
+      padding: 16px; text-align: center; background: rgba(148, 163, 184, 0.04);
+      margin: 10px 0;
+    }
+    .du-drop input[type="file"] { max-width: 100%; font-size: 0.82rem; }
+
+    .du-table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--du-border); border-radius: 10px; }
+    table.du-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    table.du-table th {
+      background: var(--du-surface-2); color: var(--du-muted);
+      text-align: left; padding: 7px 9px; font-size: 0.7rem; text-transform: uppercase;
+      border-bottom: 1px solid var(--du-border); white-space: nowrap;
+    }
+    table.du-table td { padding: 7px 9px; border-bottom: 1px solid var(--du-border); vertical-align: middle; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .du-num-input {
+      width: 92px; padding: 4px 6px; border-radius: 6px;
+      border: 1px solid var(--du-border); background: var(--du-surface-2); color: var(--du-text);
+      font-size: 0.78rem; text-align: right; font-variant-numeric: tabular-nums;
+    }
+
+    .du-alert {
+      border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 0.82rem;
+      border: 1px solid var(--du-border); background: rgba(148, 163, 184, 0.08);
+    }
+    .du-alert.warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12); }
+    .du-alert.bad { border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); }
+    .du-alert.ok { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.12); }
+
+    .du-confirm-box {
+      display: flex; align-items: flex-start; gap: 8px; cursor: pointer;
+      padding: 10px 12px; border-radius: 10px; margin: 10px 0;
+      border: 1px solid rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1);
+      font-size: 0.82rem;
+    }
+    .du-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+    .du-progress { font-size: 0.8rem; color: #38bdf8; margin: 8px 0; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <header class="du-header">
+    <div class="du-title"><i class="fas fa-bolt" style="color:var(--du-warn);"></i> Disconnection Tracker — VM Upload</div>
+    <div class="du-links">
+      <a class="du-btn" href="/disconnection.html"><i class="fas fa-chart-bar"></i> Open Tracker</a>
+      <a class="du-btn" href="/upload.html"><i class="fas fa-cloud-upload-alt"></i> Upload Center</a>
+      <a class="du-btn" href="/index.html"><i class="fas fa-home"></i> Home</a>
+    </div>
+  </header>
+
+  <main class="du-wrap">
+    <section class="du-status-bar" id="statusBar">
+      <div>
+        <div style="font-weight:700;font-size:0.9rem;" id="driveHeadline">Checking active VM drive…</div>
+        <div class="du-muted" id="driveSub"></div>
+      </div>
+      <div class="du-kpis" id="driveKpis"></div>
+    </section>
+
+    <div id="authNotice" class="du-alert bad" style="display:none;"></div>
+
+    <div id="workArea" style="display:none;">
+      <div class="du-tabs" id="tabBar">
+        <button type="button" class="du-tab active" data-pane="paneBase"><i class="fas fa-database"></i> 1. Base Data (New Drive)</button>
+        <button type="button" class="du-tab" data-pane="panePay"><i class="fas fa-rupee-sign"></i> 2. Payment Follow-up</button>
+        <button type="button" class="du-tab" data-pane="paneDiscon"><i class="fas fa-plug"></i> 3. Disconnection Follow-up</button>
+      </div>
+
+      <!-- PANE 1: BASE DATA -->
+      <section class="du-card du-pane active" id="paneBase">
+        <h2>Step 1 — Upload Base Defaulter CSV / Excel (1–3 files)</h2>
+        <p class="du-muted">
+          Streams large SAP files (even 180+ MB tab/comma CSV or .xlsx) directly in your browser.
+          Uses <code>NOTOSD_UPD</code> &amp; <code>UPD_DT</code> when present, else <code>NOTOSD</code> &amp; <code>BDATE</code>.
+        </p>
+        <div class="du-drop">
+          <input type="file" id="baseFilesInput" multiple accept=".csv,.tsv,.txt,.xlsx,.xls" />
+          <div class="du-muted" style="margin-top:6px;">You can select 1–3 files together (e.g. <code>1312.csv</code> + <code>DT_1.xlsx</code>).</div>
+        </div>
+        <div class="du-progress" id="baseProgress"></div>
+        <div id="baseConsistency" class="du-alert" style="display:none;"></div>
+
+        <div id="baseFilterSection" style="display:none;">
+          <div class="du-row" style="justify-content:space-between;">
+            <div style="font-weight:700;font-size:0.86rem;">Select Classes &amp; OSD Range (₹)</div>
+            <div class="du-row" style="margin-top:0;">
+              <label class="du-muted" style="cursor:pointer;"><input type="checkbox" id="exclGovtChk" /> Exclude Govt (GOVT_STAT = YES)</label>
+              <label class="du-muted" style="cursor:pointer;"><input type="checkbox" id="exclDiscFlagChk" /> Exclude Already Disconnected (DISC_FLAG)</label>
+            </div>
+          </div>
+          <div class="du-table-wrap">
+            <table class="du-table">
+              <thead>
+                <tr>
+                  <th style="width:36px;">Use</th>
+                  <th>Class</th>
+                  <th>Base Date</th>
+                  <th class="num">Raw Rows</th>
+                  <th class="num">Min OSD (₹)</th>
+                  <th class="num">Max OSD (₹)</th>
+                  <th class="num">Selected</th>
+                  <th class="num">Selected OSD (₹)</th>
+                </tr>
+              </thead>
+              <tbody id="baseClassTbody"></tbody>
+            </table>
+          </div>
+          <div id="baseSelectedSummary" class="du-alert ok"></div>
+
+          <label class="du-confirm-box" id="baseReplaceConfirmWrap" style="display:none;">
+            <input type="checkbox" id="baseReplaceConfirmChk" style="margin-top:3px;" />
+            <span id="baseReplaceConfirmText"></span>
+          </label>
+
+          <div class="du-row">
+            <button type="button" class="du-btn danger" id="publishBaseBtn" disabled>
+              <i class="fas fa-upload"></i> Archive Old Drive &amp; Publish New Base to VM
+            </button>
+          </div>
+        </div>
+        <div id="baseResult" class="du-alert" style="display:none;"></div>
+      </section>
+
+      <!-- PANE 2: PAYMENT FOLLOW-UP -->
+      <section class="du-card du-pane" id="panePay">
+        <h2>Step 2 — Upload Daily Payment File (.xlsx / .csv)</h2>
+        <p class="du-muted">
+          Filters strictly to <strong>Revenue</strong> rows matching active Base <code>CON_ID</code>s (all dates included).
+          Multiple payments per consumer are automatically summed and deduplicated by <code>RECEIPT_NO</code>.
+        </p>
+        <div class="du-drop">
+          <input type="file" id="payFileInput" accept=".csv,.xlsx,.xls" />
+          <div class="du-muted" style="margin-top:6px;">Tip: 26 MB <code>PAYMENT_*.xlsx</code> parses locally in ~6–8 sec (CSV parses in ~1 sec); only ~150 KB matched rows upload.</div>
+        </div>
+        <div class="du-row">
+          <label class="du-muted" style="cursor:pointer;"><input type="radio" name="payMode" value="merge" checked /> Merge with existing payments (dedupe by Receipt No)</label>
+          <label class="du-muted" style="cursor:pointer;"><input type="radio" name="payMode" value="replace" /> Replace all payments with this file</label>
+        </div>
+        <div class="du-progress" id="payProgress"></div>
+        <div id="payPreview" class="du-alert" style="display:none;"></div>
+        <div class="du-row">
+          <button type="button" class="du-btn primary" id="publishPayBtn" disabled>
+            <i class="fas fa-check-circle"></i> Publish Matched Payments to VM
+          </button>
+        </div>
+        <div id="payResult" class="du-alert" style="display:none;"></div>
+      </section>
+
+      <!-- PANE 3: DISCONNECTION FOLLOW-UP -->
+      <section class="du-card du-pane" id="paneDiscon">
+        <h2>Step 3 — Upload Disconnection Report(s) (A.XLS, b.XLS, .csv, .xlsx)</h2>
+        <p class="du-muted">
+          Supports multi-file upload (e.g. <code>A.XLS</code> + <code>b.XLS</code> together). Auto-detects UTF-16 SAP text exports, skips blank/header rows,
+          keeps any row with a non-blank <strong>Discon Date</strong> matching active Base <code>CON_ID</code>s.
+          Consumers who are both Paid and Disconnected are counted as Paid in summary and flagged <strong>Reconnection Needed</strong>.
+        </p>
+        <div class="du-drop">
+          <input type="file" id="disconFilesInput" multiple accept=".xls,.xlsx,.csv,.tsv,.txt" />
+        </div>
+        <div class="du-row">
+          <label class="du-muted" style="cursor:pointer;"><input type="radio" name="disconMode" value="merge" checked /> Merge with existing disconnections</label>
+          <label class="du-muted" style="cursor:pointer;"><input type="radio" name="disconMode" value="replace" /> Replace all disconnections with these file(s)</label>
+        </div>
+        <div class="du-progress" id="disconProgress"></div>
+        <div id="disconPreview" class="du-alert" style="display:none;"></div>
+        <div class="du-row">
+          <button type="button" class="du-btn primary" id="publishDisconBtn" disabled>
+            <i class="fas fa-check-circle"></i> Publish Matched Disconnections to VM
+          </button>
+        </div>
+        <div id="disconResult" class="du-alert" style="display:none;"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      let vmMeta = null;
+      let activeBaseIdSet = null;
+      let baseScannedRows = [];
+      let baseClassStats = {};
+      let baseSourceFiles = [];
+      let matchedPayEntries = [];
+      let payFileName = '';
+      let matchedDisconEntries = [];
+      let disconFileNames = [];
+
+      const DEFAULT_MIN_OSD = {
+        DOMESTIC: 20000,
+        COMMERCIAL: 1000,
+        INDUSTRIAL: 1000,
+        AGRICULTURE: 10000
+      };
+
+      function esc(v) {
+        return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function fmtInt(n) { return (Number(n) || 0).toLocaleString('en-IN'); }
+      function fmtRs(n) {
+        const v = Number(n) || 0;
+        if (v >= 1e7) return '₹' + (v / 1e7).toFixed(2) + ' Cr';
+        if (v >= 1e5) return '₹' + (v / 1e5).toFixed(2) + ' L';
+        return '₹' + Math.round(v).toLocaleString('en-IN');
+      }
+      function normConId(raw) {
+        const s = String(raw == null ? '' : raw).trim().replace(/\.0+$/, '').replace(/^0+/, '');
+        return s;
+      }
+      function fmtDateDot(raw) {
+        const s = String(raw == null ? '' : raw).trim();
+        if (!s || s === '00000000' || s === '0') return '';
+        let m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+        if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+        m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (m) return `${m[3].padStart(2, '0')}.${m[2].padStart(2, '0')}.${m[1]}`;
+        m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+        if (m) return `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}.${m[3]}`;
+        return s;
+      }
+      function dateSortKey(raw) {
+        const d = fmtDateDot(raw);
+        const m = d.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+      }
+      function numVal(v) {
+        if (v == null || v === '') return NaN;
+        if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+        const n = Number(String(v).replace(/,/g, '').trim());
+        return Number.isFinite(n) ? n : NaN;
+      }
+      function splitCsvLine(line, delim) {
+        if (delim === '\t') return line.split('\t');
+        const out = [];
+        let f = '', q = false;
+        for (let i = 0; i < line.length; i++) {
+          const c = line[i];
+          if (q) {
+            if (c === '"') { if (line[i + 1] === '"') { f += '"'; i++; } else q = false; }
+            else f += c;
+          } else if (c === '"') q = true;
+          else if (c === delim) { out.push(f); f = ''; }
+          else f += c;
+        }
+        out.push(f);
+        return out;
+      }
+
+      async function gzipJsonBase64(obj) {
+        const text = JSON.stringify(obj);
+        if (typeof CompressionStream === 'function') {
+          const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+          const buf = await new Response(stream).arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          }
+          return { gz: btoa(bin) };
+        }
+        return { raw: obj };
+      }
+
+      async function streamTextLines(file, onLine) {
+        // Detect UTF-16 LE BOM
+        const headBuf = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+        const encoding = (headBuf[0] === 0xFF && headBuf[1] === 0xFE) ? 'utf-16le'
+          : (headBuf[0] === 0xFE && headBuf[1] === 0xFF) ? 'utf-16be' : 'utf-8';
+        const reader = file.stream().pipeThrough(new TextDecoderStream(encoding)).getReader();
+        let carry = '';
+        let lineNo = 0;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const chunk = carry + value;
+          const parts = chunk.split(/\r?\n/);
+          carry = parts.pop() || '';
+          for (let i = 0; i < parts.length; i++) {
+            onLine(parts[i], lineNo++);
+          }
+        }
+        if (carry) onLine(carry, lineNo++);
+      }
+
+      async function refreshMeta() {
+        try {
+          const res = await fetch('/api/disconnection/vm/meta', { credentials: 'same-origin' });
+          if (res.status === 401) { window.location.href = '/login.html'; return; }
+          const data = await res.json();
+          vmMeta = data;
+          const notice = document.getElementById('authNotice');
+          const work = document.getElementById('workArea');
+          if (!data.canUpload) {
+            notice.style.display = 'block';
+            notice.textContent = 'You do not have Disconnection Upload permission. Ask an admin to enable Disconnection Sync/Upload.';
+            work.style.display = 'none';
+          } else {
+            notice.style.display = 'none';
+            work.style.display = 'block';
+          }
+          renderStatusBar(data);
+        } catch (err) {
+          document.getElementById('driveHeadline').textContent = 'Failed to load VM Disconnection status: ' + err.message;
+        }
+      }
+
+      function renderStatusBar(data) {
+        const hl = document.getElementById('driveHeadline');
+        const sub = document.getElementById('driveSub');
+        const kpis = document.getElementById('driveKpis');
+        if (!data || !data.hasBase || !data.meta) {
+          hl.textContent = 'No VM Base Drive active yet';
+          sub.textContent = 'Upload Base Data in Tab 1 to start VM-native Disconnection tracking.';
+          kpis.innerHTML = '';
+          return;
+        }
+        const m = data.meta;
+        const s = m.summary || {};
+        hl.textContent = 'Active VM Drive: ' + (m.createdAt ? new Date(m.createdAt).toLocaleDateString('en-GB') : m.driveId) + ' (' + (m.createdBy || 'user') + ')';
+        const parts = [];
+        if (m.lastPaymentAt) parts.push('Payment: ' + new Date(m.lastPaymentAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
+        if (m.lastDisconAt) parts.push('Discon: ' + new Date(m.lastDisconAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
+        if (data.pastDrives && data.pastDrives.length) parts.push(data.pastDrives.length + ' archived drive(s)');
+        sub.textContent = parts.join(' · ') || 'Awaiting daily Payment / Disconnection uploads';
+        kpis.innerHTML =
+          '<div class="du-kpi-item"><span class="du-muted">Base</span><br><strong>' + fmtInt(s.baseCount) + '</strong></div>' +
+          '<div class="du-kpi-item"><span class="du-muted">Paid</span><br><strong style="color:var(--du-ok);">' + fmtInt(s.paidCount) + '</strong></div>' +
+          '<div class="du-kpi-item"><span class="du-muted">Discon</span><br><strong style="color:#38bdf8;">' + fmtInt(s.disconOnlyCount) + '</strong></div>' +
+          '<div class="du-kpi-item"><span class="du-muted">Reconnect!</span><br><strong style="color:var(--du-warn);">' + fmtInt(s.reconnectCount) + '</strong></div>' +
+          '<div class="du-kpi-item"><span class="du-muted">Pending</span><br><strong style="color:var(--du-bad);">' + fmtInt(s.pendingCount) + '</strong></div>';
+      }
+
+      async function ensureBaseIds() {
+        if (activeBaseIdSet && activeBaseIdSet.size) return activeBaseIdSet;
+        const res = await fetch('/api/disconnection/vm/base-ids', { credentials: 'same-origin' });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') throw new Error(data.message || 'Could not load active Base IDs');
+        activeBaseIdSet = new Set((data.ids || []).map(normConId));
+        return activeBaseIdSet;
+      }
+
+      // Tabs
+      document.getElementById('tabBar').addEventListener('click', (e) => {
+        const btn = e.target.closest('.du-tab');
+        if (!btn) return;
+        const paneId = btn.getAttribute('data-pane');
+        document.querySelectorAll('.du-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.du-pane').forEach((p) => p.classList.toggle('active', p.id === paneId));
+      });
+
+      // ================= TAB 1: BASE DATA =================
+      document.getElementById('baseFilesInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const prog = document.getElementById('baseProgress');
+        const cons = document.getElementById('baseConsistency');
+        const fltSec = document.getElementById('baseFilterSection');
+        document.getElementById('baseResult').style.display = 'none';
+        fltSec.style.display = 'none';
+        cons.style.display = 'none';
+
+        baseScannedRows = [];
+        baseClassStats = {};
+        baseSourceFiles = files.map((f) => f.name);
+        const byConId = new Map();
+        let totalRead = 0, badRows = 0, dupes = 0, updUsed = 0;
+
+        try {
+          for (const file of files) {
+            prog.textContent = 'Scanning ' + file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)…';
+            const lower = file.name.toLowerCase();
+
+            const ingestRow = (rowObj) => {
+              totalRead++;
+              const cid = normConId(rowObj.CON_ID);
+              const ccc = String(rowObj.CCC_CODE || '').trim();
+              if (!cid || !ccc) { badRows++; return; }
+              const updOsd = numVal(rowObj.NOTOSD_UPD);
+              const baseOsd = numVal(rowObj.NOTOSD);
+              const osd = !isNaN(updOsd) ? updOsd : (!isNaN(baseOsd) ? baseOsd : 0);
+              const updDt = fmtDateDot(rowObj.UPD_DT);
+              const bDt = fmtDateDot(rowObj.BDATE);
+              const baseDate = updDt || bDt;
+              if (!isNaN(updOsd) || updDt) updUsed++;
+              const cls = String(rowObj.CLASS_DESC || rowObj.BASE_CLASS || 'OTHER').trim().toUpperCase() || 'OTHER';
+              const item = {
+                cccCode: ccc,
+                mru: String(rowObj.MRU || '').trim(),
+                conId: cid,
+                name: String(rowObj.NAME || '').trim().replace(/\s+/g, ' '),
+                address: String(rowObj.ADDRESS || '').trim().replace(/\s+/g, ' '),
+                osd: Math.round(osd * 100) / 100,
+                classDesc: cls,
+                meterNo: String(rowObj.METER_NO || '').trim(),
+                mobile: String(rowObj.REG_MOB_NO || '').trim(),
+                govtStat: String(rowObj.GOVT_STAT || '').trim().toUpperCase(),
+                discFlag: String(rowObj.DISC_FLAG || '').trim().toUpperCase(),
+                baseDate
+              };
+              if (byConId.has(cid)) {
+                dupes++;
+                const old = byConId.get(cid);
+                if (dateSortKey(item.baseDate) >= dateSortKey(old.baseDate)) byConId.set(cid, item);
+              } else {
+                byConId.set(cid, item);
+              }
+            };
+
+            if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+              const buf = await file.arrayBuffer();
+              const wb = XLSX.read(buf, { type: 'array' });
+              const ws = wb.Sheets[wb.SheetNames[0]];
+              const arr = XLSX.utils.sheet_to_json(ws, { defval: '' });
+              arr.forEach((r) => {
+                const norm = {};
+                Object.keys(r).forEach((k) => { norm[k.trim().toUpperCase()] = r[k]; });
+                ingestRow(norm);
+              });
+            } else {
+              let headers = null, delim = ',', idxMap = {};
+              await streamTextLines(file, (line) => {
+                if (!line || !line.trim()) return;
+                if (!headers) {
+                  delim = line.indexOf('\t') >= 0 ? '\t' : ',';
+                  headers = splitCsvLine(line.replace(/^\uFEFF/, ''), delim).map((h) => h.trim().toUpperCase());
+                  headers.forEach((h, i) => { idxMap[h] = i; });
+                  return;
+                }
+                const cols = splitCsvLine(line, delim);
+                const g = (k) => (idxMap[k] != null && cols[idxMap[k]] != null ? cols[idxMap[k]] : '');
+                ingestRow({
+                  CCC_CODE: g('CCC_CODE'), CON_ID: g('CON_ID'), NAME: g('NAME'), ADDRESS: g('ADDRESS'),
+                  BASE_CLASS: g('BASE_CLASS'), GOVT_STAT: g('GOVT_STAT'), NOTOSD: g('NOTOSD'),
+                  BDATE: g('BDATE'), NOTOSD_UPD: g('NOTOSD_UPD'), UPD_DT: g('UPD_DT'),
+                  DISC_FLAG: g('DISC_FLAG'), CLASS_DESC: g('CLASS_DESC'), MRU: g('MRU'),
+                  REG_MOB_NO: g('REG_MOB_NO'), METER_NO: g('METER_NO')
+                });
+              });
+            }
+          }
+
+          baseScannedRows = Array.from(byConId.values());
+          baseScannedRows.forEach((r) => {
+            if (!baseClassStats[r.classDesc]) {
+              const defMin = DEFAULT_MIN_OSD[r.classDesc] != null ? DEFAULT_MIN_OSD[r.classDesc] : 0;
+              baseClassStats[r.classDesc] = { count: 0, dates: new Set(), use: true, minOsd: defMin, maxOsd: '' };
+            }
+            baseClassStats[r.classDesc].count++;
+            if (r.baseDate) baseClassStats[r.classDesc].dates.add(r.baseDate);
+          });
+
+          prog.textContent = '';
+          cons.style.display = 'block';
+          cons.className = 'du-alert ok';
+          cons.innerHTML =
+            '<strong>Consistency Check OK:</strong> ' + fmtInt(totalRead) + ' rows scanned across ' + files.length + ' file(s) · ' +
+            '<strong>' + fmtInt(baseScannedRows.length) + '</strong> unique consumers · ' +
+            fmtInt(dupes) + ' duplicates merged · ' + fmtInt(badRows) + ' blank/invalid skipped · ' +
+            fmtInt(updUsed) + ' rows used <code>NOTOSD_UPD / UPD_DT</code>.';
+
+          renderBaseClassTable();
+          fltSec.style.display = 'block';
+
+          const confWrap = document.getElementById('baseReplaceConfirmWrap');
+          const confChk = document.getElementById('baseReplaceConfirmChk');
+          if (vmMeta && vmMeta.hasBase && vmMeta.meta && vmMeta.meta.summary) {
+            confWrap.style.display = 'flex';
+            confChk.checked = false;
+            document.getElementById('baseReplaceConfirmText').innerHTML =
+              '<strong>Confirm Replace:</strong> Active drive currently has <strong>' + fmtInt(vmMeta.meta.summary.baseCount) +
+              '</strong> consumers. Publishing will archive its summary snapshot and <strong>replace all active base, payment, and disconnection data</strong>.';
+          } else {
+            confWrap.style.display = 'none';
+            confChk.checked = true;
+          }
+          updateBasePreviewCounts();
+        } catch (err) {
+          prog.textContent = '';
+          cons.style.display = 'block';
+          cons.className = 'du-alert bad';
+          cons.textContent = 'Parse error: ' + err.message;
+        }
+      });
+
+      function renderBaseClassTable() {
+        const tb = document.getElementById('baseClassTbody');
+        const classes = Object.keys(baseClassStats).sort((a, b) => baseClassStats[b].count - baseClassStats[a].count);
+        tb.innerHTML = classes.map((cls) => {
+          const st = baseClassStats[cls];
+          const dtStr = Array.from(st.dates).slice(0, 2).join(', ') || '—';
+          return '<tr data-cls="' + esc(cls) + '">' +
+            '<td><input type="checkbox" class="cls-use" ' + (st.use ? 'checked' : '') + ' /></td>' +
+            '<td><strong>' + esc(cls) + '</strong></td>' +
+            '<td class="du-muted">' + esc(dtStr) + '</td>' +
+            '<td class="num">' + fmtInt(st.count) + '</td>' +
+            '<td class="num"><input type="number" class="du-num-input cls-min" value="' + esc(st.minOsd) + '" min="0" step="100" /></td>' +
+            '<td class="num"><input type="number" class="du-num-input cls-max" value="' + esc(st.maxOsd) + '" min="0" step="100" placeholder="No max" /></td>' +
+            '<td class="num cls-sel-cnt">—</td>' +
+            '<td class="num cls-sel-osd">—</td>' +
+            '</tr>';
+        }).join('');
+
+        tb.querySelectorAll('input').forEach((inp) => {
+          inp.addEventListener('input', () => {
+            const tr = inp.closest('tr');
+            const cls = tr.getAttribute('data-cls');
+            baseClassStats[cls].use = tr.querySelector('.cls-use').checked;
+            baseClassStats[cls].minOsd = Number(tr.querySelector('.cls-min').value) || 0;
+            const maxRaw = tr.querySelector('.cls-max').value.trim();
+            baseClassStats[cls].maxOsd = maxRaw === '' ? '' : Number(maxRaw);
+            updateBasePreviewCounts();
+          });
+        });
+      }
+
+      function getFilteredBaseRows() {
+        const exclGovt = document.getElementById('exclGovtChk').checked;
+        const exclDisc = document.getElementById('exclDiscFlagChk').checked;
+        return baseScannedRows.filter((r) => {
+          const st = baseClassStats[r.classDesc];
+          if (!st || !st.use) return false;
+          if (r.osd < (Number(st.minOsd) || 0)) return false;
+          if (st.maxOsd !== '' && !isNaN(Number(st.maxOsd)) && r.osd > Number(st.maxOsd)) return false;
+          if (exclGovt && r.govtStat === 'YES') return false;
+          if (exclDisc && r.discFlag && r.discFlag !== 'N' && r.discFlag !== 'NO') return false;
+          return true;
+        });
+      }
+
+      function updateBasePreviewCounts() {
+        const selected = getFilteredBaseRows();
+        const perCls = {};
+        let totOsd = 0;
+        selected.forEach((r) => {
+          if (!perCls[r.classDesc]) perCls[r.classDesc] = { cnt: 0, osd: 0 };
+          perCls[r.classDesc].cnt++;
+          perCls[r.classDesc].osd += r.osd;
+          totOsd += r.osd;
+        });
+        document.querySelectorAll('#baseClassTbody tr').forEach((tr) => {
+          const cls = tr.getAttribute('data-cls');
+          const hit = perCls[cls] || { cnt: 0, osd: 0 };
+          tr.querySelector('.cls-sel-cnt').textContent = fmtInt(hit.cnt);
+          tr.querySelector('.cls-sel-osd').textContent = fmtRs(hit.osd);
+        });
+        document.getElementById('baseSelectedSummary').innerHTML =
+          '<strong>Selected for Active Drive:</strong> ' + fmtInt(selected.length) + ' consumers · Total OSD <strong>' + fmtRs(totOsd) + '</strong>';
+        const confirmed = document.getElementById('baseReplaceConfirmChk').checked;
+        document.getElementById('publishBaseBtn').disabled = !(selected.length > 0 && confirmed);
+      }
+
+      document.getElementById('exclGovtChk').addEventListener('change', updateBasePreviewCounts);
+      document.getElementById('exclDiscFlagChk').addEventListener('change', updateBasePreviewCounts);
+      document.getElementById('baseReplaceConfirmChk').addEventListener('change', updateBasePreviewCounts);
+
+      document.getElementById('publishBaseBtn').addEventListener('click', async () => {
+        const selected = getFilteredBaseRows();
+        if (!selected.length) return;
+        const btn = document.getElementById('publishBaseBtn');
+        const out = document.getElementById('baseResult');
+        btn.disabled = true;
+        out.style.display = 'block';
+        out.className = 'du-alert';
+        out.textContent = 'Compressing ' + fmtInt(selected.length) + ' consumers and publishing to Oracle VM…';
+        try {
+          const baseDates = {};
+          const filtersUsed = {};
+          Object.keys(baseClassStats).forEach((cls) => {
+            const st = baseClassStats[cls];
+            if (!st.use) return;
+            baseDates[cls] = Array.from(st.dates)[0] || '';
+            filtersUsed[cls] = { minOsd: st.minOsd, maxOsd: st.maxOsd };
+          });
+          const packed = await gzipJsonBase64(selected);
+          const payload = {
+            sourceFiles: baseSourceFiles,
+            baseDates,
+            filtersUsed,
+            ...(packed.gz ? { rowsGzipBase64: packed.gz } : { rows: packed.raw })
+          };
+          const res = await fetch('/api/disconnection/vm/base', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || data.error || 'Publish failed');
+          activeBaseIdSet = new Set(selected.map((r) => r.conId));
+          out.className = 'du-alert ok';
+          out.innerHTML =
+            '<strong>Base Drive Published!</strong> ' + fmtInt(data.summary.baseCount) + ' consumers (' + fmtRs(data.summary.totalOsd) + ') · ' +
+            'Version <code>' + esc(data.version) + '</code>' +
+            (data.archivedPrevious ? ' · Previous drive archived.' : '');
+          if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.refresh === 'function') {
+            mzoDataHub.refresh('CACHE_DISCONNECTION').catch(() => {});
+          }
+          await refreshMeta();
+        } catch (err) {
+          out.className = 'du-alert bad';
+          out.textContent = 'Error: ' + err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      // ================= TAB 2: PAYMENT FOLLOW-UP =================
+      document.getElementById('payFileInput').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prog = document.getElementById('payProgress');
+        const prev = document.getElementById('payPreview');
+        const btn = document.getElementById('publishPayBtn');
+        document.getElementById('payResult').style.display = 'none';
+        prev.style.display = 'none';
+        btn.disabled = true;
+        matchedPayEntries = [];
+        payFileName = file.name;
+
+        try {
+          prog.textContent = 'Loading active Base CON_IDs…';
+          const baseSet = await ensureBaseIds();
+          if (!baseSet.size) throw new Error('No active Base Drive found. Upload Base Data in Tab 1 first.');
+
+          prog.textContent = 'Parsing ' + file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB) locally in browser…';
+          let totalRows = 0, skippedNonRev = 0, skippedNotBase = 0;
+          const byCon = new Map();
+
+          const handlePayRow = (cidRaw, dtRaw, amtRaw, recRaw, colTypeRaw) => {
+            totalRows++;
+            if (colTypeRaw != null && String(colTypeRaw).trim() !== '' && String(colTypeRaw).trim().toLowerCase() !== 'revenue') {
+              skippedNonRev++;
+              return;
+            }
+            const cid = normConId(cidRaw);
+            if (!cid || !baseSet.has(cid)) { skippedNotBase++; return; }
+            const amt = numVal(amtRaw);
+            if (isNaN(amt) || amt <= 0) return;
+            const dt = fmtDateDot(dtRaw);
+            const rec = String(recRaw == null ? '' : recRaw).trim();
+            matchedPayEntries.push({ conId: cid, date: dt, amount: Math.round(amt * 100) / 100, receiptNo: rec });
+            byCon.set(cid, (byCon.get(cid) || 0) + 1);
+          };
+
+          const lower = file.name.toLowerCase();
+          if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+            if (rows.length < 2) throw new Error('Sheet is empty.');
+            const hdr = rows[0].map((h) => String(h || '').trim().toUpperCase());
+            const iCon = hdr.indexOf('CON_ID');
+            const iDt = hdr.indexOf('PAYMENT_DT') >= 0 ? hdr.indexOf('PAYMENT_DT') : hdr.indexOf('ENTRY_DT');
+            const iAmt = hdr.indexOf('AMT') >= 0 ? hdr.indexOf('AMT') : hdr.indexOf('PAID AMOUNT');
+            const iRec = hdr.indexOf('RECEIPT_NO');
+            const iCol = hdr.indexOf('COL_TYPE');
+            if (iCon < 0 || iAmt < 0) throw new Error('Required columns CON_ID and AMT not found.');
+            for (let i = 1; i < rows.length; i++) {
+              const r = rows[i];
+              if (!r || !r.length) continue;
+              handlePayRow(r[iCon], iDt >= 0 ? r[iDt] : '', r[iAmt], iRec >= 0 ? r[iRec] : '', iCol >= 0 ? r[iCol] : null);
+            }
+          } else {
+            let hdr = null, delim = ',', iCon = -1, iDt = -1, iAmt = -1, iRec = -1, iCol = -1;
+            await streamTextLines(file, (line) => {
+              if (!line || !line.trim()) return;
+              if (!hdr) {
+                delim = line.indexOf('\t') >= 0 ? '\t' : ',';
+                hdr = splitCsvLine(line.replace(/^\uFEFF/, ''), delim).map((h) => h.trim().toUpperCase());
+                iCon = hdr.indexOf('CON_ID');
+                iDt = hdr.indexOf('PAYMENT_DT') >= 0 ? hdr.indexOf('PAYMENT_DT') : hdr.indexOf('ENTRY_DT');
+                iAmt = hdr.indexOf('AMT') >= 0 ? hdr.indexOf('AMT') : hdr.indexOf('PAID AMOUNT');
+                iRec = hdr.indexOf('RECEIPT_NO');
+                iCol = hdr.indexOf('COL_TYPE');
+                if (iCon < 0 || iAmt < 0) throw new Error('Required columns CON_ID and AMT not found.');
+                return;
+              }
+              const cols = splitCsvLine(line, delim);
+              handlePayRow(cols[iCon], iDt >= 0 ? cols[iDt] : '', cols[iAmt], iRec >= 0 ? cols[iRec] : '', iCol >= 0 ? cols[iCol] : null);
+            });
+          }
+
+          let multiCnt = 0, sumAmt = 0;
+          byCon.forEach((v) => { if (v > 1) multiCnt++; });
+          matchedPayEntries.forEach((x) => { sumAmt += x.amount; });
+
+          prog.textContent = '';
+          prev.style.display = 'block';
+          prev.className = matchedPayEntries.length ? 'du-alert ok' : 'du-alert warn';
+          prev.innerHTML =
+            '<strong>Payment Preview:</strong> ' + fmtInt(totalRows) + ' rows read · ' +
+            '<strong>' + fmtInt(matchedPayEntries.length) + '</strong> Revenue rows matched across <strong>' + fmtInt(byCon.size) + '</strong> Base consumers (' +
+            fmtInt(multiCnt) + ' with multiple payments) · Total <strong>' + fmtRs(sumAmt) + '</strong> · ' +
+            fmtInt(skippedNonRev) + ' non-Revenue skipped · ' + fmtInt(skippedNotBase) + ' not in Base.';
+          btn.disabled = matchedPayEntries.length === 0;
+        } catch (err) {
+          prog.textContent = '';
+          prev.style.display = 'block';
+          prev.className = 'du-alert bad';
+          prev.textContent = 'Error: ' + err.message;
+        }
+      });
+
+      document.getElementById('publishPayBtn').addEventListener('click', async () => {
+        if (!matchedPayEntries.length) return;
+        const btn = document.getElementById('publishPayBtn');
+        const out = document.getElementById('payResult');
+        const mode = (document.querySelector('input[name="payMode"]:checked') || {}).value || 'merge';
+        btn.disabled = true;
+        out.style.display = 'block';
+        out.className = 'du-alert';
+        out.textContent = 'Uploading ' + fmtInt(matchedPayEntries.length) + ' matched payments to Oracle VM…';
+        try {
+          const packed = await gzipJsonBase64(matchedPayEntries);
+          const res = await fetch('/api/disconnection/vm/payments', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode,
+              fileName: payFileName,
+              ...(packed.gz ? { entriesGzipBase64: packed.gz } : { entries: packed.raw })
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || data.error || 'Publish failed');
+          out.className = 'du-alert ok';
+          out.innerHTML =
+            '<strong>Payments Published!</strong> ' + fmtInt(data.matchedRows) + ' new entries (' + fmtInt(data.duplicatesSkipped) + ' duplicate receipts skipped) · ' +
+            'Total Paid Consumers: <strong>' + fmtInt(data.summary.paidCount) + '</strong> (' + fmtRs(data.summary.paidAmt) + ') · ' +
+            'Reconnection Needed: <strong>' + fmtInt(data.summary.reconnectCount) + '</strong> · Version <code>' + esc(data.version) + '</code>';
+          if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.refresh === 'function') {
+            mzoDataHub.refresh('CACHE_DISCONNECTION').catch(() => {});
+          }
+          await refreshMeta();
+        } catch (err) {
+          out.className = 'du-alert bad';
+          out.textContent = 'Error: ' + err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      // ================= TAB 3: DISCONNECTION FOLLOW-UP =================
+      document.getElementById('disconFilesInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const prog = document.getElementById('disconProgress');
+        const prev = document.getElementById('disconPreview');
+        const btn = document.getElementById('publishDisconBtn');
+        document.getElementById('disconResult').style.display = 'none';
+        prev.style.display = 'none';
+        btn.disabled = true;
+        matchedDisconEntries = [];
+        disconFileNames = files.map((f) => f.name);
+
+        try {
+          prog.textContent = 'Loading active Base CON_IDs…';
+          const baseSet = await ensureBaseIds();
+          if (!baseSet.size) throw new Error('No active Base Drive found. Upload Base Data in Tab 1 first.');
+
+          let totalRows = 0, withDate = 0, notInBase = 0;
+          const byCon = new Map();
+
+          for (const file of files) {
+            prog.textContent = 'Parsing ' + file.name + '…';
+            const headBuf = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+            const isZip = headBuf[0] === 0x50 && headBuf[1] === 0x4B;
+            const isOle = headBuf[0] === 0xD0 && headBuf[1] === 0xCF;
+
+            const handleDiscRow = (cidRaw, dtRaw, stRaw) => {
+              const cid = normConId(cidRaw);
+              if (!cid || !/^\d+$/.test(cid)) return;
+              totalRows++;
+              const dt = fmtDateDot(dtRaw);
+              if (!dt) return;
+              withDate++;
+              if (!baseSet.has(cid)) { notInBase++; return; }
+              const old = byCon.get(cid);
+              if (!old || dateSortKey(dt) >= dateSortKey(old.disconDate)) {
+                byCon.set(cid, { conId: cid, disconDate: dt, status: String(stRaw || '').trim() });
+              }
+            };
+
+            if (isZip || isOle) {
+              const buf = await file.arrayBuffer();
+              const wb = XLSX.read(buf, { type: 'array' });
+              const ws = wb.Sheets[wb.SheetNames[0]];
+              const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+              let hdrIdx = rows.findIndex((r) => {
+                const j = r.map((x) => String(x || '').trim().toLowerCase());
+                return j.some((x) => x === 'consumer id' || x === 'con_id') && j.some((x) => x.includes('discon date') || x === 'disconnection date');
+              });
+              if (hdrIdx < 0) throw new Error('Could not find Consumer Id & Discon Date header in ' + file.name);
+              const hdr = rows[hdrIdx].map((x) => String(x || '').trim().toLowerCase());
+              const iCon = hdr.findIndex((x) => x === 'consumer id' || x === 'con_id');
+              const iDt = hdr.findIndex((x) => x.includes('discon date') || x === 'disconnection date');
+              const iSt = hdr.findIndex((x) => x.includes('discon status'));
+              for (let i = hdrIdx + 1; i < rows.length; i++) {
+                const r = rows[i];
+                if (r && r.length > iCon) handleDiscRow(r[iCon], r[iDt], iSt >= 0 ? r[iSt] : '');
+              }
+            } else {
+              let foundHdr = false, delim = '\t', iCon = -1, iDt = -1, iSt = -1;
+              await streamTextLines(file, (line) => {
+                if (!line || !line.trim()) return;
+                if (!foundHdr) {
+                  const low = line.toLowerCase();
+                  if ((low.includes('consumer id') || low.includes('con_id')) && (low.includes('discon date') || low.includes('disconnection date'))) {
+                    delim = line.indexOf('\t') >= 0 ? '\t' : ',';
+                    const hdr = splitCsvLine(line, delim).map((x) => x.trim().toLowerCase());
+                    iCon = hdr.findIndex((x) => x === 'consumer id' || x === 'con_id');
+                    iDt = hdr.findIndex((x) => x.includes('discon date') || x === 'disconnection date');
+                    iSt = hdr.findIndex((x) => x.includes('discon status'));
+                    if (iCon >= 0 && iDt >= 0) foundHdr = true;
+                  }
+                  return;
+                }
+                const cols = splitCsvLine(line, delim);
+                if (cols.length <= iCon) return;
+                handleDiscRow(cols[iCon], cols.length > iDt ? cols[iDt] : '', (iSt >= 0 && cols.length > iSt) ? cols[iSt] : '');
+              });
+              if (!foundHdr) throw new Error('Could not find Consumer Id & Discon Date header in ' + file.name);
+            }
+          }
+
+          matchedDisconEntries = Array.from(byCon.values());
+          prog.textContent = '';
+          prev.style.display = 'block';
+          prev.className = matchedDisconEntries.length ? 'du-alert ok' : 'du-alert warn';
+          prev.innerHTML =
+            '<strong>Disconnection Preview:</strong> ' + files.length + ' file(s) · ' + fmtInt(totalRows) + ' consumer rows scanned · ' +
+            fmtInt(withDate) + ' with Discon Date · <strong>' + fmtInt(matchedDisconEntries.length) + '</strong> matched active Base consumers (' +
+            fmtInt(notInBase) + ' not in Base).';
+          btn.disabled = matchedDisconEntries.length === 0;
+        } catch (err) {
+          prog.textContent = '';
+          prev.style.display = 'block';
+          prev.className = 'du-alert bad';
+          prev.textContent = 'Error: ' + err.message;
+        }
+      });
+
+      document.getElementById('publishDisconBtn').addEventListener('click', async () => {
+        if (!matchedDisconEntries.length) return;
+        const btn = document.getElementById('publishDisconBtn');
+        const out = document.getElementById('disconResult');
+        const mode = (document.querySelector('input[name="disconMode"]:checked') || {}).value || 'merge';
+        btn.disabled = true;
+        out.style.display = 'block';
+        out.className = 'du-alert';
+        out.textContent = 'Uploading ' + fmtInt(matchedDisconEntries.length) + ' matched disconnections to Oracle VM…';
+        try {
+          const packed = await gzipJsonBase64(matchedDisconEntries);
+          const res = await fetch('/api/disconnection/vm/disconnections', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode,
+              fileName: disconFileNames.join(', '),
+              ...(packed.gz ? { entriesGzipBase64: packed.gz } : { entries: packed.raw })
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || data.error || 'Publish failed');
+          out.className = 'du-alert ok';
+          out.innerHTML =
+            '<strong>Disconnections Published!</strong> ' + fmtInt(data.matchedRows) + ' matched · ' +
+            'Disconnected Only: <strong>' + fmtInt(data.summary.disconOnlyCount) + '</strong> · ' +
+            'Paid + Disconnected (<strong>Reconnection Needed</strong>): <strong style="color:var(--du-warn);">' + fmtInt(data.summary.reconnectCount) + '</strong> · ' +
+            'Version <code>' + esc(data.version) + '</code>';
+          if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub.refresh === 'function') {
+            mzoDataHub.refresh('CACHE_DISCONNECTION').catch(() => {});
+          }
+          await refreshMeta();
+        } catch (err) {
+          out.className = 'du-alert bad';
+          out.textContent = 'Error: ' + err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      refreshMeta();
+    })();
+  </script>
+</body>
+</html>

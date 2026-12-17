@@ -10,6 +10,7 @@ const followupsVm = require('./followups_vm');
 const liveSheetsVm = require('./live_sheets_vm');
 const logsVm = require('./activity_logs_vm');
 const nscSnapshotsVm = require('./nsc_snapshots_vm');
+const disconVm = require('./disconnection_vm');
 
 const PORT = Number(process.env.PORT || 3817);
 const PB_URL = String(process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
@@ -282,6 +283,9 @@ async function handleApi(req, res) {
   if (url.pathname.startsWith('/api/login-vm/')) {
     return loginVm.handle(req, res, url);
   }
+  if (url.pathname.startsWith('/api/discon-vm/')) {
+    return disconVm.handle(req, res, url);
+  }
   if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots') || url.pathname.startsWith('/api/zones-vm/trends')) {
     return nscSnapshotsVm.handle(req, res, url);
   }
@@ -290,6 +294,13 @@ async function handleApi(req, res) {
       const ds = String(url.searchParams.get('dataset') || '').trim().toLowerCase();
       const rd = String(url.searchParams.get('reportDate') || '').trim();
       const z = String(url.searchParams.get('defaultZoneId') || 'malda').trim().toLowerCase();
+      // Once a VM-native Disconnection Base Drive exists, never let legacy Google Sheet sync clobber it
+      if (ds === 'disconnection' && url.searchParams.get('forceVm') !== '1') {
+        const st = disconVm.loadState(z);
+        if (st && st.base && st.base.length > 0) {
+          return jsonResponse(res, 200, { status: 'success', dataset: ds, skipped: 'vm_native_active' });
+        }
+      }
       res.on('finish', () => {
         if (res.statusCode === 200 && nscSnapshotsVm.VALID_DATASETS.has(ds)) {
           try { nscSnapshotsVm.recordSnapshotFromGz(z, ds, rd); } catch (_) {}

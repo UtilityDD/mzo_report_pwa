@@ -5453,6 +5453,92 @@ app.get('/api/disconnection/meta', async (req, res) => {
     });
 });
 
+// Oracle VM-native Disconnection Tracker (Base Drive + Daily Payment + Daily Disconnection)
+app.get('/api/disconnection/vm/meta', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = canSyncDisconnection_(user);
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', canUpload, message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(user);
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/discon-vm/meta?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET } }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : 502).json({
+            ...data,
+            canUpload,
+            isAdmin: isPortalAdmin_(user)
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', canUpload, message: err.message });
+    }
+});
+
+app.get('/api/disconnection/vm/base-ids', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canSyncDisconnection_(user)) {
+        return res.status(403).json({ status: 'error', message: 'Disconnection upload permission required.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(user);
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/discon-vm/base-ids?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET } }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : 502).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message });
+    }
+});
+
+async function forwardDisconVmPost_(req, res, vmSubPath) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canSyncDisconnection_(user)) {
+        return res.status(403).json({ status: 'error', message: 'Disconnection upload permission required.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(user);
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const payload = {
+            ...body,
+            zoneId,
+            uploadedBy: user.Name || user.Username || user.username || 'user'
+        };
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + vmSubPath + '?zone=' + encodeURIComponent(zoneId), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify(payload)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : (vmRes.status === 400 ? 400 : 502)).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message });
+    }
+}
+
+app.post('/api/disconnection/vm/base', (req, res) => forwardDisconVmPost_(req, res, '/api/discon-vm/base'));
+app.post('/api/disconnection/vm/payments', (req, res) => forwardDisconVmPost_(req, res, '/api/discon-vm/payments'));
+app.post('/api/disconnection/vm/disconnections', (req, res) => forwardDisconVmPost_(req, res, '/api/discon-vm/disconnections'));
+
 let isDisconSyncing_ = false;
 
 app.post('/api/disconnection/sync', async (req, res) => {

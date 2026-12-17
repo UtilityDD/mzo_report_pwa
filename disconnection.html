@@ -960,6 +960,12 @@
             </div>
         </div>
 
+        <!-- VM Disconnection Drive Strip & Reconnection Alert -->
+        <div id="disconVmStrip" class="d-none flex-wrap align-items-center justify-content-between gap-2 mb-3 p-2 rounded-3 border" style="background:rgba(148,163,184,0.08);font-size:0.8rem;">
+            <div class="d-flex flex-wrap align-items-center gap-2" id="disconVmStripLeft"></div>
+            <div class="d-flex flex-wrap align-items-center gap-2" id="disconVmStripRight"></div>
+        </div>
+
         <!-- Main view tab toggle -->
         <ul class="nav nav-pills mb-3 gap-2" id="mainDashboardTabs" role="tablist">
             <li class="nav-item" role="presentation">
@@ -1717,6 +1723,13 @@
                 if (cl) uniqueClasses.add(cl);
                 const tf = (row['TARIFF CLASS'] || '').trim();
 
+                const disconDateRaw = (row['DISCONNECTION DATE'] || '').trim();
+                const hasDisconDate = (disconDateRaw !== '' && disconDateRaw.toLowerCase() !== '#n/a' && disconDateRaw !== '0');
+                const paidDateRaw = (row['PAID DATE'] || '').trim();
+                const hasPaidDate = (paidDateRaw !== '' && paidDateRaw.toLowerCase() !== '#n/a' && paidDateRaw !== '0');
+                const reconnectFlag = String(row['RECONNECT_NEEDED'] || '').trim().toUpperCase() === 'YES' || (hasPaidAmount && hasDisconDate);
+                const paymentHistory = String(row['PAYMENT_HISTORY'] || '').trim();
+
                 enrichedConsumers.push({
                     id: (row['CON_ID'] || `synthetic-${idx}`).trim(),
                     name: (row['NAME'] || '').trim(),
@@ -1728,6 +1741,10 @@
                     outstandingOSD: outstandingOSD,
                     finalPaidAmount: finalPaidAmount,
                     dateStr: hasDate ? dateStr : '',
+                    disconDate: hasDisconDate ? disconDateRaw : '',
+                    paidDate: hasPaidDate ? paidDateRaw : '',
+                    reconnectNeeded: reconnectFlag,
+                    paymentHistory: paymentHistory,
                     dateObj: dateObj,
                     isoDateStr: isoDateStr,
                     remarks: (row['REMARKS'] || '').trim(),
@@ -2845,6 +2862,16 @@
                         <div class="fw-semibold text-primary text-wrap small">${escapeHtml(c.remarks || '-')}</div>
                     </div>
                 </div>
+                ${c.reconnectNeeded ? `
+                <div class="alert alert-warning py-2 px-3 mb-2 d-flex align-items-center gap-2" style="font-size:0.8rem;">
+                    <i class="bi bi-lightning-charge-fill"></i>
+                    <div><strong>Reconnection Needed:</strong> Disconnected on <strong>${escapeHtml(c.disconDate || '—')}</strong>, Paid <strong>₹${formatCurrency(c.finalPaidAmount, true)}</strong> on <strong>${escapeHtml(c.paidDate || c.dateStr || '—')}</strong>.</div>
+                </div>` : ''}
+                ${c.paymentHistory && c.paymentHistory.indexOf('|') !== -1 ? `
+                <div class="mb-2 p-2 rounded border" style="font-size:0.76rem;background:rgba(16,185,129,0.08);">
+                    <div class="fw-semibold text-success mb-1">Multiple Payments Summed</div>
+                    <div>${c.paymentHistory.split('|').map(p => `<span class="badge bg-success-subtle text-success-emphasis me-1 mb-1">${escapeHtml(p.trim())}</span>`).join('')}</div>
+                </div>` : ''}
                 ${missingNote}
                 <div class="followup-panel">
                     <div class="d-flex justify-content-between align-items-center mb-2">
@@ -3721,6 +3748,124 @@
             osdBaseDates = { domCom: '01.04.2026', ind: '01.04.2026' };
             processAndEnrichData();
         }
+    </script>
+    <!-- Reconnection Needed & Past Drives Modal -->
+    <div class="modal fade" id="disconVmAuxModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header py-2">
+                    <h5 class="modal-title fw-bold mb-0" id="disconVmAuxTitle">Details</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-2" id="disconVmAuxBody"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function initDisconVmBar() {
+            let vmMetaData = null;
+            function renderVmStrip() {
+                const strip = document.getElementById('disconVmStrip');
+                const left = document.getElementById('disconVmStripLeft');
+                const right = document.getElementById('disconVmStripRight');
+                if (!strip || !left || !right) return;
+
+                const filtered = typeof getFilteredData === 'function' ? getFilteredData() : (typeof allConsumers !== 'undefined' ? allConsumers : []);
+                const reconnects = (filtered || []).filter(c => c && c.reconnectNeeded);
+
+                const leftParts = [];
+                if (reconnects.length > 0) {
+                    leftParts.push(`<button type="button" class="btn btn-warning btn-sm fw-bold py-1 px-2" id="btnShowReconnects"><i class="bi bi-lightning-charge-fill me-1"></i>Reconnection Needed (${reconnects.length})</button>`);
+                }
+                if (vmMetaData && vmMetaData.hasBase && vmMetaData.meta) {
+                    const m = vmMetaData.meta;
+                    const bits = [];
+                    if (m.createdAt) bits.push('Base: ' + new Date(m.createdAt).toLocaleDateString('en-GB'));
+                    if (m.lastPaymentAt) bits.push('Pay: ' + new Date(m.lastPaymentAt).toLocaleDateString('en-GB'));
+                    if (m.lastDisconAt) bits.push('Discon: ' + new Date(m.lastDisconAt).toLocaleDateString('en-GB'));
+                    if (bits.length) leftParts.push(`<span class="text-secondary">${bits.join(' · ')}</span>`);
+                }
+
+                const rightParts = [];
+                if (vmMetaData && Array.isArray(vmMetaData.pastDrives) && vmMetaData.pastDrives.length) {
+                    rightParts.push(`<button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2" id="btnShowPastDrives">Past Drives (${vmMetaData.pastDrives.length})</button>`);
+                }
+                if (vmMetaData && vmMetaData.canUpload) {
+                    rightParts.push(`<a href="/disconnection_upload.html" class="btn btn-outline-primary btn-sm py-1 px-2"><i class="bi bi-cloud-upload me-1"></i>VM Upload</a>`);
+                }
+
+                if (!leftParts.length && !rightParts.length) {
+                    strip.classList.add('d-none');
+                    strip.classList.remove('d-flex');
+                    return;
+                }
+                left.innerHTML = leftParts.join('');
+                right.innerHTML = rightParts.join('');
+                strip.classList.remove('d-none');
+                strip.classList.add('d-flex');
+
+                const recBtn = document.getElementById('btnShowReconnects');
+                if (recBtn) {
+                    recBtn.onclick = () => {
+                        const titleEl = document.getElementById('disconVmAuxTitle');
+                        const bodyEl = document.getElementById('disconVmAuxBody');
+                        titleEl.textContent = `Reconnection Needed (${reconnects.length} consumers paid after disconnection)`;
+                        bodyEl.innerHTML = `<div class="table-responsive"><table class="table table-sm table-hover mb-0" style="font-size:0.8rem;">
+                            <thead><tr><th>Consumer</th><th>CCC</th><th>Discon Date</th><th>Paid Date</th><th class="text-end">Paid ₹</th><th class="text-end">OSD ₹</th></tr></thead>
+                            <tbody>${reconnects.map(c => `<tr style="cursor:pointer;" data-rec-cid="${escapeHtml(c.id)}">
+                                <td><strong>${escapeHtml(c.id)}</strong><div class="text-secondary small">${escapeHtml(c.name)}</div></td>
+                                <td>${escapeHtml(c.cccName || c.cccCode)}</td>
+                                <td><span class="badge bg-info-subtle text-info-emphasis">${escapeHtml(c.disconDate || '—')}</span></td>
+                                <td><span class="badge bg-success-subtle text-success-emphasis">${escapeHtml(c.paidDate || c.dateStr || '—')}</span></td>
+                                <td class="text-end fw-bold text-success">₹${formatCurrency(c.finalPaidAmount, true)}</td>
+                                <td class="text-end">₹${formatCurrency(c.outstandingOSD, true)}</td>
+                            </tr>`).join('')}</tbody></table></div>`;
+                        bodyEl.querySelectorAll('tr[data-rec-cid]').forEach(tr => {
+                            tr.onclick = () => {
+                                const cid = tr.getAttribute('data-rec-cid');
+                                const modalEl = document.getElementById('disconVmAuxModal');
+                                if (window.bootstrap && modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                                if (typeof openConsumerDetail === 'function') openConsumerDetail(cid);
+                            };
+                        });
+                        if (window.bootstrap) bootstrap.Modal.getOrCreateInstance(document.getElementById('disconVmAuxModal')).show();
+                    };
+                }
+
+                const drvBtn = document.getElementById('btnShowPastDrives');
+                if (drvBtn) {
+                    drvBtn.onclick = () => {
+                        const titleEl = document.getElementById('disconVmAuxTitle');
+                        const bodyEl = document.getElementById('disconVmAuxBody');
+                        const drives = (vmMetaData && vmMetaData.pastDrives) || [];
+                        titleEl.textContent = `Archived Base Drives (${drives.length})`;
+                        bodyEl.innerHTML = `<div class="table-responsive"><table class="table table-sm mb-0" style="font-size:0.8rem;">
+                            <thead><tr><th>Drive Date</th><th class="text-end">Base</th><th class="text-end">Total OSD</th><th class="text-end">Paid</th><th class="text-end">Discon</th><th class="text-end">Pending</th></tr></thead>
+                            <tbody>${drives.map(d => {
+                                const s = d.summary || {};
+                                return `<tr>
+                                    <td><strong>${escapeHtml((d.createdAt || '').slice(0, 10))}</strong><div class="text-secondary small">${escapeHtml(d.createdBy || '')}</div></td>
+                                    <td class="text-end">${(s.baseCount || 0).toLocaleString('en-IN')}</td>
+                                    <td class="text-end">₹${formatCurrency(s.totalOsd || 0, true)}</td>
+                                    <td class="text-end text-success fw-semibold">${(s.paidCount || 0).toLocaleString('en-IN')} (₹${formatCurrency(s.paidAmt || 0, true)})</td>
+                                    <td class="text-end">${(s.disconOnlyCount || 0).toLocaleString('en-IN')}</td>
+                                    <td class="text-end text-danger">${(s.pendingCount || 0).toLocaleString('en-IN')}</td>
+                                </tr>`;
+                            }).join('')}</tbody></table></div>`;
+                        if (window.bootstrap) bootstrap.Modal.getOrCreateInstance(document.getElementById('disconVmAuxModal')).show();
+                    };
+                }
+            }
+
+            window.refreshDisconVmStrip = renderVmStrip;
+            fetch('/api/disconnection/vm/meta', { credentials: 'same-origin' })
+                .then(r => r.ok ? r.json() : null)
+                .then(data => { if (data) { vmMetaData = data; renderVmStrip(); } })
+                .catch(() => {});
+            setTimeout(renderVmStrip, 1200);
+            setTimeout(renderVmStrip, 3500);
+        })();
     </script>
 </body>
 
