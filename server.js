@@ -3831,14 +3831,6 @@ app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
 
 app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const scriptUrl = cmoUploadScriptUrl_();
-    if (!scriptUrl) {
-        return res.status(503).json({
-            status: 'error',
-            message: 'CMO upload is not configured correctly on the server.'
-        });
-    }
-
     let prepared;
     try {
         prepared = CMO_UPLOAD_SCHEMA.validatePayload(req.body);
@@ -3846,74 +3838,77 @@ app.post('/api/cmo/upload', requireCmoUpload, async (req, res) => {
         return res.status(400).json({ status: 'error', message: e.message });
     }
 
-    const payload = {
-        action: 'replaceRaw',
-        spreadsheetId: CMO_SPREADSHEET_ID,
-        sheetName: 'Sheet1',
-        firstDataRow: 2,
-        secret: CMO_UPLOAD_SHARED_SECRET,
-        headers: prepared.headers,
-        rows: prepared.rows,
-        reportDate: prepared.reportDate
-    };
-
-    let response;
-    let result;
-    try {
-        response = await fetch(scriptUrl.toString(), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            redirect: 'follow'
-        });
-        const responseText = await response.text();
+    // 1. Primary fast path: compute derived columns M:Q (Name, Phone, Pending With, Report Date, Grievance Since)
+    //    and ingest directly into Oracle VM (/opt/mzo/data/zones/<zone>/cmo.csv.gz)
+    let vmPublished = null;
+    if (stockAllotmentVmConfigured_()) {
         try {
-            result = JSON.parse(responseText);
+            const derivedCsv = CMO_UPLOAD_SCHEMA.buildDerivedCsv(prepared);
+            vmPublished = await dualPublishZoneSnapshot_('cmo', derivedCsv, prepared.reportDate || '');
         } catch (e) {
-            console.error('[CMO upload] Apps Script returned a non-JSON response (HTTP ' + response.status + ').');
-            return res.status(502).json({
-                status: 'error',
-                message: 'The sheet write could not be confirmed. Check the sheet before retrying.'
-            });
+            console.error('[CMO upload] Direct VM publish failed:', e.message);
         }
-    } catch (e) {
-        console.error('[CMO upload] Apps Script request failed:', e.message);
+    }
+
+    // 2. Parallel Google Sheet path (kept alive during transition; non-blocking when VM succeeded)
+    const scriptUrl = cmoUploadScriptUrl_();
+    let result = null;
+    let sheetError = '';
+    if (scriptUrl) {
+        const payload = {
+            action: 'replaceRaw',
+            spreadsheetId: CMO_SPREADSHEET_ID,
+            sheetName: 'Sheet1',
+            firstDataRow: 2,
+            secret: CMO_UPLOAD_SHARED_SECRET,
+            headers: prepared.headers,
+            rows: prepared.rows,
+            reportDate: prepared.reportDate
+        };
+        try {
+            const response = await fetch(scriptUrl.toString(), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                redirect: 'follow'
+            });
+            const responseText = await response.text();
+            const parsed = JSON.parse(responseText);
+            if (response.ok && parsed && parsed.status === 'success' && Number(parsed.rowsReplaced) === prepared.rows.length) {
+                result = parsed;
+            } else {
+                sheetError = (parsed && parsed.message) || ('Apps Script HTTP ' + response.status);
+            }
+        } catch (e) {
+            sheetError = e.message || 'Apps Script request failed';
+            console.warn('[CMO upload] Parallel Google Sheet write failed:', sheetError);
+        }
+    }
+
+    if (!vmPublished && !result) {
         return res.status(502).json({
             status: 'error',
-            message: 'The sheet write could not be confirmed. Check the sheet before retrying.'
+            message: sheetError || 'Neither Oracle VM nor Google Sheet could confirm the CMO upload.'
         });
     }
 
-    if (!response.ok || !result || result.status !== 'success' ||
-        Number(result.rowsReplaced) !== prepared.rows.length) {
-        const message = result && typeof result.message === 'string'
-            ? result.message.slice(0, 300)
-            : 'Apps Script did not confirm the replacement.';
-        console.error('[CMO upload] Apps Script replacement failed (HTTP ' + response.status + '): ' + message);
-        return res.status(502).json({ status: 'error', message: message });
-    }
-
-    // Immediately mirror updated formula-evaluated CMO sheet into Oracle VM so users see it without waiting 15 min
-    try {
-        const cmoSheetUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv&_t=' + Date.now();
-        const csvRes = await fetch(cmoSheetUrl, { redirect: 'follow' });
-        if (csvRes.ok) {
-            const cmoCsv = await csvRes.text();
-            if (cmoCsv && cmoCsv.trim()) {
-                await dualPublishZoneSnapshot_('cmo', cmoCsv, prepared.reportDate || '');
-            }
-        }
-    } catch (e) {
-        console.warn('[CMO upload] Immediate VM mirror skipped:', e && e.message);
-    }
+    await logActivity({
+        username: req.user.Username || req.user.username || 'admin',
+        name: req.user.Name || req.user.name || 'Admin',
+        type: 'admin_action',
+        target: 'cmo',
+        details: `Published CMO Grievance (${prepared.rows.length} rows, VM=${!!vmPublished}, Sheet=${!!result})`
+    }).catch(() => {});
 
     return res.json({
         status: 'success',
+        source: vmPublished ? 'oracle_vm' : 'google_sheet',
+        sheetSynced: !!result,
         rowsReplaced: prepared.rows.length,
         rowsAccepted: prepared.rows.length,
         rowsRejected: 0,
-        rowsCleared: Number(result.rowsCleared) || 0,
-        targetTab: 'Sheet1',
+        rowsCleared: Number(result && result.rowsCleared) || 0,
+        targetTab: vmPublished ? 'Oracle VM (cmo.csv.gz)' : 'Sheet1',
         firstDataRow: 2,
         reportDate: prepared.reportDate
     });
