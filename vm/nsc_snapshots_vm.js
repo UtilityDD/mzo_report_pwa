@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseCsvLine } = require('./zone_snapshot_engine');
+const zlib = require('zlib');
 
 const ZONES_DIR = () => String(process.env.MZO_ZONES_DATA_DIR || '/opt/mzo/data/zones');
 const ZONES_CONFIG_PATHS = [
@@ -13,6 +13,15 @@ const ZONES_CONFIG_PATHS = [
 
 const ZONE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_DATASETS = new Set(['nsc', 'pending_mc', 'defective', 'cmo', 'docket']);
+
+const DATASET_META = {
+  nsc: { label: 'Pending NSC', secondaryLabel: '>30 Days' },
+  pending_mc: { label: 'Pending Master Card', secondaryLabel: '>3 Months' },
+  defective: { label: 'Defective Meter', secondaryLabel: '>10 Years' },
+  cmo: { label: 'CMO Grievances', secondaryLabel: '>15 Days' },
+  docket: { label: 'Open Dockets', secondaryLabel: '>24 Hours' }
+};
 
 let cachedZonesConfig = null;
 const trendCache = Object.create(null);
@@ -25,6 +34,45 @@ function jsonOut(res, status, body) {
     'Content-Length': Buffer.byteLength(text)
   });
   res.end(text);
+}
+
+// RFC-4180 multi-line CSV parser (handles quoted fields with embedded newlines like CMO remarks)
+function parseCsvRows(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      continue;
+    } else if (ch === '\n') {
+      row.push(field);
+      field = '';
+      if (row.length > 1 || (row.length === 1 && row[0].trim() !== '')) rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length || row.length) {
+    row.push(field);
+    if (row.length > 1 || (row.length === 1 && row[0].trim() !== '')) rows.push(row);
+  }
+  return rows;
 }
 
 function loadZonesConfig() {
@@ -72,8 +120,10 @@ function buildZoneLookup(zoneId) {
   return { byCode, byName, divToRegion, regionCanonical, divCanonical, zoneName: z.name || zoneId };
 }
 
-function snapDir(zoneId) {
-  return path.join(ZONES_DIR(), zoneId, 'nsc_snapshots');
+function snapDir(zoneId, dataset) {
+  const ds = String(dataset || 'nsc').trim().toLowerCase();
+  if (ds === 'nsc') return path.join(ZONES_DIR(), zoneId, 'nsc_snapshots');
+  return path.join(ZONES_DIR(), zoneId, 'trends', ds);
 }
 
 function mapOfficeRow(row, lookup) {
@@ -81,8 +131,7 @@ function mapOfficeRow(row, lookup) {
   if (code && lookup.byCode[code]) return lookup.byCode[code];
   const supp = String(row.supp || row.SUPP_OFF || '').trim().replace(/\s+ccc$/i, '').trim();
   if (supp && lookup.byName[supp.toLowerCase()]) return lookup.byName[supp.toLowerCase()];
-  // Fallback: only accept if division belongs to this zone
-  const divRaw = String(row.division || row.DIVN_NAME || '').trim().replace(/\s+division$/i, '').trim();
+  const divRaw = String(row.division || row.DIVN_NAME || '').trim().replace(/\s+division$/i, '').replace(/divisioin/i, '').trim();
   const divKey = divRaw.toLowerCase();
   if (divKey && lookup.divCanonical[divKey]) {
     const divName = lookup.divCanonical[divKey];
@@ -92,21 +141,58 @@ function mapOfficeRow(row, lookup) {
   return null;
 }
 
-function readZoneTrend(zoneId) {
+function parseFlexibleDate(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  let m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function toIsoDate(d) {
+  if (!d || isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function normalizeDateKey(raw) {
+  const s = String(raw || '').trim();
+  if (DATE_RE.test(s)) return s;
+  const parsed = parseFlexibleDate(s);
+  if (parsed) return toIsoDate(parsed);
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readZoneTrend(zoneId, dataset) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
+  const ds = String(dataset || 'nsc').trim().toLowerCase();
   if (!ZONE_RE.test(z)) throw Object.assign(new Error('Invalid zoneId'), { status: 400 });
-  const dir = snapDir(z);
+  if (!VALID_DATASETS.has(ds)) throw Object.assign(new Error('Invalid dataset: ' + ds), { status: 400 });
+
+  const meta = DATASET_META[ds] || { label: ds, secondaryLabel: 'Aged' };
+  const dir = snapDir(z, ds);
+  const cacheKey = z + ':' + ds;
   if (!fs.existsSync(dir)) {
-    return { status: 'success', zoneId: z, days: [], zone: { total: [], over30: [] }, region: {}, division: {}, ccc: {} };
+    return {
+      status: 'success', zoneId: z, dataset: ds, label: meta.label, secondaryLabel: meta.secondaryLabel,
+      days: [], zone: { total: [], over30: [] }, region: {}, division: {}, ccc: {}
+    };
   }
 
   const files = fs.readdirSync(dir).filter((f) => DATE_RE.test(f.replace(/\.json$/, '')) && f.endsWith('.json')).sort();
   const sig = files.map((f) => {
     try { return f + ':' + fs.statSync(path.join(dir, f)).mtimeMs; } catch (_) { return f; }
   }).join('|');
-  if (trendCache[z] && trendCache[z].sig === sig) return trendCache[z].data;
+  if (trendCache[cacheKey] && trendCache[cacheKey].sig === sig) return trendCache[cacheKey].data;
 
   const lookup = buildZoneLookup(z);
+  const isCmo = ds === 'cmo';
   const days = [];
   const zoneTotal = [];
   const zoneOver30 = [];
@@ -118,11 +204,7 @@ function readZoneTrend(zoneId) {
   for (const file of files) {
     const dateKey = file.replace(/\.json$/, '');
     let doc;
-    try {
-      doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-    } catch (_) {
-      continue;
-    }
+    try { doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch (_) { continue; }
     const working = (doc && doc.working) || doc || {};
     const offices = Array.isArray(working.offices) ? working.offices : [];
     const dayReg = Object.create(null);
@@ -132,10 +214,21 @@ function readZoneTrend(zoneId) {
     let zO30 = 0;
 
     for (const o of offices) {
-      const mapped = mapOfficeRow(o, lookup);
-      if (!mapped) continue; // strictly exclude other zones
+      let mapped;
+      if (isCmo) {
+        // CMO groups by District (stored in region) and Pending With (stored in division)
+        mapped = {
+          region: String(o.region || o.district || '').trim(),
+          division: String(o.division || o.pendingWith || '').trim(),
+          name: '',
+          code: ''
+        };
+      } else {
+        mapped = mapOfficeRow(o, lookup);
+        if (!mapped) continue;
+      }
       const tot = Number(o.total) || 0;
-      const o30 = Number(o.over30) || 0;
+      const o30 = Number(o.over30 != null ? o.over30 : o.aged) || 0;
       zTot += tot;
       zO30 += o30;
 
@@ -161,7 +254,7 @@ function readZoneTrend(zoneId) {
 
     if (zTot <= 0 && offices.length === 0 && Number(working.total) > 0) {
       zTot = Number(working.total) || 0;
-      zO30 = Number(working.over30) || 0;
+      zO30 = Number(working.over30 != null ? working.over30 : working.aged) || 0;
     }
     if (zTot <= 0) continue;
 
@@ -200,137 +293,224 @@ function readZoneTrend(zoneId) {
     status: 'success',
     zoneId: z,
     zoneName: lookup.zoneName,
+    dataset: ds,
+    label: meta.label,
+    secondaryLabel: meta.secondaryLabel,
     days,
     zone: { total: zoneTotal, over30: zoneOver30 },
     region: regionOut,
     division: divisionOut,
     ccc: cccOut
   };
-  trendCache[z] = { sig, data };
+  trendCache[cacheKey] = { sig, data };
   return data;
 }
 
-function summarizeNscCsv(csvText, zoneId) {
-  const lookup = buildZoneLookup(zoneId);
-  const lines = String(csvText || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
-  if (lines.length < 2) return null;
-  const headers = parseCsvLine(lines[0]).map((h) => h.trim().toUpperCase());
+function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
+  const rows = parseCsvRows(csvText);
+  if (rows.length < 2) return null;
+  const headers = rows[0].map((h) => String(h || '').trim().toUpperCase());
   const idx = (names) => {
     for (const n of names) {
-      const i = headers.indexOf(n);
+      const i = headers.indexOf(n.toUpperCase());
       if (i >= 0) return i;
     }
     return -1;
   };
-  const iCcc = idx(['CCC_CODE', 'CCC']);
-  const iSupp = idx(['SUPP_OFF', 'CCC_NAME', 'OFFICE_NAME']);
-  const iDiv = idx(['DIVN_NAME', 'DIVISION']);
-  const iReg = idx(['REG', 'REGION']);
-  const iDelay = idx(['DELAY_IN_SC', 'DELAY_DAYS', 'DELAY']);
-  const iPole = idx(['NO_OF_POLES', 'POLES', 'POLE_COUNT']);
-
-  const byOffice = Object.create(null);
+  const lookup = buildZoneLookup(zoneId);
+  const byKey = Object.create(null);
   let total = 0;
   let over30 = 0;
-  let pole = 0;
-  let poleOver30 = 0;
+  let detectedDate = '';
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseCsvLine(lines[i]);
-    const cccCode = iCcc >= 0 ? String(cols[iCcc] || '').trim() : '';
-    const supp = iSupp >= 0 ? String(cols[iSupp] || '').trim() : '';
-    const div = iDiv >= 0 ? String(cols[iDiv] || '').trim() : '';
-    const reg = iReg >= 0 ? String(cols[iReg] || '').trim() : '';
-    const mapped = mapOfficeRow({ ccc: cccCode, supp, division: div, region: reg }, lookup);
-    if (!mapped) continue;
-
-    const delayDays = iDelay >= 0 ? Number(cols[iDelay]) : NaN;
-    const isOver30 = Number.isFinite(delayDays) && delayDays > 30;
-    const poles = iPole >= 0 ? Number(cols[iPole]) : 0;
-    const hasPole = Number.isFinite(poles) && poles > 0;
-
-    total++;
-    if (isOver30) over30++;
-    if (hasPole) {
-      pole++;
-      if (isOver30) poleOver30++;
+  if (dataset === 'nsc') {
+    const iCcc = idx(['CCC_CODE', 'CCC']);
+    const iSupp = idx(['SUPP_OFF', 'CCC_NAME', 'OFFICE_NAME']);
+    const iDiv = idx(['DIVN_NAME', 'DIVISION']);
+    const iReg = idx(['REG', 'REGION']);
+    const iDelay = idx(['DELAY_IN_SC', 'DELAY_DAYS', 'DELAY']);
+    const iToday = idx(['TODAY', 'REPORT_DATE']);
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      if (!detectedDate && iToday >= 0 && c[iToday]) detectedDate = normalizeDateKey(c[iToday]);
+      const mapped = mapOfficeRow({
+        ccc: iCcc >= 0 ? c[iCcc] : '',
+        supp: iSupp >= 0 ? c[iSupp] : '',
+        division: iDiv >= 0 ? c[iDiv] : '',
+        region: iReg >= 0 ? c[iReg] : ''
+      }, lookup);
+      if (!mapped) continue;
+      const d = iDelay >= 0 ? Number(c[iDelay]) : NaN;
+      const aged = Number.isFinite(d) && d > 30 ? 1 : 0;
+      total++; over30 += aged;
+      const k = mapped.code || mapped.name;
+      if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
+      byKey[k].total++; byKey[k].over30 += aged;
     }
-
-    const key = mapped.code || mapped.name;
-    if (!byOffice[key]) {
-      byOffice[key] = {
-        ccc: mapped.code || cccCode,
-        region: mapped.region,
-        division: mapped.division,
-        supp: mapped.name,
-        total: 0,
-        over30: 0,
-        pole: 0,
-        poleOver30: 0
-      };
+  } else if (dataset === 'pending_mc') {
+    const iCcc = idx(['SUBSTR(A.SUPP_OFF,-7,7)', 'SUBSTR(A-SUPP_OFF,-7,7)', 'CCC_CODE']);
+    const iSupp = idx(['CCC', 'SUPP_OFF']);
+    const iDiv = idx(['DIVISION', 'DIVN']);
+    const iReg = idx(['REGION']);
+    const iRep = idx(['REPORT DATE', 'REPORT_DATE']);
+    const iInst = idx(['METER INSTALLATION DATE', 'COLL_DATE']);
+    let maxRepMs = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      const repD = iRep >= 0 ? parseFlexibleDate(c[iRep]) : null;
+      if (repD && repD.getTime() > maxRepMs) { maxRepMs = repD.getTime(); detectedDate = toIsoDate(repD); }
     }
-    byOffice[key].total++;
-    if (isOver30) byOffice[key].over30++;
-    if (hasPole) {
-      byOffice[key].pole++;
-      if (isOver30) byOffice[key].poleOver30++;
+    const refMs = maxRepMs || (explicitReportDate ? (parseFlexibleDate(explicitReportDate) || new Date()).getTime() : Date.now());
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      const mapped = mapOfficeRow({
+        ccc: iCcc >= 0 ? c[iCcc] : '',
+        supp: iSupp >= 0 ? c[iSupp] : '',
+        division: iDiv >= 0 ? c[iDiv] : '',
+        region: iReg >= 0 ? c[iReg] : ''
+      }, lookup);
+      if (!mapped) continue;
+      const instD = iInst >= 0 ? parseFlexibleDate(c[iInst]) : null;
+      const aged = instD && ((refMs - instD.getTime()) / 86400000) > 90 ? 1 : 0;
+      total++; over30 += aged;
+      const k = mapped.code || mapped.name;
+      if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
+      byKey[k].total++; byKey[k].over30 += aged;
+    }
+  } else if (dataset === 'defective') {
+    const iCcc = idx(['CCC_CODE']);
+    const iDiv = idx(['DIVISION']);
+    const iReg = idx(['REGION']);
+    const iRep = idx(['REPORT_AS_ON']);
+    const iTot = idx(['TOTAL']);
+    const iO10 = idx(['OVER10']);
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      if (!detectedDate && iRep >= 0 && c[iRep]) detectedDate = normalizeDateKey(c[iRep]);
+      const mapped = mapOfficeRow({
+        ccc: iCcc >= 0 ? c[iCcc] : '',
+        division: iDiv >= 0 ? c[iDiv] : '',
+        region: iReg >= 0 ? c[iReg] : ''
+      }, lookup);
+      if (!mapped) continue;
+      const t = iTot >= 0 ? (Number(c[iTot]) || 0) : 1;
+      const a = iO10 >= 0 ? (Number(c[iO10]) || 0) : 0;
+      total += t; over30 += a;
+      const k = mapped.code || mapped.name;
+      if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
+      byKey[k].total += t; byKey[k].over30 += a;
+    }
+  } else if (dataset === 'cmo') {
+    const iDist = idx(['DISTRICT']);
+    const iPend = idx(['PENDING WITH']);
+    const iRep = idx(['REPORT DATE']);
+    const iSince = idx(['GRIEVANCE SINCE']);
+    const allowedDistricts = new Set(['Malda', 'Uttar Dinajpur', 'Dakshin Dinajpur']);
+    let maxRepMs = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      const dist = iDist >= 0 ? String(c[iDist] || '').trim() : '';
+      if (zoneId === 'malda' && dist && !allowedDistricts.has(dist)) continue;
+      const repD = iRep >= 0 ? parseFlexibleDate(c[iRep]) : null;
+      if (repD && repD.getTime() > maxRepMs) { maxRepMs = repD.getTime(); detectedDate = toIsoDate(repD); }
+      const pend = iPend >= 0 ? String(c[iPend] || '').trim() : '';
+      if (!pend || pend === 'Disposed / pending with HQ') continue;
+      const days = iSince >= 0 ? parseInt(c[iSince], 10) : NaN;
+      const aged = !isNaN(days) && days >= 15 ? 1 : 0;
+      total++; over30 += aged;
+      const k = dist + '|' + pend;
+      if (!byKey[k]) byKey[k] = { region: dist, division: pend, total: 0, over30: 0 };
+      byKey[k].total++; byKey[k].over30 += aged;
+    }
+  } else if (dataset === 'docket') {
+    const iCcc = idx(['CCC_CODE']);
+    const iSupp = idx(['CCC_NAME', 'SUPP_OFF']);
+    const iCrn = idx(['DOC_CRN_DT']);
+    let maxMs = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      const d = iCrn >= 0 ? parseFlexibleDate(c[iCrn]) : null;
+      if (d && d.getTime() > maxMs) { maxMs = d.getTime(); detectedDate = toIsoDate(d); }
+    }
+    const refMs = maxMs || Date.now();
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      const mapped = mapOfficeRow({
+        ccc: iCcc >= 0 ? c[iCcc] : '',
+        supp: iSupp >= 0 ? c[iSupp] : ''
+      }, lookup);
+      if (!mapped) continue;
+      const d = iCrn >= 0 ? parseFlexibleDate(c[iCrn]) : null;
+      const aged = d && ((refMs - d.getTime()) / 3600000) > 24 ? 1 : 0;
+      total++; over30 += aged;
+      const k = mapped.code || mapped.name;
+      if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
+      byKey[k].total++; byKey[k].over30 += aged;
     }
   }
 
   return {
-    kind: 'working',
-    total,
-    over30,
-    pole,
-    poleOver30,
-    offices: Object.values(byOffice).sort((a, b) => String(a.ccc).localeCompare(String(b.ccc)))
+    reportDate: normalizeDateKey(explicitReportDate || detectedDate),
+    working: {
+      kind: dataset,
+      total,
+      over30,
+      offices: Object.values(byKey)
+    }
   };
 }
 
-function normalizeDateKey(raw) {
-  const s = String(raw || '').trim();
-  if (DATE_RE.test(s)) return s;
-  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  return new Date().toISOString().slice(0, 10);
-}
-
-function recordSnapshot(zoneId, reportDate, csvText) {
+function recordSnapshot(zoneId, dataset, reportDate, csvText) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
+  const ds = String(dataset || 'nsc').trim().toLowerCase();
   if (!ZONE_RE.test(z)) throw Object.assign(new Error('Invalid zoneId'), { status: 400 });
-  const dateKey = normalizeDateKey(reportDate);
-  const working = summarizeNscCsv(csvText, z);
-  if (!working || !working.total) {
-    throw Object.assign(new Error('No valid zone rows to snapshot.'), { status: 400 });
+  if (!VALID_DATASETS.has(ds)) throw Object.assign(new Error('Invalid dataset: ' + ds), { status: 400 });
+
+  const sum = summarizeDatasetCsv(ds, csvText, z, reportDate);
+  if (!sum || !sum.working || !sum.working.total) {
+    throw Object.assign(new Error('No valid zone rows to snapshot for ' + ds), { status: 400 });
   }
-  const dir = snapDir(z);
+  const dateKey = sum.reportDate;
+  const dir = snapDir(z, ds);
   fs.mkdirSync(dir, { recursive: true });
   const doc = {
     reportDate: dateKey,
     at: new Date().toISOString(),
-    working
+    working: sum.working
   };
   const tmp = path.join(dir, `.${dateKey}.json.tmp.${process.pid}`);
   const target = path.join(dir, `${dateKey}.json`);
   fs.writeFileSync(tmp, JSON.stringify(doc), 'utf8');
   fs.renameSync(tmp, target);
-  delete trendCache[z];
-  return { reportDate: dateKey, total: working.total, over30: working.over30, offices: working.offices.length };
+  delete trendCache[z + ':' + ds];
+  return { dataset: ds, reportDate: dateKey, total: sum.working.total, over30: sum.working.over30, offices: sum.working.offices.length };
 }
 
-function deleteSnapshot(zoneId, dateKey) {
+function recordSnapshotFromGz(zoneId, dataset, reportDate) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
+  const ds = String(dataset || '').trim().toLowerCase();
+  if (!VALID_DATASETS.has(ds)) return null;
+  const gzPath = path.join(ZONES_DIR(), z, ds + '.csv.gz');
+  if (!fs.existsSync(gzPath)) return null;
+  const csvText = zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8');
+  return recordSnapshot(z, ds, reportDate || '', csvText);
+}
+
+function deleteSnapshot(zoneId, dataset, dateKey) {
+  const z = String(zoneId || 'malda').trim().toLowerCase();
+  const ds = String(dataset || 'nsc').trim().toLowerCase();
   if (!ZONE_RE.test(z)) throw Object.assign(new Error('Invalid zoneId'), { status: 400 });
+  if (!VALID_DATASETS.has(ds)) throw Object.assign(new Error('Invalid dataset: ' + ds), { status: 400 });
   const d = String(dateKey || '').trim();
   if (!DATE_RE.test(d)) throw Object.assign(new Error('Invalid date (YYYY-MM-DD required).'), { status: 400 });
-  const target = path.join(snapDir(z), `${d}.json`);
+  const target = path.join(snapDir(z, ds), `${d}.json`);
   let deleted = false;
   if (fs.existsSync(target)) {
     fs.unlinkSync(target);
     deleted = true;
   }
-  delete trendCache[z];
-  return { date: d, deleted };
+  delete trendCache[z + ':' + ds];
+  return { dataset: ds, date: d, deleted };
 }
 
 async function readBody(req) {
@@ -341,32 +521,48 @@ async function readBody(req) {
 
 async function handle(req, res, url) {
   try {
-    if (req.method === 'GET' && url.pathname === '/api/zones-vm/nsc-snapshots') {
+    const p = url.pathname;
+    if (req.method === 'GET' && (p === '/api/zones-vm/nsc-snapshots' || p === '/api/zones-vm/trends')) {
       const zoneId = url.searchParams.get('zone') || url.searchParams.get('zoneId') || 'malda';
-      const data = readZoneTrend(zoneId);
-      return jsonOut(res, 200, data);
+      const dataset = p === '/api/zones-vm/nsc-snapshots' ? 'nsc' : (url.searchParams.get('dataset') || 'nsc');
+      return jsonOut(res, 200, readZoneTrend(zoneId, dataset));
     }
-    if (req.method === 'POST' && url.pathname === '/api/zones-vm/nsc-snapshots/record') {
+    if (req.method === 'POST' && (p === '/api/zones-vm/nsc-snapshots/record' || p === '/api/zones-vm/trends/record')) {
       const zoneId = url.searchParams.get('zone') || url.searchParams.get('zoneId') || 'malda';
+      const dataset = p === '/api/zones-vm/nsc-snapshots/record' ? 'nsc' : (url.searchParams.get('dataset') || 'nsc');
       const reportDate = url.searchParams.get('reportDate') || '';
       const raw = await readBody(req);
-      let csvText = raw;
-      let rd = reportDate;
-      let zid = zoneId;
+      let csvText = raw, rd = reportDate, zid = zoneId, ds = dataset;
       const ct = String(req.headers['content-type'] || '').toLowerCase();
       if (ct.includes('application/json')) {
         const body = raw ? JSON.parse(raw) : {};
         csvText = body.csvText || '';
         rd = body.reportDate || rd;
         zid = body.zoneId || zid;
+        ds = body.dataset || ds;
       }
-      const out = recordSnapshot(zid, rd, csvText);
+      const out = recordSnapshot(zid, ds, rd, csvText);
       return jsonOut(res, 200, { status: 'success', ...out });
     }
-    if (req.method === 'POST' && url.pathname === '/api/zones-vm/nsc-snapshots/delete') {
+    if (req.method === 'POST' && p === '/api/zones-vm/trends/seed-from-gz') {
+      const zoneId = url.searchParams.get('zone') || url.searchParams.get('zoneId') || 'malda';
+      const reqDs = url.searchParams.get('dataset') || '';
+      const list = reqDs ? [reqDs] : ['pending_mc', 'defective', 'cmo', 'docket'];
+      const results = {};
+      for (const ds of list) {
+        try {
+          results[ds] = recordSnapshotFromGz(zoneId, ds, '') || { skipped: true };
+        } catch (err) {
+          results[ds] = { error: err.message };
+        }
+      }
+      return jsonOut(res, 200, { status: 'success', zoneId, results });
+    }
+    if (req.method === 'POST' && (p === '/api/zones-vm/nsc-snapshots/delete' || p === '/api/zones-vm/trends/delete')) {
       const raw = await readBody(req);
       const body = raw ? JSON.parse(raw) : {};
-      const out = deleteSnapshot(body.zoneId || 'malda', body.date);
+      const ds = p === '/api/zones-vm/nsc-snapshots/delete' ? 'nsc' : (body.dataset || 'nsc');
+      const out = deleteSnapshot(body.zoneId || 'malda', ds, body.date);
       return jsonOut(res, 200, { status: 'success', ...out });
     }
     return jsonOut(res, 404, { status: 'error', error: 'Not found.' });
@@ -377,8 +573,10 @@ async function handle(req, res, url) {
 }
 
 module.exports = {
+  VALID_DATASETS,
   readZoneTrend,
   recordSnapshot,
+  recordSnapshotFromGz,
   deleteSnapshot,
   handle
 };

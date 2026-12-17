@@ -282,10 +282,20 @@ async function handleApi(req, res) {
   if (url.pathname.startsWith('/api/login-vm/')) {
     return loginVm.handle(req, res, url);
   }
-  if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots')) {
+  if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots') || url.pathname.startsWith('/api/zones-vm/trends')) {
     return nscSnapshotsVm.handle(req, res, url);
   }
   if (url.pathname.startsWith('/api/zones-vm/')) {
+    if (req.method === 'POST' && url.pathname === '/api/zones-vm/ingest') {
+      const ds = String(url.searchParams.get('dataset') || '').trim().toLowerCase();
+      const rd = String(url.searchParams.get('reportDate') || '').trim();
+      const z = String(url.searchParams.get('defaultZoneId') || 'malda').trim().toLowerCase();
+      res.on('finish', () => {
+        if (res.statusCode === 200 && nscSnapshotsVm.VALID_DATASETS.has(ds)) {
+          try { nscSnapshotsVm.recordSnapshotFromGz(z, ds, rd); } catch (_) {}
+        }
+      });
+    }
     return zoneEngine.handle(req, res, url);
   }
   if (url.pathname.startsWith('/api/followups-vm/')) {

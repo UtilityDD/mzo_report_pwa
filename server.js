@@ -4486,6 +4486,59 @@ app.post('/api/nsc/publish-vm', async (req, res) => {
     }
 });
 
+app.get('/api/trend/:dataset', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(req.user);
+        const dataset = String(req.params.dataset || '').trim().toLowerCase();
+        const qs = new URLSearchParams({ zone: zoneId, dataset });
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/trends?' + qs.toString(),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET } }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.status(vmRes.status === 400 ? 400 : 502).json({ status: 'error', message: data.error || 'Trend unavailable' });
+        }
+        return res.json({
+            ...data,
+            canDelete: isPortalAdmin_(req.user)
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Trend bridge unavailable.', detail: err.message });
+    }
+});
+
+app.delete('/api/trend/:dataset/:date', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!isPortalAdmin_(req.user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const zoneId = userZoneId_(req.user);
+        const dataset = String(req.params.dataset || '').trim().toLowerCase();
+        const date = String(req.params.date || '').trim();
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/trends/delete', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify({ zoneId, dataset, date })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.ok ? 200 : 400).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Trend delete failed.', detail: err.message });
+    }
+});
+
 app.get('/api/nsc/trend', async (req, res) => {
     res.setHeader('Cache-Control', 'private, max-age=60');
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });

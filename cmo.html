@@ -1103,6 +1103,7 @@
   <!-- Include PapaParse library -->
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script src="mzo_data_hub.js"></script>
+  <script src="mzo_trend_spark.js"></script>
   <script>
     const sheetURL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS7GVh5HflVhouhVfFOEN2RuA1kCBedmD4Q0CJP02K61DAtWuo3P8XIS8CO7ocZQuJ20uCJBa9qsgZ6/pub?gid=1066071765&single=true&output=csv";
 
@@ -1259,7 +1260,10 @@
       // Update total pending/disposed for header (from cmo.html)
       const pendingCount = data.filter(d => d["Pending With"] && d["Pending With"].trim() !== "Disposed / pending with HQ").length;
       const disposedCount = data.filter(d => d["Pending With"] && d["Pending With"].trim() === "Disposed / pending with HQ").length;
-      document.getElementById('total-pending-zone').textContent = `Total Pending: ${pendingCount} / Total Disposed: ${disposedCount}`;
+      const zonePill = (window.MzoTrendSpark && MzoTrendSpark.isReady('cmo'))
+        ? ' ' + MzoTrendSpark.pillHtml('cmo', 'zone', 'CMO Pending', pendingCount, 'Trend')
+        : '';
+      document.getElementById('total-pending-zone').innerHTML = `Total Pending: ${pendingCount} / Total Disposed: ${disposedCount}${zonePill}`;
     }
 
     function renderBreadcrumb() {
@@ -1393,8 +1397,11 @@
         const categoryRow = document.createElement('tr');
         categoryRow.className = 'clickable category-header-row'; // Add a class for specific styling
 
+        const trendPill = (window.MzoTrendSpark && MzoTrendSpark.isReady('cmo'))
+          ? MzoTrendSpark.pillHtml('cmo', 'division', key, count)
+          : '';
         categoryRow.innerHTML = `
-      <td>${key}</td>
+      <td><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>${key}</span>${trendPill}</div></td>
       <td><strong>${count}</strong><span class="count-label">${percentage}%</span></td>
       <td class="age-band-3"><strong>${ageCounts[0]}</strong></td>
       <td class="age-band-7"><strong>${ageCounts[1]}</strong></td>
@@ -1892,6 +1899,11 @@
 
     // Initial data fetch and setup
     fetchCSV(sheetURL).then(applyLoadedData);
+    if (window.MzoTrendSpark) {
+      MzoTrendSpark.load('cmo').then((td) => {
+        if (td && originalData && originalData.length) filterDataAndRender();
+      });
+    }
 
   </script>
 

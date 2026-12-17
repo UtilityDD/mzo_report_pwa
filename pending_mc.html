@@ -933,6 +933,7 @@
           <div class="section-title">
             <i class='bx bx-list-ul'></i>
             <span id="breakdownTitle">Region-wise Breakdown</span>
+            <span id="mcZoneTrendHost" class="ms-2"></span>
           </div>
           
           <div class="breadcrumb-nav" id="drillBreadcrumbs">
@@ -1006,6 +1007,7 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script src="mzo_data_hub.js?v=90"></script>
+  <script src="mzo_trend_spark.js"></script>
   <script src="mzo_scope.js?v=9"></script>
   <script src="mzo_presets_hub.js"></script>
 
@@ -1422,6 +1424,8 @@
       const total = data.length || 1;
       const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
+      const trendLevel = key === 'Region' ? 'region' : (key === 'Division' ? 'division' : (key === 'CCC' ? 'ccc' : ''));
+      const showTrend = !!(trendLevel && window.MzoTrendSpark && MzoTrendSpark.isReady('pending_mc'));
       const container = document.getElementById(containerId);
       container.innerHTML = `
         <div class="mzo-card-head">
@@ -1433,12 +1437,13 @@
         <div class="mzo-table-wrap">
         <table class="custom-table mzo-table">
           <thead>
-            <tr><th>${label}</th><th class="num">Pending</th><th class="num">≤30d</th><th class="num">≥90d</th><th class="num">Industrial</th><th class="num">%</th></tr>
+            <tr><th>${label}</th>${showTrend ? '<th class="num">Trend</th>' : ''}<th class="num">Pending</th><th class="num">≤30d</th><th class="num">≥90d</th><th class="num">Industrial</th><th class="num">%</th></tr>
           </thead>
           <tbody>
             ${sorted.map(([val, bucket]) => `
               <tr class="drill-row" onclick="showConsumerListModal('${label}: ${esc(val)}', getFilteredData(false).filter(r => (r['${key}'] || 'Unknown') === '${esc(val)}'))">
                 <td class="label-cell">${val}</td>
+                ${showTrend ? `<td class="num">${MzoTrendSpark.pillHtml('pending_mc', trendLevel, val, bucket.count) || '—'}</td>` : ''}
                 <td class="num">${bucket.count.toLocaleString()}</td>
                 <td class="num">${bucket.within.toLocaleString()}</td>
                 <td class="num ${bucket.delayed ? 'delay-hot' : ''}">${bucket.delayed.toLocaleString()}</td>
@@ -1450,6 +1455,20 @@
         </table>
         </div>
       `;
+    }
+
+    if (window.MzoTrendSpark) {
+      MzoTrendSpark.load('pending_mc').then((td) => {
+        if (!td) return;
+        const host = document.getElementById('mcZoneTrendHost');
+        if (host) {
+          const liveTot = Array.isArray(window.rawData) && window.rawData.length ? window.rawData.length : null;
+          host.innerHTML = MzoTrendSpark.pillHtml('pending_mc', 'zone', td.zoneName || 'Zone', liveTot, (td.zoneName || 'Zone') + ' Trend');
+        }
+        if (typeof getFilteredData === 'function' && typeof renderAllSummaries === 'function') {
+          try { renderAllSummaries(getFilteredData(false)); } catch (_) {}
+        }
+      });
     }
 
     // CSV Export Utilities
