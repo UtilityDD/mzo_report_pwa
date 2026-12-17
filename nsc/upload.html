@@ -176,6 +176,10 @@
             <a class="link-btn ghost" href="/withheld.html">Withheld</a>
             <a class="link-btn ghost" href="/index.html">Home</a>
           </div>
+          <label style="display:flex;align-items:center;gap:0.45rem;margin-top:0.55rem;font-weight:400;font-size:0.82rem;color:#64748b;cursor:pointer;">
+            <input type="checkbox" id="mirrorSheetChk" style="width:auto;min-height:auto;margin:0;" />
+            Also mirror to legacy Google Sheet (optional, slower)
+          </label>
         </li>
       </ol>
       <p class="muted" id="mirrorBox"></p>
@@ -189,8 +193,8 @@
         <div class="bar-track"><div class="bar-fill" id="barFill"></div></div>
         <div class="retry-box" id="retryBox"></div>
         <div class="step-line" id="stepProcess">1. Process</div>
-        <div class="step-line" id="stepPending">2. NSC sheet</div>
-        <div class="step-line" id="stepWithheld">3. Withheld sheet</div>
+        <div class="step-line" id="stepPending">2. NSC (Oracle VM)</div>
+        <div class="step-line" id="stepWithheld">3. Withheld (Oracle VM)</div>
         <div class="step-line" id="stepFinish">4. Activate</div>
       </div>
 
@@ -248,6 +252,7 @@
       'https://docs.google.com/spreadsheets/d/12nS8GAQ1weIMWoEIeydcdKTKd-XwHNu9W07DKudGuOg/edit';
     const WITHHELD_CHUNK_ROWS = 600;
 
+    let vmReady = false;
     let sheetScriptUrl = '';
     let withheldSheetScriptUrl = '';
     let nscSheetEditUrl = FALLBACK_NSC_SHEET;
@@ -472,6 +477,11 @@
     async function updateMirrorStatus() {
       const el = document.getElementById('mirrorBox');
       if (!el) return;
+      if (vmReady) {
+        el.textContent = 'Direct Oracle VM publish ready (fast gzipped snapshots).';
+        el.classList.add('show');
+        return;
+      }
       if (!sheetScriptUrl && !withheldSheetScriptUrl) {
         el.textContent = 'Sheet connection is off.';
         el.classList.add('show');
@@ -499,6 +509,7 @@
           return;
         }
         const data = await res.json();
+        vmReady = !!data.vmReady;
         sheetScriptUrl = String(data.sheetScriptUrl || '').trim();
         withheldSheetScriptUrl = String(data.withheldSheetScriptUrl || '').trim();
         nscSheetEditUrl = String(data.nscSheetEditUrl || '').trim() || FALLBACK_NSC_SHEET;
@@ -597,6 +608,21 @@
       } catch (_) {}
     }
 
+    async function gzipCsvToBase64(csvText) {
+      if (typeof CompressionStream === 'function') {
+        const stream = new Blob([csvText]).stream().pipeThrough(new CompressionStream('gzip'));
+        const buf = await new Response(stream).arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        const step = 0x8000;
+        for (let i = 0; i < bytes.length; i += step) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+        }
+        return { csvGzipBase64: btoa(bin) };
+      }
+      return { csvText };
+    }
+
     async function postJson(url, body) {
       const res = await fetch(url, {
         method: 'POST',
@@ -642,8 +668,8 @@
         retryNote: ''
       };
       setStep('stepProcess', '1. Process', false);
-      setStep('stepPending', '2. NSC sheet', false);
-      setStep('stepWithheld', '3. Withheld sheet', false);
+      setStep('stepPending', vmReady ? '2. NSC (Oracle VM)' : '2. NSC sheet', false);
+      setStep('stepWithheld', vmReady ? '3. Withheld (Oracle VM)' : '3. Withheld sheet', false);
       setStep('stepFinish', '4. Activate', false);
       updateProgressUi();
       msg.className = 'msg';
@@ -681,11 +707,48 @@
         lastJob.uploadId = uploadId;
         const nscHeaders = (NSCClientPipeline.OUTPUT_COLUMNS || []);
         const withheldHeaders = (NSCClientPipeline.WITHHELD_COLUMNS || nscHeaders);
+        const mirrorSheetChk = document.getElementById('mirrorSheetChk');
+        const wantSheetMirror = !!(mirrorSheetChk && mirrorSheetChk.checked);
         const useSheet =
           !!(window.MzoSheetMirror) && !!sheetScriptUrl && !!withheldSheetScriptUrl;
+        const keepPreviousWithheld = !(result.withheld && result.withheld.length);
+        let vmNscOut = null;
+        let vmWhOut = null;
 
-        if (useSheet) {
-          setStep('stepPending', '2. NSC sheet', false);
+        if (vmReady) {
+          setStep('stepPending', '2. NSC (Oracle VM)', false);
+          const nscPayload = await gzipCsvToBase64(nscCsvOf(lastJob));
+          vmNscOut = await postJson('/api/nsc/publish-vm', Object.assign({
+            dataset: 'nsc',
+            reportDate
+          }, nscPayload));
+          progressState.pendingSent = result.published.length;
+          updateProgressUi();
+          setStep('stepPending', '2. NSC (Oracle VM) — ' + fmt(vmNscOut.rowsTotal || result.published.length) + ' rows', true);
+
+          progressState.phase = 'withheld';
+          lastJob.failedPhase = 'withheld';
+          lastJob.keepPreviousWithheld = keepPreviousWithheld;
+          updateProgressUi();
+          if (keepPreviousWithheld) {
+            setStep('stepWithheld', '3. Withheld (kept previous)', true);
+          } else {
+            setStep('stepWithheld', '3. Withheld (Oracle VM)', false);
+            const whPayload = await gzipCsvToBase64(withheldCsvOf(lastJob));
+            vmWhOut = await postJson('/api/nsc/publish-vm', Object.assign({
+              dataset: 'withheld',
+              reportDate
+            }, whPayload));
+            progressState.withheldSent = result.withheld.length;
+            updateProgressUi();
+            setStep('stepWithheld', '3. Withheld (Oracle VM) — ' + fmt(vmWhOut.rowsTotal || result.withheld.length) + ' rows', true);
+          }
+        }
+
+        if ((!vmReady || wantSheetMirror) && useSheet) {
+          if (!vmReady) {
+            setStep('stepPending', '2. NSC sheet', false);
+          }
           await MzoSheetMirror.publishTab(
             sheetScriptUrl,
             'nsc',
@@ -693,23 +756,24 @@
             result.published,
             (n) => {
               hideRetryBox();
-              progressState.pendingSent += n;
-              updateProgressUi();
+              if (!vmReady) {
+                progressState.pendingSent += n;
+                updateProgressUi();
+              }
             },
             'nsc_working',
             onSheetRetry
           );
-          setStep('stepPending', '2. NSC sheet', true);
+          if (!vmReady) setStep('stepPending', '2. NSC sheet', true);
 
-          const keepPreviousWithheld = !(result.withheld && result.withheld.length);
-          progressState.phase = 'withheld';
-          lastJob.failedPhase = 'withheld';
-          lastJob.keepPreviousWithheld = keepPreviousWithheld;
-          updateProgressUi();
-          if (keepPreviousWithheld) {
-            setStep('stepWithheld', '3. Withheld sheet (kept previous)', true);
-          } else {
-            setStep('stepWithheld', '3. Withheld sheet', false);
+          if (!keepPreviousWithheld) {
+            if (!vmReady) {
+              progressState.phase = 'withheld';
+              lastJob.failedPhase = 'withheld';
+              lastJob.keepPreviousWithheld = false;
+              setStep('stepWithheld', '3. Withheld sheet', false);
+              updateProgressUi();
+            }
             await MzoSheetMirror.publishTab(
               withheldSheetScriptUrl,
               'withheld',
@@ -717,17 +781,21 @@
               result.withheld,
               (n) => {
                 hideRetryBox();
-                progressState.withheldSent += n;
-                updateProgressUi();
+                if (!vmReady) {
+                  progressState.withheldSent += n;
+                  updateProgressUi();
+                }
               },
               'Sheet1',
               onSheetRetry,
               WITHHELD_CHUNK_ROWS
             );
-            setStep('stepWithheld', '3. Withheld sheet', true);
+            if (!vmReady) setStep('stepWithheld', '3. Withheld sheet', true);
+          } else if (!vmReady) {
+            setStep('stepWithheld', '3. Withheld sheet (kept previous)', true);
           }
-        } else {
-          throw new Error('Sheet connection is not ready.');
+        } else if (!vmReady) {
+          throw new Error('Neither Oracle VM nor Google Sheet publish is configured.');
         }
 
         hideRetryBox();
@@ -736,17 +804,46 @@
         setStep('stepFinish', '4. Activate', false);
         updateProgressUi();
 
-        const done = await postJson('/api/nsc/publish/complete', {
-          uploadId,
-          reportDate,
-          reportDateUsed: result.reportDateUsed || '',
-          originalName: file.name,
-          sheetName: result.sheetName || '',
-          publishedRows: result.published.length,
-          withheldRows: result.withheld.length,
-          keepPreviousWithheld: !!(lastJob && lastJob.keepPreviousWithheld),
-          stats: result.stats || {}
-        });
+        let done;
+        if (vmReady) {
+          done = {
+            status: 'success',
+            version: (vmNscOut && vmNscOut.version) || String(uploadId),
+            withheldVersion: (vmWhOut && vmWhOut.version) || String(uploadId),
+            withheldKept: keepPreviousWithheld,
+            meta: {
+              reportDate: (vmNscOut && vmNscOut.reportDate) || result.reportDateUsed || reportDate,
+              publishedRows: (vmNscOut && vmNscOut.rowsTotal) || result.published.length,
+              withheldRows: keepPreviousWithheld ? 0 : ((vmWhOut && vmWhOut.rowsTotal) || result.withheld.length),
+              source: 'oracle_vm'
+            }
+          };
+          if (wantSheetMirror && useSheet) {
+            postJson('/api/nsc/publish/complete', {
+              uploadId,
+              reportDate,
+              reportDateUsed: result.reportDateUsed || '',
+              originalName: file.name,
+              sheetName: result.sheetName || '',
+              publishedRows: result.published.length,
+              withheldRows: result.withheld.length,
+              keepPreviousWithheld: !!keepPreviousWithheld,
+              stats: result.stats || {}
+            }).catch(() => {});
+          }
+        } else {
+          done = await postJson('/api/nsc/publish/complete', {
+            uploadId,
+            reportDate,
+            reportDateUsed: result.reportDateUsed || '',
+            originalName: file.name,
+            sheetName: result.sheetName || '',
+            publishedRows: result.published.length,
+            withheldRows: result.withheld.length,
+            keepPreviousWithheld: !!(lastJob && lastJob.keepPreviousWithheld),
+            stats: result.stats || {}
+          });
+        }
         await finishLiveActivate(lastJob, done);
       } catch (e) {
         const raw = e.message || String(e);

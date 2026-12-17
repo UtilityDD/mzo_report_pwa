@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -4222,16 +4223,53 @@ app.get('/api/nsc/meta', async (req, res) => {
         console.warn('[NSC meta] Live TODAY overlay failed:', e.message);
     }
 
+    let vmReady = false;
+    let vmVersion = null;
+    let vmWithheldVersion = null;
+    if (stockAllotmentVmConfigured_()) {
+        vmReady = true;
+        try {
+            const zId = userZoneId_(user || req.user);
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.nsc) {
+                    vmVersion = ds.nsc.version || null;
+                    meta = Object.assign({}, meta || {}, {
+                        publishedRows: ds.nsc.rows || (meta && meta.publishedRows) || 0,
+                        reportDate: ds.nsc.reportDate || (meta && meta.reportDate) || '',
+                        uploadedAt: ds.nsc.updatedAt || (meta && meta.uploadedAt) || '',
+                        source: 'oracle_vm'
+                    });
+                    source = 'oracle_vm';
+                }
+                if (ds.withheld) {
+                    vmWithheldVersion = ds.withheld.version || null;
+                    meta = Object.assign({}, meta || {}, {
+                        withheldRows: ds.withheld.rows || (meta && meta.withheldRows) || 0
+                    });
+                }
+            }
+        } catch (_) {}
+    }
+
     res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
     const canUpload = canUploadNsc_(user);
     return res.json({
         status: 'success',
         canUpload,
+        vmReady,
         isAdmin: String((user && user.role) || '').trim().toLowerCase() === 'admin',
         hasLocalDataset: hasLocal,
         meta,
-        version: snapshotVersion_(meta) || null,
-        withheldVersion: snapshotWithheldVersion_(meta) || null,
+        version: vmVersion || snapshotVersion_(meta) || null,
+        withheldVersion: vmWithheldVersion || snapshotWithheldVersion_(meta) || null,
         sheetScriptUrl: canUpload && NSC_SHEET_SCRIPT_URL ? NSC_SHEET_SCRIPT_URL : '',
         withheldSheetScriptUrl:
             canUpload && NSC_WITHHELD_SHEET_SCRIPT_URL ? NSC_WITHHELD_SHEET_SCRIPT_URL : '',
@@ -4363,6 +4401,74 @@ app.post('/api/nsc/publish/begin', async (req, res) => {
         });
     } catch (e) {
         console.error('[NSC publish/begin] Error:', e.message);
+        return res.status(500).json({ status: 'error', message: e.message });
+    }
+});
+
+app.post('/api/nsc/publish-vm', async (req, res) => {
+    try {
+        const uploadUser = await requireNscUploader_(req, res);
+        if (!uploadUser) return;
+        if (!stockAllotmentVmConfigured_()) {
+            return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+        }
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const dataset = String(body.dataset || 'nsc').trim().toLowerCase();
+        if (dataset !== 'nsc' && dataset !== 'withheld') {
+            return res.status(400).json({ status: 'error', message: 'Invalid dataset (expected nsc or withheld).' });
+        }
+
+        let csvText = '';
+        if (body.csvGzipBase64 && typeof body.csvGzipBase64 === 'string') {
+            const gzBuf = Buffer.from(body.csvGzipBase64, 'base64');
+            csvText = zlib.gunzipSync(gzBuf).toString('utf8');
+        } else if (typeof body.csvText === 'string') {
+            csvText = body.csvText;
+        }
+        if (!csvText || !csvText.trim()) {
+            return res.status(400).json({ status: 'error', message: 'CSV payload is empty.' });
+        }
+
+        const reportDate = String(body.reportDate || '').trim();
+        const zoneId = userZoneId_(uploadUser);
+        const qs = new URLSearchParams({
+            dataset,
+            replaceScope: 'zone',
+            defaultZoneId: zoneId
+        });
+        if (reportDate) qs.set('reportDate', reportDate);
+
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: csvText
+        });
+        const vmData = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || vmData.status !== 'success') {
+            return res.status(502).json({
+                status: 'error',
+                message: vmData.error || ('VM ingest failed (HTTP ' + vmRes.status + ')')
+            });
+        }
+        const zInfo = (vmData.zones && (vmData.zones[zoneId] || Object.values(vmData.zones)[0])) || {};
+        console.log(
+            `[NSC publish-vm] ${uploadUser.Username || 'user'} published ${dataset} (${zInfo.rowsTotal || 0} rows, ver=${zInfo.version || ''})`
+        );
+        return res.json({
+            status: 'success',
+            dataset,
+            version: zInfo.version || '',
+            rowsTotal: zInfo.rowsTotal || 0,
+            unmappedRows: vmData.unmappedRows || 0,
+            reportDate: vmData.reportDate || reportDate,
+            updatedAt: vmData.updatedAt || new Date().toISOString()
+        });
+    } catch (e) {
+        console.error('[NSC publish-vm] Error:', e.message);
         return res.status(500).json({ status: 'error', message: e.message });
     }
 });
