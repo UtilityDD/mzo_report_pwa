@@ -166,23 +166,7 @@
               <label class="du-muted" style="cursor:pointer;"><input type="checkbox" id="exclDiscFlagChk" /> Exclude Already Disconnected (DISC_FLAG)</label>
             </div>
           </div>
-          <div class="du-table-wrap">
-            <table class="du-table">
-              <thead>
-                <tr>
-                  <th style="width:36px;">Use</th>
-                  <th>Class</th>
-                  <th>Base Date</th>
-                  <th class="num">Raw Rows</th>
-                  <th class="num">Min OSD (₹)</th>
-                  <th class="num">Max OSD (₹)</th>
-                  <th class="num">Selected</th>
-                  <th class="num">Selected OSD (₹)</th>
-                </tr>
-              </thead>
-              <tbody id="baseClassTbody"></tbody>
-            </table>
-          </div>
+          <div id="baseFilesContainer"></div>
           <div id="baseSelectedSummary" class="du-alert ok"></div>
 
           <label class="du-confirm-box" id="baseReplaceConfirmWrap" style="display:none;">
@@ -259,9 +243,8 @@
 
       let vmMeta = null;
       let activeBaseIdSet = null;
-      let baseScannedRows = [];
-      let baseClassStats = {};
-      let baseSourceFiles = [];
+      let baseFilePacks = []; // Array of { id, name, sizeMb, totalRead, badRows, dupesInFile, updUsed, rows, classStats }
+      let nextFilePackId = 1;
       let matchedPayEntries = [];
       let payFileName = '';
       let matchedDisconEntries = [];
@@ -436,7 +419,7 @@
         document.querySelectorAll('.du-pane').forEach((p) => p.classList.toggle('active', p.id === paneId));
       });
 
-      // ================= TAB 1: BASE DATA =================
+      // ================= TAB 1: BASE DATA (FILE-BY-FILE) =================
       document.getElementById('baseFilesInput').addEventListener('change', async (e) => {
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
@@ -444,19 +427,14 @@
         const cons = document.getElementById('baseConsistency');
         const fltSec = document.getElementById('baseFilterSection');
         document.getElementById('baseResult').style.display = 'none';
-        fltSec.style.display = 'none';
         cons.style.display = 'none';
-
-        baseScannedRows = [];
-        baseClassStats = {};
-        baseSourceFiles = files.map((f) => f.name);
-        const byConId = new Map();
-        let totalRead = 0, badRows = 0, dupes = 0, updUsed = 0;
 
         try {
           for (const file of files) {
             prog.textContent = 'Scanning ' + file.name + ' (' + (file.size / 1048576).toFixed(1) + ' MB)…';
             const lower = file.name.toLowerCase();
+            const byConId = new Map();
+            let totalRead = 0, badRows = 0, dupesInFile = 0, updUsed = 0;
 
             const ingestRow = (rowObj) => {
               totalRead++;
@@ -486,7 +464,7 @@
                 baseDate
               };
               if (byConId.has(cid)) {
-                dupes++;
+                dupesInFile++;
                 const old = byConId.get(cid);
                 if (dateSortKey(item.baseDate) >= dateSortKey(old.baseDate)) byConId.set(cid, item);
               } else {
@@ -525,32 +503,42 @@
                 });
               });
             }
+
+            const rows = Array.from(byConId.values());
+            const classStats = {};
+            rows.forEach((r) => {
+              if (!classStats[r.classDesc]) {
+                const defMin = DEFAULT_MIN_OSD[r.classDesc] != null ? DEFAULT_MIN_OSD[r.classDesc] : 0;
+                classStats[r.classDesc] = { count: 0, dateCounts: {}, dates: new Set(), use: true, minOsd: defMin, maxOsd: '' };
+              }
+              classStats[r.classDesc].count++;
+              if (r.baseDate) {
+                classStats[r.classDesc].dates.add(r.baseDate);
+                classStats[r.classDesc].dateCounts[r.baseDate] = (classStats[r.classDesc].dateCounts[r.baseDate] || 0) + 1;
+              }
+            });
+
+            // Replace if same filename already loaded, else append
+            const pack = {
+              id: nextFilePackId++,
+              name: file.name,
+              sizeMb: (file.size / 1048576).toFixed(1),
+              totalRead,
+              badRows,
+              dupesInFile,
+              updUsed,
+              rows,
+              classStats
+            };
+            const existingIdx = baseFilePacks.findIndex((p) => p.name.toLowerCase() === file.name.toLowerCase());
+            if (existingIdx >= 0) baseFilePacks[existingIdx] = pack;
+            else baseFilePacks.push(pack);
           }
 
-          baseScannedRows = Array.from(byConId.values());
-          baseScannedRows.forEach((r) => {
-            if (!baseClassStats[r.classDesc]) {
-              const defMin = DEFAULT_MIN_OSD[r.classDesc] != null ? DEFAULT_MIN_OSD[r.classDesc] : 0;
-              baseClassStats[r.classDesc] = { count: 0, dateCounts: {}, dates: new Set(), use: true, minOsd: defMin, maxOsd: '' };
-            }
-            baseClassStats[r.classDesc].count++;
-            if (r.baseDate) {
-              baseClassStats[r.classDesc].dates.add(r.baseDate);
-              baseClassStats[r.classDesc].dateCounts[r.baseDate] = (baseClassStats[r.classDesc].dateCounts[r.baseDate] || 0) + 1;
-            }
-          });
-
           prog.textContent = '';
-          cons.style.display = 'block';
-          cons.className = 'du-alert ok';
-          cons.innerHTML =
-            '<strong>Consistency Check OK:</strong> ' + fmtInt(totalRead) + ' rows scanned across ' + files.length + ' file(s) · ' +
-            '<strong>' + fmtInt(baseScannedRows.length) + '</strong> unique consumers · ' +
-            fmtInt(dupes) + ' duplicates merged · ' + fmtInt(badRows) + ' blank/invalid skipped · ' +
-            fmtInt(updUsed) + ' rows used <code>NOTOSD_UPD / UPD_DT</code>.';
-
-          renderBaseClassTable();
-          fltSec.style.display = 'block';
+          e.target.value = '';
+          renderBaseFilePacks();
+          fltSec.style.display = baseFilePacks.length ? 'block' : 'none';
 
           const confWrap = document.getElementById('baseReplaceConfirmWrap');
           const confChk = document.getElementById('baseReplaceConfirmChk');
@@ -573,69 +561,129 @@
         }
       });
 
-      function renderBaseClassTable() {
-        const tb = document.getElementById('baseClassTbody');
-        const classes = Object.keys(baseClassStats).sort((a, b) => baseClassStats[b].count - baseClassStats[a].count);
-        tb.innerHTML = classes.map((cls) => {
-          const st = baseClassStats[cls];
-          const dtStr = Array.from(st.dates).slice(0, 2).join(', ') || '—';
-          return '<tr data-cls="' + esc(cls) + '">' +
-            '<td><input type="checkbox" class="cls-use" ' + (st.use ? 'checked' : '') + ' /></td>' +
-            '<td><strong>' + esc(cls) + '</strong></td>' +
-            '<td class="du-muted">' + esc(dtStr) + '</td>' +
-            '<td class="num">' + fmtInt(st.count) + '</td>' +
-            '<td class="num"><input type="number" class="du-num-input cls-min" value="' + esc(st.minOsd) + '" min="0" step="100" /></td>' +
-            '<td class="num"><input type="number" class="du-num-input cls-max" value="' + esc(st.maxOsd) + '" min="0" step="100" placeholder="No max" /></td>' +
-            '<td class="num cls-sel-cnt">—</td>' +
-            '<td class="num cls-sel-osd">—</td>' +
-            '</tr>';
+      function renderBaseFilePacks() {
+        const host = document.getElementById('baseFilesContainer');
+        if (!host) return;
+        if (!baseFilePacks.length) {
+          host.innerHTML = '';
+          document.getElementById('baseFilterSection').style.display = 'none';
+          return;
+        }
+        host.innerHTML = baseFilePacks.map((pack) => {
+          const classes = Object.keys(pack.classStats).sort((a, b) => pack.classStats[b].count - pack.classStats[a].count);
+          const rowsHtml = classes.map((cls) => {
+            const st = pack.classStats[cls];
+            const dtStr = Object.entries(st.dateCounts || {}).sort((a, b) => b[1] - a[1]).map(([d]) => d).slice(0, 2).join(', ') || '—';
+            return '<tr data-pack="' + pack.id + '" data-cls="' + esc(cls) + '">' +
+              '<td><input type="checkbox" class="cls-use" ' + (st.use ? 'checked' : '') + ' /></td>' +
+              '<td><strong>' + esc(cls) + '</strong></td>' +
+              '<td class="du-muted">' + esc(dtStr) + '</td>' +
+              '<td class="num">' + fmtInt(st.count) + '</td>' +
+              '<td class="num"><input type="number" class="du-num-input cls-min" value="' + esc(st.minOsd) + '" min="0" step="100" /></td>' +
+              '<td class="num"><input type="number" class="du-num-input cls-max" value="' + esc(st.maxOsd) + '" min="0" step="100" placeholder="No max" /></td>' +
+              '<td class="num cls-sel-cnt">—</td>' +
+              '<td class="num cls-sel-osd">—</td>' +
+              '</tr>';
+          }).join('');
+
+          return '<div class="du-table-wrap" style="margin-bottom:12px;" data-file-card="' + pack.id + '">' +
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--du-surface-2);border-bottom:1px solid var(--du-border);">' +
+              '<div>' +
+                '<strong><i class="fas fa-file-alt" style="color:var(--du-brand);margin-right:6px;"></i>' + esc(pack.name) + '</strong> ' +
+                '<span class="du-muted">(' + esc(pack.sizeMb) + ' MB · ' + fmtInt(pack.totalRead) + ' rows · ' + fmtInt(pack.rows.length) + ' unique' +
+                (pack.dupesInFile ? ' · ' + fmtInt(pack.dupesInFile) + ' dupes' : '') +
+                (pack.badRows ? ' · ' + fmtInt(pack.badRows) + ' blank/bad' : '') +
+                (pack.updUsed ? ' · ' + fmtInt(pack.updUsed) + ' UPD' : '') + ')</span>' +
+              '</div>' +
+              '<button type="button" class="du-btn" data-remove-pack="' + pack.id + '" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">&times; Remove</button>' +
+            '</div>' +
+            '<table class="du-table">' +
+              '<thead><tr>' +
+                '<th style="width:36px;">Use</th><th>Class</th><th>Base Date</th>' +
+                '<th class="num">Raw Rows</th><th class="num">Min OSD (₹)</th><th class="num">Max OSD (₹)</th>' +
+                '<th class="num">Selected</th><th class="num">Selected OSD (₹)</th>' +
+              '</tr></thead>' +
+              '<tbody>' + rowsHtml + '</tbody>' +
+            '</table>' +
+          '</div>';
         }).join('');
 
-        tb.querySelectorAll('input').forEach((inp) => {
+        host.querySelectorAll('button[data-remove-pack]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const pid = Number(btn.getAttribute('data-remove-pack'));
+            baseFilePacks = baseFilePacks.filter((p) => p.id !== pid);
+            renderBaseFilePacks();
+            updateBasePreviewCounts();
+          });
+        });
+
+        host.querySelectorAll('tr[data-pack] input').forEach((inp) => {
           inp.addEventListener('input', () => {
             const tr = inp.closest('tr');
+            const pid = Number(tr.getAttribute('data-pack'));
             const cls = tr.getAttribute('data-cls');
-            baseClassStats[cls].use = tr.querySelector('.cls-use').checked;
-            baseClassStats[cls].minOsd = Number(tr.querySelector('.cls-min').value) || 0;
+            const pack = baseFilePacks.find((p) => p.id === pid);
+            if (!pack || !pack.classStats[cls]) return;
+            pack.classStats[cls].use = tr.querySelector('.cls-use').checked;
+            pack.classStats[cls].minOsd = Number(tr.querySelector('.cls-min').value) || 0;
             const maxRaw = tr.querySelector('.cls-max').value.trim();
-            baseClassStats[cls].maxOsd = maxRaw === '' ? '' : Number(maxRaw);
+            pack.classStats[cls].maxOsd = maxRaw === '' ? '' : Number(maxRaw);
             updateBasePreviewCounts();
           });
         });
       }
 
-      function getFilteredBaseRows() {
+      function getFilteredBaseResult() {
         const exclGovt = document.getElementById('exclGovtChk').checked;
         const exclDisc = document.getElementById('exclDiscFlagChk').checked;
-        return baseScannedRows.filter((r) => {
-          const st = baseClassStats[r.classDesc];
-          if (!st || !st.use) return false;
-          if (r.osd < (Number(st.minOsd) || 0)) return false;
-          if (st.maxOsd !== '' && !isNaN(Number(st.maxOsd)) && r.osd > Number(st.maxOsd)) return false;
-          if (exclGovt && r.govtStat === 'YES') return false;
-          if (exclDisc && r.discFlag && r.discFlag !== 'N' && r.discFlag !== 'NO') return false;
-          return true;
-        });
+        const perPackCls = {};
+        const merged = new Map();
+        let crossFileDupes = 0;
+
+        for (const pack of baseFilePacks) {
+          perPackCls[pack.id] = {};
+          for (const r of pack.rows) {
+            const st = pack.classStats[r.classDesc];
+            if (!st || !st.use) continue;
+            if (r.osd < (Number(st.minOsd) || 0)) continue;
+            if (st.maxOsd !== '' && !isNaN(Number(st.maxOsd)) && r.osd > Number(st.maxOsd)) continue;
+            if (exclGovt && r.govtStat === 'YES') continue;
+            if (exclDisc && r.discFlag && r.discFlag !== 'N' && r.discFlag !== 'NO') continue;
+
+            if (!perPackCls[pack.id][r.classDesc]) perPackCls[pack.id][r.classDesc] = { cnt: 0, osd: 0 };
+            perPackCls[pack.id][r.classDesc].cnt++;
+            perPackCls[pack.id][r.classDesc].osd += r.osd;
+
+            if (merged.has(r.conId)) {
+              crossFileDupes++;
+              const old = merged.get(r.conId);
+              if (dateSortKey(r.baseDate) >= dateSortKey(old.baseDate)) merged.set(r.conId, r);
+            } else {
+              merged.set(r.conId, r);
+            }
+          }
+        }
+        return { selected: Array.from(merged.values()), perPackCls, crossFileDupes };
       }
 
       function updateBasePreviewCounts() {
-        const selected = getFilteredBaseRows();
-        const perCls = {};
+        if (!baseFilePacks.length) return;
+        const { selected, perPackCls, crossFileDupes } = getFilteredBaseResult();
         let totOsd = 0;
-        selected.forEach((r) => {
-          if (!perCls[r.classDesc]) perCls[r.classDesc] = { cnt: 0, osd: 0 };
-          perCls[r.classDesc].cnt++;
-          perCls[r.classDesc].osd += r.osd;
-          totOsd += r.osd;
-        });
-        document.querySelectorAll('#baseClassTbody tr').forEach((tr) => {
+        selected.forEach((r) => { totOsd += r.osd; });
+
+        document.querySelectorAll('#baseFilesContainer tr[data-pack]').forEach((tr) => {
+          const pid = Number(tr.getAttribute('data-pack'));
           const cls = tr.getAttribute('data-cls');
-          const hit = perCls[cls] || { cnt: 0, osd: 0 };
+          const hit = (perPackCls[pid] && perPackCls[pid][cls]) || { cnt: 0, osd: 0 };
           tr.querySelector('.cls-sel-cnt').textContent = fmtInt(hit.cnt);
           tr.querySelector('.cls-sel-osd').textContent = fmtRs(hit.osd);
         });
+
         document.getElementById('baseSelectedSummary').innerHTML =
-          '<strong>Selected for Active Drive:</strong> ' + fmtInt(selected.length) + ' consumers · Total OSD <strong>' + fmtRs(totOsd) + '</strong>';
+          '<strong>Combined Total Across ' + baseFilePacks.length + ' File(s):</strong> ' +
+          fmtInt(selected.length) + ' unique consumers · Total OSD <strong>' + fmtRs(totOsd) + '</strong>' +
+          (crossFileDupes ? ' <span class="du-muted">(' + fmtInt(crossFileDupes) + ' cross-file duplicate CON_IDs merged by latest date)</span>' : '');
         const confirmed = document.getElementById('baseReplaceConfirmChk').checked;
         document.getElementById('publishBaseBtn').disabled = !(selected.length > 0 && confirmed);
       }
@@ -645,7 +693,7 @@
       document.getElementById('baseReplaceConfirmChk').addEventListener('change', updateBasePreviewCounts);
 
       document.getElementById('publishBaseBtn').addEventListener('click', async () => {
-        const selected = getFilteredBaseRows();
+        const { selected } = getFilteredBaseResult();
         if (!selected.length) return;
         const btn = document.getElementById('publishBaseBtn');
         const out = document.getElementById('baseResult');
@@ -656,17 +704,25 @@
         try {
           const baseDates = {};
           const filtersUsed = {};
-          Object.keys(baseClassStats).forEach((cls) => {
-            const st = baseClassStats[cls];
-            if (!st.use) return;
-            const dc = st.dateCounts || {};
-            const topDate = Object.entries(dc).sort((a, b) => b[1] - a[1])[0];
-            baseDates[cls] = topDate ? topDate[0] : (Array.from(st.dates)[0] || '');
-            filtersUsed[cls] = { minOsd: st.minOsd, maxOsd: st.maxOsd };
+          const classDateCounts = {};
+          selected.forEach((r) => {
+            if (!r.classDesc || !r.baseDate) return;
+            if (!classDateCounts[r.classDesc]) classDateCounts[r.classDesc] = {};
+            classDateCounts[r.classDesc][r.baseDate] = (classDateCounts[r.classDesc][r.baseDate] || 0) + 1;
+          });
+          Object.keys(classDateCounts).forEach((cls) => {
+            const top = Object.entries(classDateCounts[cls]).sort((a, b) => b[1] - a[1])[0];
+            if (top) baseDates[cls] = top[0];
+          });
+          baseFilePacks.forEach((p) => {
+            Object.keys(p.classStats).forEach((cls) => {
+              const st = p.classStats[cls];
+              if (st.use) filtersUsed[p.name + ':' + cls] = { minOsd: st.minOsd, maxOsd: st.maxOsd };
+            });
           });
           const packed = await gzipJsonBase64(selected);
           const payload = {
-            sourceFiles: baseSourceFiles,
+            sourceFiles: baseFilePacks.map((p) => p.name),
             baseDates,
             filtersUsed,
             ...(packed.gz ? { rowsGzipBase64: packed.gz } : { rows: packed.raw })
