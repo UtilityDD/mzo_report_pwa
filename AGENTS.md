@@ -92,16 +92,14 @@ Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 
 ### 4c. Add or change an upload
 
-Keep Docket Calls visible in Upload Center even when disabled. Show the uploader link only when the metadata API grants upload access.
-
-Docket Calls uses the Docket page for validation and publication. Production with VM login enables direct uploads. DOCKET_DIRECT_ENABLED=0 disables them. A publication replaces all open calls within the approved scope. Require confirmation for omitted occupied offices and use the isolated fixture VM in scripts/test_login_vm.js for write checks.
+Docket Calls uses the shared Upload Center drop area, file queue, date and inline publication. Keep the Docket report read-only. Production with VM login enables direct uploads. DOCKET_DIRECT_ENABLED=0 disables them. A publication replaces all open calls within the approved scope. Require confirmation for omitted occupied offices and use the isolated fixture VM in scripts/test_login_vm.js for write checks.
 
 Uploads are the most fragile area. How it works now:
 
 - **Upload Center** (`upload.html`, home bar cloud button): the user adds CSV / Excel
   files or connects a folder (desktop Chrome / Edge). `lib/mzo_upload_detect.js`
   identifies the report from its header row and checks the uploader can read it.
-  The Upload Center never publishes.
+  Docket, Pending MC and Unbilled publish in the queue. Other uploaders use handoff.
 - **Handoff**: `mzo_upload_handoff.js` stores the file in IndexedDB and opens the
   report's own uploader with `?handoff=1`. That page fills its file input; the user
   taps its own Upload / Publish button. Publish code lives only in the uploader.

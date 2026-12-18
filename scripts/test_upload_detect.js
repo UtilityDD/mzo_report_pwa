@@ -37,7 +37,16 @@ function test(name, fn) {
   passed += 1;
 }
 
-// 1-3. The three fixtures are recognised, readable, and do not match another report.
+test('Docket TSV uses the shared queue without a separate uploader', () => {
+  const tsv = fs.readFileSync(path.join(FIX, 'docket_sample.csv'), 'utf8').replace(/,/g, '\t');
+  const det = D.detectBuffer(XLSX, csvBuf(tsv), 'calls.tsv');
+  assert.strictEqual(det.source, 'docket');
+  assert.strictEqual(det.status, 'ready');
+  assert.strictEqual(D.getSource(det.source).page, undefined);
+  assert.strictEqual(D.getSource(det.source).reportPage, '/docket.html');
+});
+
+// Fixtures must match only their intended report.
 [
   ['nsc_sample.csv', 'nsc'],
   ['docket_sample.csv', 'docket'],

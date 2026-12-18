@@ -52,10 +52,6 @@
     .perm-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-size: 0.92rem; }
     .perm-list li > span:first-child { flex: 1; min-width: 0; }
     .perm-list .pill { flex-shrink: 0; }
-    #docketAccess { display:flex; align-items:center; gap:10px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding:0 0 12px; margin-bottom:12px; }
-    #docketAccess > div { flex:1 1 135px; }
-    #docketAccess .btn { min-height:44px; padding:0 12px; font-size:.88rem; }
-    #docketAccess [hidden], #permList[hidden] { display:none; }
     .perm-name { font-weight: 600; }
     .pill { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
     .pill.ok { background: var(--ok-bg); color: var(--ok); }
@@ -105,6 +101,8 @@
     .reason { margin: 8px 0 0; font-size: 0.9rem; }
     .reason.bad { color: var(--bad); }
     .reason.warn { color: var(--warn); }
+    .review-offices { display:flex; gap:10px; align-items:center; min-height:44px; overflow-wrap:anywhere; }
+    .review-offices input { flex:0 0 20px; height:20px; }
     .date-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
     .date-row label { font-size: 0.9rem; font-weight: 600; }
     input[type="date"] { min-height: var(--tap); border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; }
@@ -124,21 +122,15 @@
 <body>
   <main class="wrap">
     <h1>Upload data</h1>
-    <p class="lead">Add a CSV or Excel file. The app finds which report it is, checks it, and opens the right uploader. You confirm the upload there.</p>
+    <p class="lead">Add your files, review the detected reports and confirm each upload.</p>
 
     <div class="notice warn" id="offlineNote" hidden>You're offline. Files can be checked, but uploading needs a connection.</div>
     <div class="notice bad" id="errorNote" hidden></div>
 
     <section class="card" aria-labelledby="permTitle">
       <h2 id="permTitle">Report upload access</h2>
-      <div id="docketAccess">
-        <div><strong class="perm-name">Docket Calls</strong>
-          <div class="muted" id="docketStatus" role="status">Checking access…</div>
-        </div>
-        <a class="btn primary" id="openDocket" href="/docket.html#docketUpload" hidden>Open uploader →</a>
-        <button type="button" id="retryDocket" hidden>Retry</button>
-      </div>
       <ul class="perm-list" id="permList"><li class="muted">Checking your access…</li></ul>
+      <button id="retryAccess" type="button" hidden>Retry access check</button>
     </section>
 
     <section class="card" id="addCard" aria-labelledby="addTitle" hidden>
@@ -147,7 +139,7 @@
         <div class="row" style="justify-content:center">
           <button type="button" class="primary" id="pickBtn">Choose files</button>
         </div>
-        <p class="muted">or drop CSV / Excel files here (.csv, .xlsx, .xls, .xlsb)</p>
+        <p class="muted">or drop files here (.csv, .tsv, .xlsx, .xls, .xlsb)</p>
         <input type="file" id="fileInput" class="sr-only" multiple tabindex="-1" aria-hidden="true" />
       </div>
 
@@ -170,7 +162,7 @@
         <h2 id="queueTitle" style="margin:0">Files</h2>
         <button type="button" id="clearBtn">Clear list</button>
       </div>
-      <p class="muted" style="margin:6px 0 0">Open one file at a time. After the upload, come back here for the next file.</p>
+      <p class="muted" style="margin:6px 0 0">Check the report and date for each file before continuing.</p>
       <div id="queue"></div>
     </section>
 
@@ -194,7 +186,8 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
   <script src="/mzo_scope.js?v=3"></script>
-  <script src="/lib/mzo_upload_detect.js?v=5"></script>
+  <script src="/lib/mzo_upload_detect.js?v=6"></script>
+  <script src="/lib/mzo_docket_upload.js"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
     (function () {
@@ -258,21 +251,9 @@
         return parts.join(' · ');
       }
 
-      function showDocketAccess(result) {
-        const data = result.data;
-        const allowed = !!data?.canUpload;
-        $('openDocket').hidden = !allowed;
-        $('retryDocket').hidden = !result.error;
-        $('docketStatus').textContent = result.error ? 'Could not check Docket access.'
-          : allowed ? 'Choose a CSV or TSV and review it before publishing.'
-          : data?.enabled === false ? 'Docket uploads are turned off for everyone, including admins.'
-          : 'Ask an admin for Docket upload permission.';
-      }
-      $('retryDocket').onclick = () => loadAccess();
+      $('retryAccess').onclick = loadAccess;
       async function loadAccess() {
-        $('retryDocket').hidden = true;
-        $('openDocket').hidden = true;
-        $('docketStatus').textContent = 'Checking access…';
+        $('retryAccess').hidden = true;
         const results = await Promise.all(D.SOURCES.map(async (src) => {
           let result;
           try {
@@ -283,7 +264,7 @@
           } catch (e) {
             result = { src, error: true };
           }
-          if (src.key === 'docket') showDocketAccess(result);
+
           return result;
         }));
         if (results.some((r) => r.auth === false)) {
@@ -297,11 +278,18 @@
           const can = !!(r.data && r.data.canUpload);
           perms[r.src.key] = { canUpload: can, error: r.error, disabled: !can && r.data?.enabled === false,
             last: r.data ? lastSummary(r.data) : '' };
-          if (!can) return;
+          if (!can) {
+            if (r.error || r.data?.enabled === false) {
+              const li = document.createElement('li');
+              li.className = 'muted';
+              li.textContent = r.src.label + (r.error ? ' · Access check failed' : ' · Uploads off');
+              list.appendChild(li);
+            }
+            return;
+          }
           any = true;
-          if (r.src.key === 'docket') return;
           const li = document.createElement('li');
-          const last = perms[r.src.key].last;
+          const last = perms[r.src.key].last || (r.data.reportDate ? 'Last: ' + r.data.reportDate : '');
           const openBtn = r.src.directLink && r.src.page
             ? '<a class="btn primary" href="' + esc(r.src.page) + '" style="padding:4px 10px;font-size:0.76rem;min-height:28px;text-decoration:none;">Open Uploader &rarr;</a>'
             : '<span class="pill ok">Authorized</span>';
@@ -315,6 +303,7 @@
           li.textContent = 'No report uploads are currently available to this account.';
           list.appendChild(li);
         }
+        $('retryAccess').hidden = !results.some(r => r.error);
         list.hidden = !list.children.length;
         accessLoaded = true;
         $('addCard').hidden = !any;
@@ -333,7 +322,7 @@
           items.push({ id: nextId++, file, status: 'checking', det: null, date: '', warn: '', seen: seen[sig] || null, fromFolder: !!fromFolder });
         });
         if (!incoming.length) {
-          showError(skipped ? 'No CSV or Excel files found. Use .csv, .xlsx, .xls or .xlsb.' : '');
+          showError(skipped ? 'Use .csv, .tsv, .xlsx, .xls or .xlsb files.' : '');
         } else {
           showError('');
         }
@@ -436,6 +425,9 @@
 
       // ---------- Rendering ----------
       function stateOf(it) {
+        if (it.busy) return { pill: 'wait', text: it.busy };
+        if (it.det?.source === 'docket' && it.publishOk) return { pill: 'ok', text: 'Published' };
+        if (it.review) return { pill: 'warn', text: 'Review' };
         if (it.status === 'checking') return { pill: 'wait', text: 'Checking…' };
         if (it.status === 'error') return { pill: 'bad', text: 'Cannot read' };
         if (it.status === 'unknown') return { pill: 'bad', text: 'Not recognised' };
@@ -452,6 +444,7 @@
       function render() {
         const q = $('queue');
         $('queueCard').hidden = items.length === 0;
+        $('clearBtn').disabled = items.some(it => it.busy);
         $('offlineNote').hidden = navigator.onLine !== false;
         q.innerHTML = '';
         items.forEach((it) => {
@@ -459,7 +452,8 @@
           const det = it.det || {};
           const src = det.source ? D.getSource(det.source) : null;
           const can = src && perms[src.key] && perms[src.key].canUpload;
-          const ready = it.status === 'ready' && can;
+          const docket = src?.key === 'docket';
+          const ready = it.status === 'ready' && can && !(docket && it.publishOk);
           const div = document.createElement('div');
           div.className = 'item';
           let facts = '';
@@ -478,7 +472,7 @@
           else if (src && !can) reason = '<p class="reason bad">Your account cannot upload ' + esc(src.shortLabel) + '.</p>';
           if (it.warn) reason += '<p class="reason warn">' + esc(it.warn) + '</p>';
           const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo' && src.key !== 'unbilled' && src.key !== 'unbilled_detail';
-          const btnLabel = (src && src.key === 'unbilled')
+          const btnLabel = docket ? (it.busy || (it.review ? 'Publish Docket Calls' : 'Check file')) : (src && src.key === 'unbilled')
             ? 'Publish Unbilled Summary'
             : ((src && src.key === 'unbilled_detail')
               ? 'Publish Unbilled Detail (<1000)'
@@ -486,18 +480,26 @@
                 ? 'Publish Pending MC to VM'
                 : ('Open ' + (src ? src.shortLabel : '') + ' uploader')));
           const pubMsg = it.publishMsg ? '<p class="reason ' + (it.publishOk ? 'ok' : 'bad') + '" style="' + (it.publishOk ? 'color:var(--ok);font-weight:600;' : '') + '">' + esc(it.publishMsg) + '</p>' : '';
+          const review = it.review;
+          const confirm = review?.confirmOmitted.length > 0;
+          const disabled = navigator.onLine === false || it.busy || (confirm && !it.confirmed);
           div.innerHTML =
             '<div class="item-head"><span class="item-name">' + esc(it.file.name) + '</span>' +
             '<span class="pill ' + st.pill + '">' + esc(st.text) + '</span></div>' +
             '<ul class="facts">' + facts + '</ul>' + reason + pubMsg +
             (needsDate
               ? '<div class="date-row"><label for="date' + it.id + '">Data as-on date</label>' +
-                '<input type="date" id="date' + it.id + '" value="' + esc(it.date) + '" /></div>'
+                '<input type="date" id="date' + it.id + '" value="' + esc(it.date) + '"' + (it.busy ? ' disabled' : '') + ' /></div>'
               : '') +
+            (review ? '<p class="reason">' + esc(review.summary) + '</p>' : '') +
+            (confirm ? '<label class="review-offices"><input type="checkbox" data-confirm="' + it.id + '"' +
+              (it.confirmed ? ' checked' : '') + (it.busy ? ' disabled' : '') +
+              '>I confirm these omitted offices have no open calls. Their current calls will be cleared (' +
+              esc(review.confirmOmitted.join(', ')) + ').</label>' : '') +
             '<div class="row actions">' +
-            (ready ? '<button type="button" class="primary" data-open="' + it.id + '"' + (navigator.onLine === false ? ' disabled' : '') + '>' + esc(btnLabel) + '</button>' : '') +
+            (ready ? '<button type="button" class="primary" data-open="' + it.id + '"' + (disabled ? ' disabled' : '') + '>' + esc(btnLabel) + '</button>' : '') +
             (it.publishOk && src && src.reportPage ? '<a class="btn" href="' + esc(src.reportPage) + '">Open ' + esc(src.shortLabel) + ' report</a>' : '') +
-            '<button type="button" data-remove="' + it.id + '">Remove</button></div>';
+            '<button type="button" data-remove="' + it.id + '"' + (it.busy ? ' disabled' : '') + '>Remove</button></div>';
           q.appendChild(div);
         });
       }
@@ -773,12 +775,66 @@
         }
       }
 
+      async function docketAction(it) {
+        if (it.busy || it.publishOk || !perms.docket?.canUpload || navigator.onLine === false) return;
+        const review = it.review;
+        if (review?.confirmOmitted.length && !it.confirmed) return;
+        it.publishMsg = '';
+        it.busy = review ? 'Publishing…' : 'Checking…';
+        render();
+        try {
+          if (!review) {
+            if (!it.date) throw Error('Choose the data as-on date first.');
+            const res = await fetch('/api/docket/meta', { cache: 'no-store', headers: { Accept: 'application/json' } });
+            if (!res.ok) throw Error('Could not verify access. Try again.');
+            const meta = await res.json();
+            if (!meta.canUpload) throw Error('Docket upload access is unavailable.');
+            if (!meta.direct && !meta.full) throw Error('A zone administrator must publish the first full export.');
+            if (!Array.isArray(meta.occupied) || !meta.version || !meta.scopeId) throw Error('Could not verify current offices. Try again.');
+            const plain = /\.(csv|tsv)$/i.test(it.file.name) && !it.det.headerRow;
+            if (plain && it.file.size > MzoDocketUpload.maxBytes) throw Error('Choose a Docket export up to 3.5 MB.');
+            const text = plain ? await it.file.text() :
+              D.sheetToCsvFromHeader(XLSX, await it.file.arrayBuffer(), it.det.sheetName, it.det.headerRow);
+            const result = MzoDocketUpload.validate(text, it.date, meta.codes);
+            const included = new Set(result.rows.map(row => row[1]));
+            const confirmOmitted = meta.occupied.filter(code => !included.has(code)).sort();
+            const summary = result.rows.length + (result.rows.length === 1 ? ' valid row from ' : ' valid rows from ') +
+              result.offices + (result.offices === 1 ? ' office. ' : ' offices. ') + 'This replaces ' +
+              meta.rows + (meta.rows === 1 ? ' open call in ' : ' open calls in ') +
+              (meta.full ? 'the entire zone.' : 'your assigned offices.');
+            it.review = { text, reportDate: it.date, expected: meta.version, scopeId: meta.scopeId, confirmOmitted, summary };
+            it.confirmed = false;
+            return;
+          }
+          const { summary, ...payload } = review;
+          const res = await fetch('/api/docket/publish', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(payload) });
+          const result = await res.json();
+          if (!res.ok || !result.version) throw Error(result.message || 'Check the current report before retrying.');
+          it.publishOk = true;
+          it.publishMsg = result.rowsRead + ' read · ' + result.accepted + ' accepted · ' +
+            result.rejected + ' rejected · Version ' + result.version;
+          markSeen(it.file, 'docket');
+          try { localStorage.setItem(LAST_ROWS_PREFIX + 'docket', String(result.accepted)); } catch (_) {}
+          try {
+            if (!await mzoDataHub.refresh('CACHE_DOCKET')) throw Error();
+          } catch (_) { it.publishMsg += ' Published. Reload the report to refresh saved data.'; }
+        } catch (error) {
+          it.publishMsg = (review ? 'Publication could not be confirmed. ' : '') + error.message;
+        } finally {
+          if (review) it.review = null;
+          it.busy = '';
+          render();
+        }
+      }
+
       // ---------- Handoff ----------
       async function openUploader(id) {
         const it = items.find((x) => x.id === id);
         if (!it || it.status !== 'ready') return;
         const src = D.getSource(it.det.source);
         const btn = document.querySelector('[data-open="' + id + '"]');
+        if (src.key === 'docket') return docketAction(it);
         if (src.key === 'unbilled') return publishUnbilledItem(it, btn);
         if (src.key === 'unbilled_detail') return publishUnbilledDetailItem(it, btn);
         if (src.key === 'pending_mc') return publishPendingMcItem(it, btn);
@@ -817,10 +873,25 @@
         }
       });
       $('queue').addEventListener('change', (ev) => {
+        if (ev.target.dataset.confirm) {
+          const it = items.find(x => x.id === Number(ev.target.dataset.confirm));
+          if (!it?.review || it.busy) return;
+          it.confirmed = ev.target.checked;
+          $('queue').querySelector('[data-open="' + it.id + '"]').disabled = !it.confirmed || navigator.onLine === false;
+          return;
+        }
         const m = ev.target.id && ev.target.id.match(/^date(\d+)$/);
         if (!m) return;
         const it = items.find((x) => x.id === Number(m[1]));
-        if (it) it.date = ev.target.value;
+        if (it && !it.busy) {
+          it.date = ev.target.value;
+          if (it.det.source === 'docket') {
+            it.review = null;
+            it.confirmed = false;
+            it.publishMsg = '';
+            render();
+          }
+        }
       });
 
       // ---------- Unbilled DbVisualizer SQL + .bat helper ----------
@@ -963,7 +1034,7 @@
         setFolderUi();
         render();
         if (navigator.onLine === false) {
-          $('docketStatus').textContent = 'Connect to check Docket upload access.';
+
           $('permList').innerHTML = '<li class="muted">Connect to the internet to check which reports you can upload.</li>';
           $('addCard').hidden = false;
           return;
