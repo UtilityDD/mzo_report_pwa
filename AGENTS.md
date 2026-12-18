@@ -6,12 +6,16 @@ disagree, **DEVELOPER.md wins for detail; this file wins for process.**
 
 ---
 
+## Production Google access
+
+Login uses login.html, server.js, lib/google_login.js and vm/portal_login_vm.js. Review links in Admin > Users after verifying the account owner. Preserve existing PIN access by default. Never copy or promote pilot records into production. Test with node scripts/test_login_vm.js against its isolated fixture VM. See DEVELOPER.md for the VM switch and rollback.
+
 ## 1. What this is
 
 Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 
 - Plain HTML + vanilla JS pages. No framework, no bundler.
-- `server.js` (Express): login, session, admin APIs, small `/api/.../meta` JSON. The login form stays on Vercel. With `LOGIN_USE_VM=1`, Vercel reads portal users from the Oracle VM bridge; Supabase remains the fallback.
+- `server.js` (Express): login, session, admin APIs, small `/api/.../meta` JSON. The login form stays on Vercel. With `LOGIN_USE_VM=1`, the Oracle VM is the strict portal-user source; missing credentials or an empty or unreachable VM returns an error and does not fall back to Supabase or a local user file. Admin user changes and PIN upgrades write to the VM only in this mode.
 - Report data is **never** proxied through Vercel. The browser fetches published
   Google Sheet CSVs or Supabase Storage files and caches them in IndexedDB.
 - Production: **https://mzo-reports.vercel.app** (only).
@@ -46,6 +50,7 @@ Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 
 | Need | File(s) |
 |------|---------|
+| Local Google approval pilot | `npm run pilot:google` and `node scripts/test_google_pilot.js` (see DEVELOPER.md). Keep pilot sessions, approvals and sample accounts isolated from live users. |
 | Login / session | `login.html`, `auth.js`, `server.js` |
 | Home hub (report list, Sync) | `index.html` |
 | Report data cache | `mzo_data_hub.js` (`DATASETS`) |
@@ -212,9 +217,8 @@ node scripts/smoke_pages.js             # key pages return 200 and parse
 npm test                                # security + parse + hub tests
 ```
 
-Known local issue: `scripts/test_disconnection_sync_meta.js` fails on Windows
-because `chmod 0o555` does not make a folder read-only there. It is a test
-environment problem, not an app bug.
+The disconnection metadata test simulates permission errors on all platforms.
+Run `node scripts/test_google_pilot.js` when changing the isolated Google pilot.
 
 Then open the page in a browser:
 
@@ -271,8 +275,7 @@ consumer-wise follow-ups) with a retrofitable multi-zone structure.
 
 These are real and not yet fixed. Check before assuming a page is correct.
 
-1. **First-run loader blocks the home screen.** "Preparing Data" covers the hub
-   until the version checks finish.
+1. **Home Sync.** Keep cached fallback separate from verified current data. Retry only failed checks from the completed run. Deferred lazy downloads stay on demand.
 2. **`/data/*` is blocked on the local server.** `server.js` returns 404 for
    `/data/`, but `mzo_data_hub.js` and three pages fetch
    `/data/costcenter.json`. Vercel may still serve it. Not yet verified on
@@ -287,8 +290,9 @@ These are real and not yet fixed. Check before assuming a page is correct.
    the console. Harmless.
 7. **Always read `sw.js` and `version.json`** for the live cache and version
    values; docs can lag.
-   Login can read the Oracle VM store when `LOGIN_USE_VM=1`. Until that flag is
-   set and `npm run copy:login-vm` has been run, login still uses Supabase.
+   With LOGIN_USE_VM=1 verify the VM account count and access before release.
+   Never use copy:login-vm as a health check. It forces a replacement of users.
+   Reconcile accounts and verify a restore before any authorized migration.
 8. **SECURITY (open, deferred by owner 2026-12-12): readable plain-text PINs.**
    The old Supabase project used as the built-in fallback in `server.js`
    (`SUPABASE_FALLBACK_URL` / `SUPABASE_FALLBACK_ANON_KEY`) still has
@@ -303,10 +307,9 @@ These are real and not yet fixed. Check before assuming a page is correct.
    git-ignored, so it is not in GitHub, but copies of that folder must be kept
    private or have `data/users.json` removed. The server only reads that file when
    Supabase is unreachable; do not create it.
-9. **Local login uses the old project.** Without `.env` or
-   `data/supabase_config.json` (`insightUrl`, `insightKey`, `insightLive: true`),
-   local sign-in checks stale PINs and says "Invalid Username or PIN". That file is
-   git-ignored; never commit it.
+9. **Local login source is configuration-dependent.** With LOGIN_USE_VM=1,
+   missing VM settings also fail closed. When disabled, it uses Supabase configuration/fallbacks.
+   The local config file is git-ignored; never commit it.
 
 ## 10. Writing style for changes
 

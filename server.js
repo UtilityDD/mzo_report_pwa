@@ -422,6 +422,21 @@ function verifyPin(pin, stored) {
     }
 }
 
+function pinStorageStatus(value) {
+    const saved = String(value || '').trim();
+    if (!saved) return 'blank';
+    if (!saved.startsWith(PIN_HASH_PREFIX)) {
+        return /^[A-Za-z0-9+/]+={0,2}$/.test(saved) ? 'legacy_plaintext' : 'unrecognized';
+    }
+    const parts = saved.split('$');
+    const saltB64 = parts.length === 3 ? parts[1] : (parts.length === 4 ? parts[2] : '');
+    const hashB64 = parts.length === 3 ? parts[2] : (parts.length === 4 ? parts[3] : '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(saltB64) || !/^[A-Za-z0-9+/]+={0,2}$/.test(hashB64)) return 'unrecognized';
+    const salt = Buffer.from(saltB64, 'base64');
+    const hash = Buffer.from(hashB64, 'base64');
+    return salt.length === 16 && hash.length === 32 ? 'hashed' : 'unrecognized';
+}
+
 /** Profile sent to browsers. PIN never leaves the server. */
 function portalUserForClient(user) {
     if (!user) return null;
@@ -558,17 +573,14 @@ async function logActivity(activity) {
             details: activity.details
         };
 
-        // Source of truth: Oracle VM when LOGS_USE_VM=1 (or LOGIN_USE_VM=1), else Supabase
-        let wroteVm = false;
-        if (logsVmConfigured_()) {
+        // In VM mode, keep activity logging best-effort on the VM; do not write to a locked legacy store.
+        if (useVmLogs_()) {
             try {
                 await appendActivityLogToVm_(entry);
-                wroteVm = true;
             } catch (vmErr) {
                 console.error('[Activity Log] Oracle VM write failed:', vmErr.message);
             }
-        }
-        if (!wroteVm) {
+        } else {
             try {
                 await insertActivityLogToSupabase(entry);
             } catch (sbErr) {
@@ -576,6 +588,7 @@ async function logActivity(activity) {
             }
         }
 
+        if (loginVmEnabled_()) return;
         if (globalCachedLogs === null) {
             globalCachedLogs = [];
         }
@@ -599,11 +612,9 @@ async function logActivity(activity) {
     }
 }
 
-function loginVmConfigured_() {
+function loginVmEnabled_() {
     const flag = String(process.env.LOGIN_USE_VM || '').trim().toLowerCase();
-    const enabled = flag === '1' || flag === 'true' || flag === 'yes';
-    if (!enabled) return false;
-    return loginVmBaseUrl_().length > 0 && loginVmSecret_().length >= 32;
+    return flag === '1' || flag === 'true' || flag === 'yes';
 }
 
 function loginVmBaseUrl_() {
@@ -631,7 +642,8 @@ function logsVmSecret_() {
     return String(process.env.LOGS_VM_SECRET || process.env.LOGIN_VM_SECRET || STOCK_ALLOTMENT_VM_SECRET || '').trim();
 }
 
-function logsVmConfigured_() {
+function useVmLogs_() {
+    if (loginVmEnabled_()) return true;
     const f = String(process.env.LOGS_USE_VM || '').trim().toLowerCase();
     if (f === '0' || f === 'false' || f === 'no') return false;
     return logsVmBaseUrl_().length > 0 && logsVmSecret_().length >= 32;
@@ -649,7 +661,8 @@ async function logsVmRequest_(pathname, options = {}) {
             'X-MZO-VM-SECRET': secret
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
-        redirect: 'follow'
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.status === 'error') {
@@ -689,7 +702,8 @@ async function loginVmRequest_(pathname, options = {}) {
             'X-MZO-VM-SECRET': secret
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
-        redirect: 'follow'
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.status === 'error') {
@@ -712,13 +726,11 @@ async function writePortalUserToVm_(action, payload) {
 }
 
 async function initializeLocalUsers() {
-    if (loginVmConfigured_()) {
+    if (loginVmEnabled_()) {
         try {
             console.log('[Auth] Loading portal users from Oracle VM…');
             const users = await fetchPortalUsersFromVm();
             if (users.length > 0) {
-                globalCachedUsers = users;
-                usersCacheLoadedAt = Date.now();
                 console.log(`[Auth] Loaded ${users.length} portal users from Oracle VM.`);
                 return users;
             }
@@ -726,6 +738,8 @@ async function initializeLocalUsers() {
         } catch (err) {
             console.error('[Auth] Failed to load portal users from Oracle VM:', err.message);
         }
+        // When VM login is enabled, never fall back to stale or locked stores.
+        return [];
     }
 
     try {
@@ -761,6 +775,7 @@ function readUsersFromLocalFile() {
  * forceRefresh=true (used by /api/login) always re-queries so PIN changes apply immediately.
  */
 async function getLoginCredentials(options = {}) {
+    if (loginVmEnabled_()) return initializeLocalUsers();
     const forceRefresh = !!(options && options.forceRefresh);
     const now = Date.now();
     const cacheFresh = Array.isArray(globalCachedUsers)
@@ -775,6 +790,7 @@ async function getLoginCredentials(options = {}) {
     if (fromSupabase && fromSupabase.length > 0) {
         return fromSupabase;
     }
+
 
     // Fallback only if Supabase is unreachable
     const fromFile = readUsersFromLocalFile();
@@ -981,7 +997,8 @@ async function requireAuth(req, res, next) {
     // Whitelist static assets, login page, and login API
     if (
         pathName === '/login.html' || 
-        pathName === '/api/login' || 
+        pathName === '/api/login' ||
+        pathName === '/api/login/google' ||
         pathName === '/api/news' || 
         pathName === '/sw.js' ||
         pathName === '/manifest.json' ||
@@ -1019,7 +1036,14 @@ async function requireAuth(req, res, next) {
                 if (signature === expectedSignature) {
                     const session = JSON.parse(Buffer.from(payloadStr, 'base64').toString('utf-8'));
                     if (Date.now() < session.expiry) {
-                        req.user = session.profile;
+                        if (session.googleLink) {
+                            const current = await googleSession(req, session.googleLink);
+                            if (!current || current.Username !== session.profile.Username) {
+                                return res.status(401).json({ status: 'error', message: 'Google access expired.' });
+                            }
+                            req.user = portalUserForClient(current);
+                            req.googleSession = true;
+                        } else req.user = session.profile;
                         
                         // Log page visits (intercept requests for HTML pages, excluding APIs and assets)
                         const ext = path.extname(pathName).toLowerCase();
@@ -1189,6 +1213,41 @@ app.post('/api/structures/update', (req, res) => {
 });
 
 // API endpoint for User Login
+const googleSession = require('./lib/google_login')(app, {
+    vmEnabled: loginVmEnabled_, vmRequest: loginVmRequest_, toProfile: portalUserToClient,
+    signIn: issueSession, requireAdmin, logActivity
+});
+
+async function issueSession(req, res, matchedUser, googleLink) {
+    const clientProfile = portalUserForClient(matchedUser);
+
+    // Google sessions also check the current VM link on protected requests.
+    const payload = {
+        profile: clientProfile,
+        googleLink,
+        expiry: Date.now() + 24 * 60 * 60 * 1000
+    };
+    const payloadStr = Buffer.from(JSON.stringify(payload)).toString('base64');
+    const signature = require('crypto').createHmac('sha256', JWT_SECRET).update(payloadStr).digest('base64');
+    const token = `${payloadStr}.${signature}`;
+
+    // Set session cookie
+    res.append('Set-Cookie', `mzo_session=${token}; Path=/; HttpOnly; Max-Age=${24 * 60 * 60}; SameSite=Lax${googleLink && req.hostname !== "localhost" && req.hostname !== "127.0.0.1" ? "; Secure" : ""}`);
+
+    // Log login event
+    await logActivity({
+        username: matchedUser.Username,
+        name: matchedUser.Name || 'No Name',
+        type: 'login',
+        details: `Logged in from IP: ${req.ip || req.headers['x-forwarded-for'] || 'unknown'}`
+    });
+
+    return res.status(200).json({
+        status: 'success',
+        profile: clientProfile
+    });
+}
+
 app.post('/api/login', async (req, res) => {
     const { username, pin } = req.body;
 
@@ -1197,7 +1256,7 @@ app.post('/api/login', async (req, res) => {
     }
 
     try {
-        // Always re-query Supabase so PIN changes apply immediately
+        // Always re-query the selected store so PIN changes apply immediately
         // (do not trust stale data/users.json or in-memory cache for auth)
         const users = await getLoginCredentials({ forceRefresh: true });
         if (!users.length) {
@@ -1212,13 +1271,12 @@ app.post('/api/login', async (req, res) => {
             if (!isPinHash(matchedUser.PIN)) {
                 try {
                     const hashed = hashPin(pin);
-                    if (loginVmConfigured_()) {
+                    if (loginVmEnabled_()) {
                         await writePortalUserToVm_('hashpin', {
                             username: matchedUser.Username,
                             pin: hashed
                         });
-                    }
-                    try {
+                    } else {
                         await querySupabase(
                             `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(matchedUser.Username)}`,
                             {
@@ -1228,44 +1286,18 @@ app.post('/api/login', async (req, res) => {
                                 prefer: 'return=minimal'
                             }
                         );
-                    } catch (sbHashErr) {
-                        if (!loginVmConfigured_()) throw sbHashErr;
-                        console.warn('[Auth] Supabase PIN hash upgrade skipped:', sbHashErr.message);
                     }
                     matchedUser.PIN = hashed;
                 } catch (hashErr) {
                     console.warn('[Auth] PIN hash upgrade failed:', hashErr.message);
                 }
             }
-            const clientProfile = portalUserForClient(matchedUser);
-            
-            // Generate a stateless signed session token
-            const payload = {
-                profile: clientProfile,
-                expiry: Date.now() + 24 * 60 * 60 * 1000
-            };
-            const payloadStr = Buffer.from(JSON.stringify(payload)).toString('base64');
-            const signature = require('crypto').createHmac('sha256', JWT_SECRET).update(payloadStr).digest('base64');
-            const token = `${payloadStr}.${signature}`;
-            
-            // Set session cookie
-            res.setHeader('Set-Cookie', `mzo_session=${token}; Path=/; HttpOnly; Max-Age=${24 * 60 * 60}; SameSite=Lax`);
-            console.log(`[Auth] User logged in: ${matchedUser.Username} (${matchedUser.Name || 'No Name'})`);
-            
-            // Log login event
-            await logActivity({
-                username: matchedUser.Username,
-                name: matchedUser.Name || 'No Name',
-                type: 'login',
-                details: `Logged in from IP: ${req.ip || req.headers['x-forwarded-for'] || 'unknown'}`
-            });
-            
-            return res.status(200).json({
-                status: 'success',
-                profile: clientProfile
-            });
+            return await issueSession(req, res, matchedUser);
         } else {
-            return res.status(401).json({ status: 'error', message: 'Invalid Username or PIN.' });
+            return res.status(401).json({
+                status: 'error',
+                message: 'User ID or PIN was not accepted. Ask an admin to reset your PIN if needed.'
+            });
         }
     } catch (err) {
         console.error("[Auth] Login error:", err.message);
@@ -1278,7 +1310,7 @@ app.get('/api/session-check', async (req, res) => {
     if (!req.user || !req.user.Username) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     }
-    if (req.user.dev_mode === true) {
+    if (req.user.dev_mode === true || req.googleSession) {
         return res.status(200).json({ status: 'success', profile: req.user });
     }
     try {
@@ -1288,6 +1320,7 @@ app.get('/api/session-check', async (req, res) => {
         if (fresh) {
             return res.status(200).json({ status: 'success', profile: portalUserForClient(fresh) });
         }
+        if (loginVmEnabled_() && users.length) return res.status(401).json({ status: 'error', message: 'Session expired.' });
     } catch (err) {
         console.warn('[Auth] session-check profile refresh failed:', err.message);
     }
@@ -1484,11 +1517,31 @@ app.delete('/api/important-sheets/unbilled/:id', requireSheetsEditor, async (req
     }
 });
 
+// A signed session can outlive an account removal or role change.
+function allowUserAdministration(req, res, users) {
+    if (!loginVmEnabled_()) return true;
+    if (!users.length) {
+        res.status(503).json({ status: 'error', message: 'Login user list is unavailable. Try again later.' });
+        return false;
+    }
+    const key = String(req.user.Username || '').trim().toLowerCase();
+    if (key && users.some(user => user.Username.trim().toLowerCase() === key && user.role === 'admin')) return true;
+    res.status(403).json({ status: 'error', message: 'Admin access required.' });
+    return false;
+}
+
 // 1. GET all users
 app.get('/api/admin/users', requireAdmin, async (req, res) => {
     try {
         const users = await getLoginCredentials();
-        res.json({ status: 'success', users: (users || []).map(portalUserForClient) });
+        if (!allowUserAdministration(req, res, users)) return;
+        const pinHealth = { hashed: 0, legacy_plaintext: 0, blank: 0, unrecognized: 0 };
+        const safeUsers = (users || []).map((user) => {
+            const pinStatus = pinStorageStatus(user && user.PIN);
+            pinHealth[pinStatus]++;
+            return { ...portalUserForClient(user), pin_status: pinStatus };
+        });
+        res.json({ status: 'success', users: safeUsers, pinHealth });
     } catch (err) {
         res.status(500).json({ status: 'error', message: err.message });
     }
@@ -1504,6 +1557,7 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
         }
         
         const users = await getLoginCredentials({ forceRefresh: true });
+        if (!allowUserAdministration(req, res, users)) return;
         const exists = users.some(u => u.Username && u.Username.toLowerCase() === Username.trim().toLowerCase());
         if (exists) {
             return res.status(400).json({ status: 'error', message: 'Username already exists.' });
@@ -1539,12 +1593,9 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
 
         const dbRow = clientUserToPortal(newUser);
         let saved = newUser;
-        if (loginVmConfigured_()) {
+        if (loginVmEnabled_()) {
             const insertedVm = await writePortalUserToVm_('create', { user: dbRow });
             saved = insertedVm.user ? portalUserToClient(insertedVm.user) : newUser;
-            try { await insertPortalUserWithFallback(dbRow); } catch (sbErr) {
-                console.warn('[Portal Users] Supabase create skipped:', sbErr.message);
-            }
         } else {
             const inserted = await insertPortalUserWithFallback(dbRow);
             saved = Array.isArray(inserted) && inserted[0]
@@ -1623,6 +1674,7 @@ app.post('/api/admin/users/update', requireAdmin, async (req, res) => {
         }
         
         const users = await getLoginCredentials({ forceRefresh: true });
+        if (!allowUserAdministration(req, res, users)) return;
         const idx = users.findIndex(u => u.Username && u.Username.toLowerCase() === Username.trim().toLowerCase());
         if (idx === -1) {
             return res.status(404).json({ status: 'error', message: 'User not found.' });
@@ -1638,13 +1690,10 @@ app.post('/api/admin/users/update', requireAdmin, async (req, res) => {
 
         const dbRow = clientUserToPortal(merged);
         delete dbRow.username; // do not patch username
-        if (loginVmConfigured_()) {
+        if (loginVmEnabled_()) {
             await writePortalUserToVm_('update', {
                 user: Object.assign({ username: users[idx].Username }, dbRow)
             });
-            try { await patchPortalUserWithFallback(users[idx].Username, dbRow); } catch (sbErr) {
-                console.warn('[Portal Users] Supabase update skipped:', sbErr.message);
-            }
         } else {
             await patchPortalUserWithFallback(users[idx].Username, dbRow);
         }
@@ -1674,26 +1723,15 @@ app.post('/api/admin/users/delete', requireAdmin, async (req, res) => {
         }
         
         const users = await getLoginCredentials({ forceRefresh: true });
+        if (!allowUserAdministration(req, res, users)) return;
         const target = users.find(u => u.Username && u.Username.toLowerCase() === Username.trim().toLowerCase());
         
         if (!target) {
             return res.status(404).json({ status: 'error', message: 'User not found.' });
         }
 
-        if (loginVmConfigured_()) {
+        if (loginVmEnabled_()) {
             await writePortalUserToVm_('delete', { username: target.Username });
-            try {
-                await querySupabase(
-                    `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(target.Username)}`,
-                    {
-                        schema: PORTAL_USERS_SCHEMA,
-                        method: 'DELETE',
-                        prefer: 'return=minimal'
-                    }
-                );
-            } catch (sbErr) {
-                console.warn('[Portal Users] Supabase delete skipped:', sbErr.message);
-            }
         } else {
             await querySupabase(
                 `${PORTAL_USERS_TABLE}?username=eq.${encodeURIComponent(target.Username)}`,
@@ -1727,12 +1765,13 @@ app.get('/api/admin/logs', requireAdmin, async (req, res) => {
         const sinceIso = days
             ? new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
             : '';
-        if (logsVmConfigured_()) {
+        if (useVmLogs_()) {
             try {
                 const logs = await fetchActivityLogsFromVm_({ limit: days ? 5000 : 2000, since: sinceIso });
                 if (!days) globalCachedLogs = logs;
                 return res.json({ status: 'success', logs, source: 'oracle_vm' });
             } catch (vmErr) {
+                if (loginVmEnabled_()) return res.status(503).json({ status: 'error', message: 'Activity history is unavailable.' });
                 console.warn('[Activity Log] Oracle VM read failed, falling back:', vmErr.message);
             }
         }
@@ -1768,10 +1807,11 @@ app.get('/api/me/visits', async (req, res) => {
         if (!username) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
         const since = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
         let rows = null;
-        if (logsVmConfigured_()) {
+        if (useVmLogs_()) {
             try {
                 rows = await fetchActivityLogsFromVm_({ username, type: 'page_visit', since, limit: 5000 });
             } catch (vmErr) {
+                if (loginVmEnabled_()) return res.status(503).json({ status: 'error', message: 'Activity history is unavailable.' });
                 console.warn('[Me Visits] Oracle VM read failed, falling back:', vmErr.message);
             }
         }
@@ -1799,13 +1839,14 @@ app.get('/api/me/visits', async (req, res) => {
     }
 });
 
-// 6. Refresh users cache from Supabase (legacy path name kept for admin UI)
+// 6. Refresh portal users from the configured source (legacy path name kept for admin UI)
 app.post('/api/admin/sync', requireAdmin, async (req, res) => {
     try {
         const users = await initializeLocalUsers();
+        if (!allowUserAdministration(req, res, users)) return;
         res.json({
             status: 'success',
-            message: loginVmConfigured_()
+            message: loginVmEnabled_()
                 ? `Synced ${users.length} users from the Oracle VM login store.`
                 : `Synced ${users.length} users from ${PORTAL_USERS_SCHEMA}.${PORTAL_USERS_TABLE}. Login uses Supabase as source of truth.`,
             count: users.length

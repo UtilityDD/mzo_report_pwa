@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('node:crypto');
 
 const USERS_FILE = String(
   process.env.MZO_PORTAL_USERS_FILE || '/opt/mzo/data/portal_users.json'
@@ -33,6 +34,7 @@ function str(value) {
 function toDbRow(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const row = {
+    google_link: src.google_link || undefined,
     username: str(src.username || src.Username),
     pin: src.pin != null ? String(src.pin) : (src.PIN != null ? String(src.PIN) : ''),
     name: str(src.name || src.Name),
@@ -113,13 +115,116 @@ async function readBody(req) {
   return JSON.parse(text);
 }
 
+// The VM is the single consumer of challenges across Vercel instances.
+const challenges = new Map();
+const requestsFile = USERS_FILE + '.google-requests';
+function saveRequests(requests) {
+  const tmp = requestsFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(requests), { mode: 0o600 });
+  fs.renameSync(tmp, requestsFile);
+}
+
+function googleAccess(body, res) {
+  const ok = data => jsonResponse(res, 200, { status: 'success', ...data });
+  const deny = () => ok({ state: 'denied' });
+  const config = USERS_FILE + '.google-client';
+  const clientId = fs.existsSync(config) ? fs.readFileSync(config, 'utf8').trim() : '';
+  if (!/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(clientId)) return ok({ state: 'disabled' });
+  if (body.action === 'config') return ok({ clientId });
+  const now = Date.now();
+  if (body.action === 'challenge') {
+    for (const [key, expires] of challenges) if (expires <= now) challenges.delete(key);
+    if (challenges.size >= 5000) return deny();
+    const secret = crypto.randomBytes(32).toString('base64url');
+    challenges.set(secret, now + 300000);
+    return ok({ secret, clientId });
+  }
+  const users = readUsers();
+  if (!users.length) return ok({ state: 'unavailable' });
+  const account = row => {
+    const { pin, google_link, ...profile } = row;
+    return ok({ state: 'approved', link: google_link.id, profile });
+  };
+  if (body.action === 'session') {
+    const user = users.find(u => u.google_link && u.google_link.id === body.link);
+    return user ? account(user) : deny();
+  }
+  const requests = fs.existsSync(requestsFile) ? JSON.parse(fs.readFileSync(requestsFile, 'utf8')) : [];
+  if (body.action === 'signin') {
+    const expires = challenges.get(body.secret);
+    challenges.delete(body.secret);
+    if (!expires || expires <= now || body.clientId !== clientId || !body.sub || !body.email) return deny();
+    const linked = users.filter(u => u.google_link && u.google_link.sub === body.sub);
+    if (linked.length) {
+      if (linked.length !== 1 || linked[0].google_link.email !== body.email) return deny();
+      if (!linked[0].google_link.firstLogin) {
+        linked[0].google_link.firstLogin = now;
+        writeUsers(users);
+      }
+      return account(linked[0]);
+    }
+    if (users.some(u => u.google_link && u.google_link.email === body.email)) return deny();
+    const prior = requests.find(r => r.sub === body.sub || r.email === body.email);
+    if (prior) return prior.sub === body.sub && prior.email === body.email ? ok({ state: prior.state }) : deny();
+    if (requests.length >= 2000) return ok({ state: 'unavailable' });
+    requests.push({ id: crypto.randomUUID(), sub: body.sub, email: body.email, state: 'pending', at: now });
+    saveRequests(requests);
+    return ok({ state: 'pending' });
+  }
+  const reviewer = users[findIndex(users, body.reviewer)];
+  if (!reviewer || reviewer.role !== 'admin') return deny();
+  if (body.action === 'list') {
+    return ok({
+      requests: requests.map(({ id, email, state, at }) => ({ id, email, state, at })),
+      links: users.filter(u => u.google_link).map(u => ({
+        username: u.username, email: u.google_link.email, id: u.google_link.id,
+        canRetire: !!(u.pin && u.google_link.firstLogin && u.role !== 'admin')
+      }))
+    });
+  }
+  if (!body.id) return deny();
+  if (body.action === 'revoke' || body.action === 'retire') {
+    const target = users.find(u => u.google_link && u.google_link.id === body.id);
+    if (!target || !target.pin) return deny();
+    if (body.action === 'retire') {
+      if (!target.google_link.firstLogin || target.role === 'admin') return deny();
+      target.pin = '';
+    } else delete target.google_link;
+    target.updated_at = new Date().toISOString();
+    writeUsers(users);
+    return ok({ state: 'saved' });
+  }
+  const i = requests.findIndex(r => r.id === body.id);
+  const request = requests[i];
+  if (!request) return deny();
+  if (body.action === 'reject' && request.state === 'pending') {
+    request.state = 'rejected';
+    request.reviewer = reviewer.username;
+  } else if (body.action === 'reopen' && request.state === 'rejected') {
+    request.state = 'pending';
+    request.id = crypto.randomUUID();
+  } else if (body.action === 'approve' && request.state === 'pending') {
+    const target = users[findIndex(users, body.username)];
+    if (!target || target.google_link || (target.role === 'admin' && reviewer !== target)) return deny();
+    if (users.some(u => u.google_link && (u.google_link.sub === request.sub || u.google_link.email === request.email))) return deny();
+    target.google_link = { id: request.id, email: request.email, sub: request.sub, reviewer: reviewer.username, at: now };
+    writeUsers(users);
+    requests.splice(i, 1);
+  } else return deny();
+  saveRequests(requests);
+  return ok({ state: 'saved' });
+}
+
 async function handle(req, res, url) {
   try {
+    if (req.method === 'POST' && url.pathname === '/api/login-vm/google') {
+      return googleAccess(await readBody(req), res);
+    }
     if (req.method === 'GET' && url.pathname === '/api/login-vm/users') {
       const users = readUsers();
       return jsonResponse(res, 200, {
         status: 'success',
-        users,
+        users: users.map(({ google_link, ...row }) => row),
         count: publicCount(users),
         source: 'oracle_vm'
       });
@@ -132,6 +237,9 @@ async function handle(req, res, url) {
         return jsonResponse(res, 400, { status: 'error', error: 'users list is required.' });
       }
       const existing = readUsers();
+      if (existing.some(u => u.google_link) || incoming.some(u => u.google_link)) {
+        return jsonResponse(res, 409, { status: 'error', error: 'Bulk import cannot replace Google account links.' });
+      }
       if (existing.length && payload.force !== true && payload.force !== 1 && payload.force !== '1') {
         return jsonResponse(res, 409, {
           status: 'error',
@@ -156,6 +264,7 @@ async function handle(req, res, url) {
 
       if (action === 'create') {
         const row = toDbRow(payload.user || payload);
+        delete row.google_link;
         if (!row.username || !str(row.pin)) {
           return jsonResponse(res, 400, { status: 'error', error: 'Username and PIN are required.' });
         }
@@ -175,6 +284,7 @@ async function handle(req, res, url) {
           return jsonResponse(res, 404, { status: 'error', error: 'User not found.' });
         }
         const next = toDbRow(Object.assign({}, users[idx], incoming, { username: users[idx].username }));
+        next.google_link = users[idx].google_link;
         if (!str(incoming.pin) && !str(incoming.PIN)) next.pin = users[idx].pin;
         users[idx] = next;
         writeUsers(users);
@@ -199,7 +309,7 @@ async function handle(req, res, url) {
         if (idx === -1) {
           return jsonResponse(res, 404, { status: 'error', error: 'User not found.' });
         }
-        if (!pin) {
+        if (!pin || !users[idx].pin) {
           return jsonResponse(res, 400, { status: 'error', error: 'Hashed PIN is required.' });
         }
         users[idx].pin = pin;

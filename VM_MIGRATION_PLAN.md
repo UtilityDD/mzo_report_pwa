@@ -1,6 +1,6 @@
 # VM_MIGRATION_PLAN.md — Option B: Unified Oracle VM Backend & Multi-Zone Scale Plan
 
-> **Status:** Approved (`Option B` locked in 2026-12-16) — **Phase 0**, **Phase 1A–1C**, **Phase 2 code** (`zone_snapshot_engine.js`, DataHub dual-run, server dual-publish, `sync_sheets_to_zones_vm.js`), and **Phase 3A–3C code** (`followups_vm.js`, `/api/followups`, `nsc.html` + `dd_visit.html` dual-write, `upload.html` scope preview) are **all committed on `main`**. **Next step:** deploy the updated `vm/` + Caddy files to `130.210.43.11` from a network with SSH port 22 access (see §5).
+> **Status on 2026-12-18**. Phases 2 and 3 have deployment and import history below. The public manifest currently contains 15 datasets. Both GitHub main branches match b4f7730 and production reports v426. The read-only VM audit counted 158 accounts. SSH worked through the configured system proxy. The dedicated login service, Caddy, PocketBase and zone timer were active. Resource use was 557 of 945 MiB RAM and 28% disk. The phase 4 observation period remains open.
 > **Read alongside:** [AGENTS.md](AGENTS.md) and [DEVELOPER.md](DEVELOPER.md).
 > **For agents on any PC:** Check off tasks here as each phase ships, commit updates to `main`, and push to both `origin` and `smartlineman`.
 
@@ -45,6 +45,18 @@
 - [x] Archive/remove one-time stale backups (`/opt/mzo/backup/pb_data.pre-deploy` 595 MB, `/opt/mzo/backup/supabase-migration-20261214T023557Z` 228 MB) — `/opt/mzo/backup` reduced from `1.1 GB` → `236 MB` (`17.54 GB` free).
 - [ ] Complete `LOGIN_USE_VM=1` cutover on Vercel + close AGENTS.md §9#8 (block anon reads of `pin` on old Supabase fallback project and remove `SUPABASE_FALLBACK_ANON_KEY` from `server.js`). *(Requires owner Vercel/Supabase dashboard action.)*
 - [x] Add lightweight VM health check (`mzo-health.py` + `mzo-health.timer` every 5 min, zero resident RAM, writes `/opt/mzo/state/health.json`).
+
+### Google identity pilot
+
+- [x] Configure the Google web client in Testing and add a separate loopback identity check with one approved tester. See DEVELOPER.md for local setup.
+- [x] The pilot user confirmed a real Google sign-in in Chrome on 2026-12-18. The server verified the account without creating a portal session.
+- [ ] Remove local origins after the pilot ends.
+- [x] Local pilot only. Added registration, admin review, correction and rejection with isolated sample account linking, office assignments, permissions and a simulated PIN flag.
+- [x] Confirmed a distinct invited Google applicant and reviewer in the private local pilot records. The new sample account matches the approved office, role, rights and subject. Linked-account history retention passed with synthetic data only.
+- [ ] Verify retained history with an invited account linking to an existing sample before enabling real account links.
+- [x] Deployed the login module to the dedicated VM service after verifying a private backup on 2026-12-18. All 158 account records were byte-identical after deployment. Google links require admin review and PIN removal is independently disabled by default.
+- [x] Implemented production account linking, report sessions, link revocation and separately gated per-account PIN retirement. Synthetic VM approval and revocation tests passed.
+- [ ] Confirm a real sign-in, admin decision and scoped portal access on the live Vercel release. Keep PIN retirement disabled until recovery and retained history are verified.
 
 ### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
 - [x] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes) and expose via `/config/zones.json` + `/api/config/zones`.
@@ -111,29 +123,9 @@ When switching to another PC, **never commit secrets to git**. Instead:
 
 ---
 
-## 5. Resume Handoff (Next Actions on SSH-Enabled PC)
+## 5. Resume verification before any further cutover
 
-1. **Pull latest `main`:**
-   ```powershell
-   git pull origin main
-   ```
-2. **Deploy Phase 2 + 3A VM modules to `130.210.43.11` (`:3817`, do NOT touch `:3000`):**
-   - Inspect existing `/opt/mzo/` paths first (`systemctl cat stock-allotment-vm` and `/etc/caddy/Caddyfile`), then copy:
-     - `vm/zone_snapshot_engine.js`
-     - `vm/followups_vm.js`
-     - `vm/live_sheets_vm.js`
-     - `vm/stock_allotment_vm.js`
-     - `vm/stock-allotment-vm.caddy` (includes `/api/zones-vm/*`, `/api/followups-vm/*`, `/api/live-sheets-vm/*`, and `/data-zones/*` static `.csv.gz` with CORS)
-     - `config/zones.json`
-   - Create `/opt/mzo/data/zones`, restart `stock-allotment-vm`, reload `caddy`, and verify `curl -s https://stock-vm.130.210.43.11.sslip.io/data-zones/malda/manifest.json`.
-3. **Seed all 12 per-zone `.csv.gz` snapshots (auto-detects Windows proxy if any):**
-   ```powershell
-   node scripts/sync_sheets_to_zones_vm.js --preview
-   node scripts/sync_sheets_to_zones_vm.js
-   ```
-   Once seeded, `mzo_data_hub.js` automatically loads `.csv.gz` from Caddy with silent fallback to Google Sheets.
-4. **Optional follow-up tasks (in order):**
-   - Add a 15-minute VM systemd timer (`zones-sync.timer`) to keep `/opt/mzo/data/zones/malda/*.csv.gz` refreshed automatically.
-   - Migrate existing NSC & DD Visit follow-ups via `node scripts/migrate_followups_to_vm.js --module <nsc|dd_visit> --file <export.csv> --dry-run`.
-   - Move remaining direct Google Sheet `fetch()` pages (`dd/dd_visit.html`, `dd/upcomingDD.html`) onto `mzoDataHub`.
-   - Complete Vercel `LOGIN_USE_VM=1` cutover + old Supabase fallback `pin` lockdown (Phase 0).
+1. Confirm current commits and version, then inspect stock-allotment-vm on port 3817, Caddy, mzo-zones-sync.timer, exclusions for all direct uploads and resource history. Leave port 3000 untouched.
+2. Check freshness and counts by dataset and office. Verify follow-up parity by module and zone. Do not reseed, recopy users or rerun imports as routine checks.
+3. Restore a fresh private backup in isolation and verify the recovery administrator. Record the production login flag separately from local settings. Do not expose credentials or personal details.
+4. Keep dual operation until Phase 4 passes. Preserve each previous working source for rollback and reconcile any writes before switching reads.

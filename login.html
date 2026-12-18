@@ -70,12 +70,13 @@
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: var(--bg-body) url('icons/grid-twilight-dark.webp') no-repeat center center fixed;
       background-size: cover;
-      height: 100vh;
+      min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 20px;
-      overflow: hidden;
+      overflow-x: hidden;
       color: var(--text-desc);
       transition: background 0.3s, color 0.3s;
     }
@@ -635,6 +636,11 @@
       color: #475569;
       border-color: rgba(15, 23, 42, 0.12) !important;
     }
+    #googleAccess { text-align: center; font-size: 13px; line-height: 1.5; }
+    #googleButton { display: flex; justify-content: center; min-height: 40px; }
+    #googleNote { margin: 10px auto 0; color: var(--text-desc); }
+    #googleRetry { background: transparent; border: none; color: var(--text-title); text-decoration: underline; min-height: 44px; cursor: pointer; }
+    .login-container:has(#googleAccess:not([hidden])) { gap: 18px; padding-block: 26px; }
   </style>
 </head>
 <body>
@@ -669,6 +675,11 @@
       </button>
 
     </form>
+    <section id="googleAccess" hidden aria-label="Google sign-in">
+      <div id="googleButton"></div>
+      <p id="googleNote" role="status"></p>
+      <button type="button" id="googleRetry" hidden>Try Google again</button>
+    </section>
   </div>
 
   <div id="auth-transition" aria-live="polite" aria-busy="false" hidden>
@@ -798,9 +809,83 @@
       return '/index.html';
     }
 
+    function openPortal(profile) {
+      localStorage.setItem('mzo_authenticated', 'true');
+      localStorage.setItem('mzo_user_profile', JSON.stringify(profile));
+      sessionStorage.setItem('mzo_show_docket_briefing', '1');
+      localStorage.removeItem('mzo_saved_pin');
+      completeAuthTransition(profile.Name || profile.Username);
+      setTimeout(() => { window.location.href = afterLoginPath(); }, 720);
+    }
+
+    const googleBox = document.getElementById('googleAccess');
+    const googleButton = document.getElementById('googleButton');
+    const googleNote = document.getElementById('googleNote');
+    const googleRetry = document.getElementById('googleRetry');
+    googleRetry.onclick = () => location.reload();
+
+    function googleMessage(text) {
+      googleButton.replaceChildren();
+      googleButton.style.display = 'none';
+      googleBox.hidden = false;
+      googleNote.textContent = text;
+      googleRetry.hidden = false;
+    }
+
+    async function finishGoogle(result) {
+      if (loginSubmit.disabled) return;
+      loginSubmit.disabled = true;
+      googleNote.textContent = 'Checking your portal access…';
+      try {
+        const response = await fetch('/api/login/google', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: result.credential })
+        });
+        const data = await response.json();
+        if (response.ok && data.status === 'success' && data.profile) {
+          showAuthTransition();
+          openPortal(data.profile);
+          return;
+        }
+        if (data.status === 'pending') googleMessage('Your Google account is awaiting admin approval. Sign in again after approval or use your PIN.');
+        else if (data.status === 'rejected') googleMessage('Your request was declined. Contact a portal administrator.');
+        else googleMessage(data.message || 'Google sign-in failed. Try again or use your PIN.');
+      } catch {
+        googleMessage('Could not connect to Google sign-in. Try again or use your PIN.');
+      }
+      loginSubmit.disabled = false;
+    }
+
+    async function loadGoogle() {
+      if (!navigator.onLine) return;
+      try {
+        const response = await fetch('/api/login/google', { cache: 'no-store' });
+        const config = await response.json();
+        if (!response.ok) return googleMessage(config.message || 'Google sign-in is unavailable.');
+        if (!config.enabled) return;
+        const sdk = document.createElement('script');
+        sdk.src = 'https://accounts.google.com/gsi/client';
+        sdk.async = true;
+        sdk.onerror = () => googleMessage('Google could not load. You can still use your PIN.');
+        sdk.onload = () => {
+          googleBox.hidden = false;
+          googleNote.textContent = 'First time? Continuing sends your verified email to a portal admin for approval.';
+          google.accounts.id.initialize({ client_id: config.clientId, nonce: config.nonce, callback: finishGoogle });
+          google.accounts.id.renderButton(googleButton, {
+            type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
+            width: Math.min(290, googleBox.clientWidth)
+          });
+        };
+        document.head.appendChild(sdk);
+      } catch { /* PIN sign-in remains independent of Google readiness. */ }
+    }
+    loadGoogle();
+
     // Handle Form Submission
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (loginSubmit.disabled) return;
+      loginSubmit.disabled = true;
       
       const username = usernameInput.value.trim();
       const pin = pinInput.value.trim();
@@ -822,34 +907,25 @@
         const data = await response.json();
         
         if (response.ok && data.status === 'success') {
-          // Store authentication states for PWA offline usability
-          localStorage.setItem('mzo_authenticated', 'true');
-          localStorage.setItem('mzo_user_profile', JSON.stringify(data.profile));
-          sessionStorage.setItem('mzo_show_docket_briefing', '1');
-          localStorage.removeItem('mzo_saved_pin');
           if (rememberMeCheckbox.checked) {
             localStorage.setItem('mzo_saved_username', username);
           } else {
             localStorage.removeItem('mzo_saved_username');
           }
 
-          const displayName = (data.profile && (data.profile.Name || data.profile.Username)) || '';
-          completeAuthTransition(displayName);
-
-          // Brief success beat, then open portal (overlay stays until navigation)
-          setTimeout(() => {
-            window.location.href = afterLoginPath();
-          }, 720);
+          openPortal(data.profile);
         } else {
           hideAuthTransition();
           errorMsg.textContent = data.message || 'Invalid credentials. Please try again.';
           loginSubmit.classList.remove('loading');
+          loginSubmit.disabled = false;
         }
       } catch (err) {
         console.error('Login error:', err);
         hideAuthTransition();
         errorMsg.textContent = 'Server connection failed. Please try again later.';
         loginSubmit.classList.remove('loading');
+        loginSubmit.disabled = false;
       }
     });
 

@@ -13,16 +13,17 @@ const meta = { version: 'v:test', stats: { totalConsumers: 1 } };
 assert.strictEqual(writeLocalMeta(file, meta), 'written');
 assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).version, 'v:test');
 
-fs.chmodSync(dir, 0o555);
-const blocked = path.join(dir, 'blocked.json');
-let skipped = false;
+// Directory chmod does not deny writes on Windows or for privileged runners.
+const originalWrite = fs.writeFileSync;
 try {
-  const result = writeLocalMeta(blocked, meta);
-  skipped = result === 'skipped';
+  for (const code of ['EROFS', 'EPERM', 'EACCES', 'EIO']) {
+    fs.writeFileSync = () => { throw Object.assign(new Error(code), { code }); };
+    if (code === 'EIO') assert.throws(() => writeLocalMeta(file, meta), { code });
+    else assert.strictEqual(writeLocalMeta(file, meta), 'skipped', code);
+  }
 } finally {
-  fs.chmodSync(dir, 0o755);
+  fs.writeFileSync = originalWrite;
   fs.rmSync(dir, { recursive: true, force: true });
 }
-assert.strictEqual(skipped, true, 'a read-only directory must not fail the sync');
 
 console.log('disconnection sync meta write test passed');
