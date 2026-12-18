@@ -225,8 +225,8 @@ class DataHub {
             const transaction = this.db.transaction([STORE_NAME], 'readwrite');
             const store = transaction.objectStore(STORE_NAME);
             const request = store.put(data, key);
-
-            request.onsuccess = () => resolve();
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error || new Error('Storage error'));
             request.onerror = (e) => reject(e.target.error);
         });
     }
@@ -579,10 +579,20 @@ class DataHub {
 
     // IndexedDB read that must not wait on the in-flight retry (avoids deadlock).
     // HTML that was stored by mistake is hidden so a page cannot paint it.
+    _docketOwner() {
+        const p = JSON.parse(localStorage.getItem('mzo_user_profile') || '{}');
+        if (!p?.Username) return '';
+        return JSON.stringify([p.Username, p.role, p.zone_id, p.zone_code, p.region_code,
+            p.division_code, p.ccc_code, p['nsc-autho']]);
+    }
+
     async _peek(key) {
         if (!this._suppressPageNote) this.notePageDataset(key, 'peek');
         await this.initPromise;
         const value = await this._peekRaw(key);
+        if (key === 'CACHE_DOCKET' && value?.direct) {
+            return value.owner && value.owner === this._docketOwner() ? value.csv : undefined;
+        }
         if (this._looksLikeHtml(value)) return undefined;
         return value;
     }
@@ -671,6 +681,7 @@ class DataHub {
 
     // Force re-download of one dataset (used when NSC/stock dumps are updated mid-day)
     async refresh(key) {
+        if (key === 'CACHE_DOCKET') return this.retryDataset(key, { force: true });
         this._writeStoredVersion(key, '');
         await this.delete(key);
         return this.retryDataset(key, { force: true });
@@ -808,6 +819,37 @@ class DataHub {
                     this._suppressPageNote = noteDepth;
                 }
                 const hasBody = this._hasBody(peeked);
+                if (key === 'CACHE_DOCKET') {
+                    if (window.mzoSessionReady && !await window.mzoSessionReady) throw Error('Session unavailable');
+                    const owner = this._docketOwner();
+                    const metaRes = await this._fetchWithTimeout('/api/docket/meta?download=1', {
+                        credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }
+                    });
+                    if (!metaRes.ok) throw Error('HTTP ' + metaRes.status);
+                    const meta = await metaRes.json();
+                    if (meta.direct === true) {
+                        if (!owner || meta.owner !== owner || !meta.ticket || !meta.version || !meta.readUrl) throw Error('Docket access unavailable');
+                        const old = await this._peekRaw(key);
+                        if (!force && old?.direct && old.owner === owner && old.scopeId === meta.scopeId && old.version === meta.version && old.csv) {
+                            this.syncStatus[key] = 'done';
+                            return 'unchanged';
+                        }
+                        const res = await this._fetchWithTimeout(meta.readUrl, {
+                            headers: { Authorization: 'Bearer ' + meta.ticket }, credentials: 'omit',
+                            cache: 'no-store', redirect: 'error'
+                        });
+                        if (!res.ok) throw Error('HTTP ' + res.status);
+                        const csv = await res.text();
+                        if (!csv.startsWith('Divn_code,ccc_code,') || owner !== this._docketOwner() ||
+                            csv.trimEnd().split('\n').length !== meta.rows + 1) throw Error('Incomplete Docket export');
+                        await this.set(key, { direct: true, owner, scopeId: meta.scopeId, version: meta.version, csv });
+                        this._writeStoredVersion(key, meta.version);
+                        this._writeFetchedDay(key);
+                        this.syncStatus[key] = 'done';
+                        return 'updated';
+                    }
+                    if (meta.direct !== false) throw Error('Invalid Docket metadata');
+                }
                 let localVer = this._usableVersion(this._readStoredVersion(key));
                 // Rewrite a sampled fingerprint from the bytes already on disk.
                 // This does not download, and it does not mark the dataset updated.

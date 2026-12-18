@@ -8,7 +8,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
-  <script src="mzo_scope.js?v=2"></script>
+  <script src="mzo_scope.js?v=3"></script>
   <style>
     :root {
       --primary: #4f46e5;
@@ -2415,7 +2415,7 @@
           <div class="auth-section">
             <div class="auth-section-header">
               <span class="auth-section-title"><i class="fas fa-cloud-arrow-up"></i> Cloud Sync & Data Upload Permissions</span>
-              <span class="auth-section-subtitle">Toggle 1-click cloud sync & write actions</span>
+              <span class="auth-section-subtitle" id="permissionSummary">Toggle 1-click cloud sync & write actions</span>
             </div>
             
             <div class="perm-toggle-grid">
@@ -2477,6 +2477,16 @@
               </label>
 
               <!-- 5. NSC Upload -->
+              <input type="hidden" id="docketUploadAuthInput" value="" />
+              <label class="perm-card" id="card_docketUploadAuthInput" for="chk_docketUploadAuthInput">
+                <div class="perm-card-icon def-icon"><i class="fas fa-file-upload"></i></div>
+                <div class="perm-card-info">
+                  <span class="perm-card-title">Docket upload</span>
+                  <span class="perm-card-desc">Replace calls within assigned offices</span>
+                </div>
+                <input type="checkbox" id="chk_docketUploadAuthInput" class="perm-switch-checkbox" onchange="onPermToggleChange(this, 'docketUploadAuthInput')" />
+                <span class="perm-switch-slider"></span>
+              </label>
               <label class="perm-card" id="card_nscUploadAuthInput" for="chk_nscUploadAuthInput">
                 <div class="perm-card-icon nsc-icon"><i class="fas fa-file-excel"></i></div>
                 <div class="perm-card-info">
@@ -3378,9 +3388,15 @@
       if (card) card.classList.toggle('active', active);
     }
 
+    function hasAdminAccess(user) {
+      return String(user.role || '').trim().toLowerCase() === 'admin';
+    }
+
     function renderUserAuthBadges(user) {
+      if (hasAdminAccess(user)) return '<span class="perm-badge perm-badge-upload">Admin · All uploads and sync</span>';
       const isYes = (v) => ['y', 'yes', '1', 'true', 'upload', 'sync', 'allot', 'cancel'].includes(String(v || '').trim().toLowerCase());
       const badges = [];
+      if (isYes(user['docket-upload-autho'])) badges.push('<span class="perm-badge perm-badge-upload">Docket upload</span>');
       if (isYes(user['disconnection-sync-autho'])) {
         badges.push('<span class="perm-badge perm-badge-sync" title="Disconnection Cloud Sync"><i class="fas fa-plug-circle-xmark"></i> Discon Sync</span>');
       }
@@ -3562,7 +3578,8 @@
       const q = document.getElementById('userSearch').value.toLowerCase().trim();
       const isYes = (v) => ['y', 'yes', '1', 'true', 'upload', 'sync', 'allot', 'cancel'].includes(String(v || '').trim().toLowerCase());
       const hasTok = (u, t) => String(u['sheets-autho'] || '').toLowerCase().split(/[,;\s]+/).includes(t);
-      const isUploader = (u) => isYes(u['nsc-upload-autho']) || isYes(u['stock-upload-autho']) || isYes(u['defective-upload-autho']) || hasTok(u, 'upload_center') || hasTok(u, 'unbilled_upload');
+      const isUploader = (u) => hasAdminAccess(u) || isYes(u['docket-upload-autho']) ||
+        isYes(u['nsc-upload-autho']) || isYes(u['stock-upload-autho']) || isYes(u['defective-upload-autho']) || hasTok(u, 'upload_center') || hasTok(u, 'unbilled_upload');
       const isAdminRole = (u) => String(u.role || '').toLowerCase() === 'admin' || String(u.Username || '').toLowerCase() === 'dm1';
 
       let filtered = usersData.slice();
@@ -4247,6 +4264,7 @@
       'pendingMcSyncAuthInput',
       'loadExtSyncAuthInput',
       'defectiveUploadAuthInput',
+      'docketUploadAuthInput',
       'nscUploadAuthInput',
       'stockUploadAuthInput',
       'stockAllotAuthInput',
@@ -4256,12 +4274,22 @@
       'liveSheetsAuthInput'
     ];
 
+    function updatePermissionSummary() {
+      const admin = document.getElementById('roleInput').value === 'admin';
+      document.querySelector('#userForm .perm-toggle-grid').style.display = admin ? 'none' : '';
+      document.getElementById('permissionSummary').textContent = admin
+        ? 'Admins automatically have all enabled uploads, sync and stock actions.'
+        : 'Toggle 1-click cloud sync & write actions';
+    }
+    document.getElementById('roleInput').addEventListener('change', updatePermissionSummary);
+
     function fillUserFormFields(user, { lockUsername = false } = {}) {
       document.getElementById('usernameInput').value = user.Username || '';
       document.getElementById('usernameInput').disabled = !!lockUsername;
       document.getElementById('pinInput').value = '';
       document.getElementById('nameInput').value = user.Name || '';
-      document.getElementById('roleInput').value = user.role || '';
+      document.getElementById('roleInput').value = hasAdminAccess(user) ? 'admin' : '';
+      updatePermissionSummary();
       setSsAuthUIFromValue(user['ss-autho'] || '');
       document.getElementById('dtrAuthInput').value = user['dtr-autho'] || '';
       setUnitAuthUIFromValue('dd', user['dd-autho'] || '');
@@ -4272,6 +4300,7 @@
       setPermToggle('pendingMcSyncAuthInput', isYes(user['pending-mc-sync-autho']));
       setPermToggle('loadExtSyncAuthInput', isYes(user['load-ext-sync-autho']));
       setPermToggle('defectiveUploadAuthInput', isYes(user['defective-upload-autho']));
+      setPermToggle('docketUploadAuthInput', isYes(user['docket-upload-autho']));
       setPermToggle('nscUploadAuthInput', isYes(user['nsc-upload-autho']));
       setPermToggle('stockUploadAuthInput', isYes(user['stock-upload-autho']));
       setPermToggle('stockAllotAuthInput', isYes(user['stock-allot-autho']));
@@ -4302,6 +4331,7 @@
       const usernameEl = document.getElementById('usernameInput');
       const kept = keepUsername != null ? keepUsername : (usernameEl ? usernameEl.value : '');
       document.getElementById('userForm').reset();
+      updatePermissionSummary();
       if (usernameEl) {
         usernameEl.disabled = false;
         usernameEl.value = kept;
@@ -4394,6 +4424,7 @@
       document.getElementById('formMode').value = 'create';
       document.getElementById('modalTitle').textContent = 'Add user';
       document.getElementById('userForm').reset();
+      updatePermissionSummary();
       document.getElementById('usernameInput').disabled = false;
       autofillSourceUsername = '';
       setExistingUserHint(false);
@@ -4506,6 +4537,7 @@
         'stock-allot-autho': document.getElementById('stockAllotAuthInput').value.trim(),
         'stock-cancel-autho': document.getElementById('stockCancelAuthInput').value.trim(),
         'defective-upload-autho': (document.getElementById('defectiveUploadAuthInput')?.value || '').trim(),
+        'docket-upload-autho': document.getElementById('docketUploadAuthInput').value,
         'disconnection-sync-autho': (document.getElementById('disconnectionSyncAuthInput')?.value || '').trim(),
         'pending-mc-sync-autho': (document.getElementById('pendingMcSyncAuthInput')?.value || '').trim(),
         'load-ext-sync-autho': (document.getElementById('loadExtSyncAuthInput')?.value || '').trim(),

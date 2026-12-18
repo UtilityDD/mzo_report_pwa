@@ -79,7 +79,7 @@ function waitFor(child, pattern, timeoutMs) {
   });
 }
 
-async function googleFlow(port, admin) {
+async function googleFlow(port, admin, fixtureDir) {
   const { OAuth2Client } = require('google-auth-library');
   const original = OAuth2Client.prototype.verifyIdToken;
   const origin = 'http://127.0.0.1:' + port;
@@ -196,6 +196,60 @@ async function googleFlow(port, admin) {
     const rows = registration.offices.filter(o => o.label.startsWith('CCC')).map(o => ({ CCC: JSON.parse(o.id)[3] }));
     assert.ok(rows.length > 1);
     assert.deepStrictEqual(Array.from(browser.MzoScope.filterRows(rows)), [rows[0]]);
+    const sessionHeaders = { Cookie: cookie(created, 'mzo_session') };
+    const readMeta = async headers => {
+      const response = await request(port, 'GET', '/api/docket/meta?download=1', { headers });
+      assert.strictEqual(response.status, 200);
+      return JSON.parse(response.body);
+    };
+    process.env.DOCKET_DIRECT_ENABLED = '1';
+    const zone = require('../config/zones.json').defaultZone;
+    const legacyDir = require('path').join(fixtureDir, 'zones', zone);
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacy = 'ccc_code\n1000001\n';
+    fs.writeFileSync(require('path').join(legacyDir, 'docket.csv.gz'), require('zlib').gzipSync(legacy));
+    const zoneMeta = await readMeta(admin);
+    const exportRows = zoneMeta.codes.slice(0, 2).map((code, i) =>
+      [code.slice(0, 4), code, 'Fixture', String(i + 1), '123', '', '', '', 'Supply', '', '01/01/2025 08:00:00']);
+    const body = { text: require('../lib/mzo_docket_upload').csv(exportRows),
+      reportDate: '2025-01-02', expected: zoneMeta.version, scopeId: zoneMeta.scopeId };
+    const publish = headers => request(port, 'POST', '/api/docket/publish', { headers, body });
+    assert.strictEqual((await publish(sessionHeaders)).status, 403);
+    assert.strictEqual((await publish(admin)).status, 409);
+    body.confirmOmitted = zoneMeta.occupied;
+    assert.strictEqual((await publish(admin)).status, 200);
+    const target = require('path').join(fixtureDir, 'docket-private', zone + '.json.gz');
+    assert.strictEqual(require('zlib').gunzipSync(fs.readFileSync(target + '.legacy.csv.gz')).toString(), legacy);
+    const firstVersion = fs.readFileSync(target);
+    assert.strictEqual((await publish(admin)).status, 409);
+    const limited = await readMeta(sessionHeaders);
+    assert.strictEqual(limited.canUpload, false);
+    assert.strictEqual(limited.rows, 1);
+    const read = () => fetch(limited.readUrl, { headers: { Authorization: 'Bearer ' + limited.ticket } });
+    const csv = await (await read()).text();
+    assert.ok(csv.includes(zoneMeta.codes[0]) && !csv.includes(zoneMeta.codes[1]));
+    assert.strictEqual((await read()).status, 403);
+    const grant = await request(port, 'POST', '/api/admin/users/update', {
+      headers: admin, body: { Username: scoped.Username, 'docket-upload-autho': 'Y' }
+    });
+    assert.strictEqual(grant.status, 200);
+    const authorized = await readMeta(sessionHeaders);
+    assert.strictEqual(authorized.canUpload, true);
+    body.scopeId = authorized.scopeId;
+    body.expected = authorized.version;
+    assert.strictEqual((await publish(sessionHeaders)).status, 400);
+    const firstRow = exportRows[0].slice();
+    firstRow[3] = '99';
+    body.text = require('../lib/mzo_docket_upload').csv([firstRow, firstRow]);
+    assert.strictEqual((await publish(sessionHeaders)).status, 400);
+    body.text = require('../lib/mzo_docket_upload').csv([firstRow]);
+    assert.strictEqual((await publish(sessionHeaders)).status, 200);
+    assert.ok(fs.readFileSync(target + '.previous').equals(firstVersion));
+    const after = await readMeta(admin);
+    assert.strictEqual(after.rows, 2);
+    const combined = await (await fetch(after.readUrl, { headers: { Authorization: 'Bearer ' + after.ticket } })).text();
+    assert.ok(combined.includes(',99,123,') && combined.includes(zoneMeta.codes[1]));
+    delete process.env.DOCKET_DIRECT_ENABLED;
     assert.strictEqual((await decide(newId, 'revoke')).status, 409);
     const alt = async () => {
       const options = await challenge();
@@ -220,6 +274,7 @@ async function googleFlow(port, admin) {
 }
 
 async function main() {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mzo-fixture-'));
   if (fs.existsSync(USERS_FILE)) fs.unlinkSync(USERS_FILE);
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'vm', 'stock_allotment_vm.js')], {
@@ -227,6 +282,7 @@ async function main() {
       PORT: String(port),
       STOCK_ALLOTMENT_VM_SHARED_SECRET: SECRET,
       MZO_ACTIVITY_LOGS_FILE: USERS_FILE + ".ndjson",
+      MZO_ZONES_DATA_DIR: path.join(fixtureDir, 'zones'),
       MZO_PORTAL_USERS_FILE: USERS_FILE
     }),
     stdio: ['ignore', 'pipe', 'pipe']
@@ -322,7 +378,7 @@ async function main() {
       assert.strictEqual(adminUsersData.users.find((user) => user.Username === 'legacy-format').pin_status, 'unrecognized');
 
       const admin = { Cookie: 'mzo_session=' + adminPayload + '.' + adminSignature };
-      await googleFlow(appPort, admin);
+      await googleFlow(appPort, admin, fixtureDir);
       const oldPayload = Buffer.from(JSON.stringify({
         profile: { Username: 'retired-fixture', role: 'user' }, expiry: Date.now() + 60000
       })).toString('base64');
@@ -384,6 +440,7 @@ async function main() {
     console.log('login VM tests passed');
   } finally {
     child.kill();
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
     try { fs.unlinkSync(USERS_FILE + '.google-client'); } catch (_) {}
     try { fs.unlinkSync(USERS_FILE + '.google-requests'); } catch (_) {}
     try { fs.unlinkSync(USERS_FILE + ".ndjson"); } catch (_) {}

@@ -1,10 +1,19 @@
 /**
- * MZO authorization scope — client-only.
+ * MZO authorization scope — shared by report pages and scoped Docket access.
  * Admins set zone/region/division/ccc (and optional nsc-autho codes) on portal_users.
  * Reports already download cached data; this module filters in the browser so Vercel
  * serverless functions are not asked to slice large CSVs.
  */
-(function (global) {
+(function initScope(global) {
+  if (typeof module !== 'undefined' && module.exports && global === module.exports) {
+    module.exports = function forProfile(profile, zones) {
+      const context = { localStorage: { getItem: () => JSON.stringify(profile) } };
+      initScope(context);
+      context.MzoScope.loadZones(zones);
+      return context.MzoScope;
+    };
+    return;
+  }
   'use strict';
 
   const REGION_KEYS = ['_region', 'REGION', 'Region', 'region', 'REG', 'Region Name', 'regionName', 'REGION_NAME', 'REGION NAME', 'REGION_NORM'];

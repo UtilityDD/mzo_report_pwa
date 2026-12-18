@@ -465,6 +465,7 @@ function portalUserToClient(row) {
         'stock-cancel-autho': row.stock_cancel_autho || '',
         'defective-upload-autho': row.defective_upload_autho || '',
         'disconnection-sync-autho': row.disconnection_sync_autho || '',
+        'docket-upload-autho': row.docket_upload_autho || '',
         'pending-mc-sync-autho': row.pending_mc_sync_autho || '',
         'load-ext-sync-autho': row.load_ext_sync_autho || '',
         'si-autho': row.si_autho || '',
@@ -505,6 +506,7 @@ function clientUserToPortal(user) {
         defective_upload_autho: String(
             user['defective-upload-autho'] != null ? user['defective-upload-autho'] : (user.defective_upload_autho || '')
         ).trim(),
+        ...(loginVmEnabled_() ? { docket_upload_autho: user['docket-upload-autho'] || '' } : {}),
         disconnection_sync_autho: String(
             user['disconnection-sync-autho'] != null ? user['disconnection-sync-autho'] : (user.disconnection_sync_autho || '')
         ).trim(),
@@ -1532,6 +1534,77 @@ function allowUserAdministration(req, res, users) {
     res.status(403).json({ status: 'error', message: 'Admin access required.' });
     return false;
 }
+
+// Docket exports are read directly from the VM with a single-use, office-limited ticket.
+async function docketRequest(req, res) {
+    res.set('Cache-Control', 'private, no-store');
+    const publish = req.method === 'POST';
+    const production = process.env.VERCEL_ENV === 'production' && req.hostname === 'mzo-reports.vercel.app';
+    const enabled = process.env.DOCKET_DIRECT_ENABLED ?? (production && loginVmEnabled_() ? '1' : '0');
+    if (enabled !== '1') {
+        return res.status(publish ? 403 : 200).json({ enabled: false, direct: false, canUpload: false });
+    }
+    try {
+        if (!loginVmEnabled_()) throw Error();
+        const users = await fetchPortalUsersFromVm();
+        const user = users.find(u => u.Username === req.user?.Username);
+        if (!user) return res.sendStatus(403);
+        const config = require('./config/zones.json');
+        const zoneCode = String(user.zone_code || '').trim().toLowerCase();
+        const zone = user.zone_id || (zoneCode ? Object.keys(config.zones).find(id =>
+            [id, config.zones[id].shortName, config.zones[id].name].some(v => v?.toLowerCase() === zoneCode)
+        ) : config.defaultZone);
+        if (!Object.hasOwn(config.zones, zone)) return res.sendStatus(403);
+        const scope = require('./mzo_scope')({ ...user, zone_id: zone }, config).getScope();
+        const admin = isPortalAdmin_(user);
+        const codes = [];
+        const matches = (value, names) => !value || names.some(n => String(n).toLowerCase() === value.trim().toLowerCase());
+        for (const [region, r] of Object.entries(config.zones[zone].regions)) {
+            if (!admin && !matches(user.region_code, [region, ...(r.aliases || [])])) continue;
+            for (const [division, d] of Object.entries(r.divisions)) {
+                if (!admin && !matches(user.division_code, [division])) continue;
+                for (const c of d.cccs) {
+                    if (!admin && !matches(user.ccc_code, [c.name, ...c.codes])) continue;
+                    for (const code of c.codes) {
+                        if (scope.unscoped || scope.codes.has(code) || scope.prefixes.some(prefix => code.startsWith(prefix))) codes.push(code);
+                    }
+                }
+            }
+        }
+        if (!codes.length || (!admin && scope.unscoped && !zoneCode)) return res.sendStatus(403);
+        const full = scope.unscoped && (admin || !(user.region_code || user.division_code || user.ccc_code));
+        if (scope.unscoped && !full) return res.sendStatus(403);
+        const canUpload = admin || /^y$/i.test(user['docket-upload-autho']);
+        if (publish && !canUpload) return res.sendStatus(403);
+        const payload = { zone, codes, full, action: publish ? 'publish' : 'meta', download: !publish && req.query.download === '1' };
+        const scopeId = crypto.createHash('sha256').update(JSON.stringify([user.Username, zone, codes, full])).digest('hex');
+        if (publish) {
+            if (req.body.scopeId !== scopeId) return res.status(409).json({ message: 'Office access changed. Reload before publishing.' });
+            const { text, reportDate, expected } = req.body;
+            try { require('./lib/mzo_docket_upload').validate(text, reportDate, codes); }
+            catch (error) { return res.status(400).json({ message: error.message }); }
+            Object.assign(payload, { text, reportDate, expected, confirmOmitted: req.body.confirmOmitted });
+        }
+        const response = await fetch(loginVmBaseUrl_() + '/api/zones-vm/docket', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': loginVmSecret_() },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (response.status === 409) return res.status(409).json({ message: result.message });
+        if (!response.ok || result.status !== 'success') throw Error();
+        if (!canUpload) delete result.occupied;
+        const owner = JSON.stringify([user.Username, user.role, user.zone_id, user.zone_code,
+            user.region_code, user.division_code, user.ccc_code, user['nsc-autho']]);
+        return res.json({ ...result, owner: result.ticket ? owner : undefined,
+            scopeId, canUpload, full, codes: canUpload ? codes : undefined,
+            readUrl: result.ticket ? loginVmBaseUrl_() + '/api/zones-vm/docket/read' : undefined });
+    } catch {
+        return res.status(503).json({ message: 'Docket service unavailable. Refresh before trying again.' });
+    }
+}
+app.get('/api/docket/meta', docketRequest);
+app.post('/api/docket/publish', docketRequest);
 
 // 1. GET all users
 app.get('/api/admin/users', requireAdmin, async (req, res) => {
@@ -2711,6 +2784,7 @@ function flagAuthoYes_(raw) {
 
 function canAccessStockAllotment_(user) {
     if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
     if (flagAuthoYes_(user['stock-allot-autho'] != null ? user['stock-allot-autho'] : user.stock_allot_autho)) {
         return true;
     }

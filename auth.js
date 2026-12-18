@@ -17,25 +17,43 @@
         document.head.appendChild(noticeScript);
     }
 
-    // Verify authentication state (essential for offline routing and online validity check)
+    function useSavedSession() {
+        try {
+            const profile = JSON.parse(localStorage.getItem('mzo_user_profile'));
+            if (localStorage.getItem('mzo_authenticated') === 'true' && profile?.Username) {
+                document.documentElement.style.display = '';
+                return true;
+            }
+        } catch (_) {}
+        if (window.MzoErrors?.redirectToLogin) window.MzoErrors.redirectToLogin();
+        else window.location.href = '/login.html';
+        return false;
+    }
+
+    function sessionUnavailable() {
+        if (window.MzoErrors?.showSessionUnavailable) window.MzoErrors.showSessionUnavailable();
+        else window.location.href = '/login.html';
+        return false;
+    }
+
     if (navigator.onLine) {
         // Online: verify the session cookie with the server first
-        fetch('/api/session-check', { 
+        window.mzoSessionReady = fetch('/api/session-check', {
             headers: { 'Accept': 'application/json' },
-            credentials: 'same-origin'
+            credentials: 'same-origin',
+            cache: 'no-store'
         })
             .then(res => {
                 if (res.ok) {
-                    // Session is valid! Ensure flags are set
-                    localStorage.setItem('mzo_authenticated', 'true');
-                    // mzo_presets_hub.js hides <html> until this check passes; restore it.
-                    try { document.documentElement.style.display = ''; } catch (e) {}
-                    res.json().then(data => {
-                        if (data.profile) {
-                            localStorage.setItem('mzo_user_profile', JSON.stringify(data.profile));
-                        }
+                    return res.json().then(data => {
+                        if (data.status !== 'success' || !data.profile?.Username) return sessionUnavailable();
+                        localStorage.setItem('mzo_user_profile', JSON.stringify(data.profile));
+                        localStorage.setItem('mzo_authenticated', 'true');
+                        document.documentElement.style.display = '';
+                        return true;
                     });
                 } else {
+                    if (res.status !== 401 && res.status !== 403) return sessionUnavailable();
                     // Session is invalid on the server.
                     localStorage.removeItem('mzo_authenticated');
                     localStorage.removeItem('mzo_user_profile');
@@ -45,28 +63,12 @@
                         var expiredNext = window.location.pathname + window.location.search + window.location.hash;
                         window.location.href = '/login.html?next=' + encodeURIComponent(expiredNext);
                     }
+                    return false;
                 }
-            })
-            .catch(() => {
-                // Network error, fallback to offline check
-                if (localStorage.getItem('mzo_authenticated') !== 'true') {
-                    if (window.MzoErrors && typeof window.MzoErrors.redirectToLogin === 'function') {
-                        window.MzoErrors.redirectToLogin();
-                    } else {
-                        window.location.href = '/login.html';
-                    }
-                }
-            });
+            }, useSavedSession)
+            .catch(sessionUnavailable);
     } else {
-        // Offline: rely strictly on localStorage flags
-        if (localStorage.getItem('mzo_authenticated') !== 'true') {
-            if (window.MzoErrors && typeof window.MzoErrors.redirectToLogin === 'function') {
-                window.MzoErrors.redirectToLogin();
-            } else {
-                var offlineNext = window.location.pathname + window.location.search + window.location.hash;
-                window.location.href = '/login.html?next=' + encodeURIComponent(offlineNext);
-            }
-        }
+        window.mzoSessionReady = Promise.resolve(useSavedSession());
     }
 
     // Custom clean confirmation modal

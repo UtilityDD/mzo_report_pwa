@@ -119,6 +119,7 @@
         const host = String(location.hostname || '').toLowerCase();
         if (host === 'localhost' || host === '127.0.0.1') return true;
         const profile = getPortalProfile();
+        if (String(profile.role || '').trim().toLowerCase() === 'admin') return true;
         const flag = String(profile['stock-allot-autho'] || profile.stock_allot_autho || '').trim().toLowerCase();
         if (['y', 'yes', '1', 'true', 'allot', 'upload'].includes(flag)) return true;
         const username = String(profile.Username || profile.username || '').trim().toLowerCase();

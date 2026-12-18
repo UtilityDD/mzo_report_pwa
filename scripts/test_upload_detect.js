@@ -40,6 +40,7 @@ function test(name, fn) {
 // 1-3. The three fixtures are recognised, readable, and do not match another report.
 [
   ['nsc_sample.csv', 'nsc'],
+  ['docket_sample.csv', 'docket'],
   ['stock_sample.csv', 'stock'],
   ['defective_sample.csv', 'defective']
 ].forEach(([file, key]) => {

@@ -10,6 +10,7 @@ const followupsVm = require('./followups_vm');
 const liveSheetsVm = require('./live_sheets_vm');
 const logsVm = require('./activity_logs_vm');
 const nscSnapshotsVm = require('./nsc_snapshots_vm');
+const docketVm = require('./docket_vm');
 const disconVm = require('./disconnection_vm');
 
 const PORT = Number(process.env.PORT || 3817);
@@ -278,6 +279,7 @@ async function replaceStockSnapshot(payload) {
 }
 
 async function handleApi(req, res) {
+  if (req.url.split('?')[0] === '/api/zones-vm/docket/read') return docketVm.read(req, res);
   if (!authorized(req)) return jsonResponse(res, 401, { status: 'error', error: 'Unauthorized VM bridge.' });
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname.startsWith('/api/login-vm/')) {
@@ -289,11 +291,15 @@ async function handleApi(req, res) {
   if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots') || url.pathname.startsWith('/api/zones-vm/trends')) {
     return nscSnapshotsVm.handle(req, res, url);
   }
+  if (url.pathname === '/api/zones-vm/docket') return docketVm.handle(req, res, jsonResponse);
   if (url.pathname.startsWith('/api/zones-vm/')) {
     if (req.method === 'POST' && url.pathname === '/api/zones-vm/ingest') {
       const ds = String(url.searchParams.get('dataset') || '').trim().toLowerCase();
       const rd = String(url.searchParams.get('reportDate') || '').trim();
       const z = String(url.searchParams.get('defaultZoneId') || 'malda').trim().toLowerCase();
+      if (ds === 'docket' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(z) && docketVm.active(z)) {
+        return jsonResponse(res, 200, { status: 'success', dataset: ds, skipped: 'vm_native_active' });
+      }
       // Once a VM-native Disconnection Base Drive exists, never let legacy Google Sheet sync clobber it
       if (ds === 'disconnection' && url.searchParams.get('forceVm') !== '1') {
         const st = disconVm.loadState(z);
@@ -303,6 +309,7 @@ async function handleApi(req, res) {
       }
       res.on('finish', () => {
         if (res.statusCode === 200 && nscSnapshotsVm.VALID_DATASETS.has(ds)) {
+          if (ds === 'docket' && (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(z) || docketVm.active(z))) return;
           try { nscSnapshotsVm.recordSnapshotFromGz(z, ds, rd); } catch (_) {}
         }
       });

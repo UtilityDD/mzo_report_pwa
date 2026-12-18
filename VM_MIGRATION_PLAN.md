@@ -69,6 +69,10 @@
 - [ ] Migrate remaining Supabase tables (`portal_users`, `activity_logs`, `mzo_power_substations`, `mzo_power_corrections`, `important_unbilled_months`) fully to PocketBase.
 
 ### Phase 2 — Unified Per-Zone Gzipped Snapshots & Scoped Merge Engine
+
+- [x] Local Docket upload integration and isolated Google office checks. Direct mode defaults off outside the production VM-login portal.
+- [x] 2026-12-18 Docket VM modules installed and live preflight verified. Private rollback archive and daily backup restored in isolation with 104 calls, 32 offices and no unmapped codes. VM login count remained 158. The first full replacement still requires an authoritative export.
+- [ ] Verify VM module layout, protected backups, installed PWA recovery and restricted live read access. Confirm Docket replacement coverage and reconcile timer exclusions before completing cutover.
 - [x] Build streaming Scoped Merge Engine (`vm/zone_snapshot_engine.js`, tested by `scripts/test_zone_snapshot_engine.js`) mounted in `vm/stock_allotment_vm.js` (`/api/zones-vm/ingest`, `/api/zones-vm/preview`, `/api/zones-vm/manifest`) to map rows via `config/zones.json`, auto-detect scope (multi-zone / zone / division / CCC), and write atomic `/opt/mzo/data/zones/<zone_id>/<dataset>.csv.gz` + `manifest.json` without `.rows.json` duplication.
 - [x] Deploy updated `vm/` (`zone_snapshot_engine.js`, `followups_vm.js`, `live_sheets_vm.js`, `activity_logs_vm.js`, `stock_allotment_vm.js`) + `/etc/caddy/sites.d/stock-allotment-vm.caddy` (`/api/zones-vm/*`, `/api/followups-vm/*`, `/api/live-sheets-vm/*`, `/api/logs-vm/*`, `/data-zones/*` static `.csv.gz` with `ETag`, `Cache-Control`, CORS) on Oracle VM `130.210.43.11` and seed 12/12 datasets (including `cmo`) into `/opt/mzo/data/zones/malda/*.csv.gz`. *(Retire old uncompressed `.rows.json` snapshots in Phase 4 after 14-day dual-run.)*
 - [x] Wire upload endpoints (`/api/unbilled/publish`, `/api/stock/publish`, `/api/pending-mc/publish-vm`, `/api/cmo/upload`) to `/api/zones-vm/ingest` + deploy 15-min `mzo-zones-sync.timer` on `130.210.43.11` (`--exclude pending_mc,cmo` so direct VM uploads are never overwritten).

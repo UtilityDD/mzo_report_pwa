@@ -414,6 +414,7 @@
     }
 
     function watchSession() {
+        if (window.mzoSessionReady) return;
         if (isQuietPage() || !window.navigator || window.navigator.onLine === false) return;
         var authed = false;
         try { authed = localStorage.getItem('mzo_authenticated') === 'true'; } catch (e) {}
@@ -442,6 +443,12 @@
         safeNext: safeNext,
         redirectToLogin: redirectToLogin,
         showSessionExpired: showSessionExpired,
+        showSessionUnavailable: function () {
+            paintScreen('Could not check your sign-in', [
+                { label: 'Try again', primary: true, onClick: function () { hostWindow().location.reload(); } },
+                { label: 'Sign in', onClick: redirectToLogin }
+            ]);
+        },
         showNoAccess: showNoAccess,
         showErrorCard: showErrorCard,
         showErrorBar: showErrorBar,

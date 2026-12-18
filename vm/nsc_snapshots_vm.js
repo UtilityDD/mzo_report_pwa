@@ -100,6 +100,10 @@ function buildZoneLookup(zoneId) {
 
   for (const [regName, regObj] of Object.entries(z.regions)) {
     regionCanonical[regName.toLowerCase()] = regName;
+    if (regObj.prefix) {
+      const code = String(regObj.prefix).padEnd(7, '0');
+      byCode[code] = { code, region: regName, division: '', name: '' };
+    }
     if (Array.isArray(regObj.aliases)) {
       for (const a of regObj.aliases) regionCanonical[String(a).toLowerCase()] = regName;
     }
@@ -426,13 +430,11 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
     const iCcc = idx(['CCC_CODE']);
     const iSupp = idx(['CCC_NAME', 'SUPP_OFF']);
     const iCrn = idx(['DOC_CRN_DT']);
-    let maxMs = 0;
-    for (let i = 1; i < rows.length; i++) {
-      const c = rows[i];
-      const d = iCrn >= 0 ? parseFlexibleDate(c[iCrn]) : null;
-      if (d && d.getTime() > maxMs) { maxMs = d.getTime(); detectedDate = toIsoDate(d); }
-    }
-    const refMs = maxMs || Date.now();
+    // Compare local wall times at the actual IST upload time or end of a past reporting day.
+    const nowIst = new Date(Date.now() + 19800000);
+    const dateKey = explicitReportDate || nowIst.toISOString().slice(0, 10);
+    const refMs = Math.min(Date.parse(dateKey + 'T23:59:59Z'), nowIst.getTime());
+    detectedDate = dateKey;
     for (let i = 1; i < rows.length; i++) {
       const c = rows[i];
       const mapped = mapOfficeRow({
@@ -441,7 +443,8 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
       }, lookup);
       if (!mapped) continue;
       const d = iCrn >= 0 ? parseFlexibleDate(c[iCrn]) : null;
-      const aged = d && ((refMs - d.getTime()) / 3600000) > 24 ? 1 : 0;
+      const created = d && Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+      const aged = d && (refMs - created) > 86400000 ? 1 : 0;
       total++; over30 += aged;
       const k = mapped.code || mapped.name;
       if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
@@ -574,6 +577,7 @@ async function handle(req, res, url) {
 
 module.exports = {
   VALID_DATASETS,
+  parseCsvRows,
   readZoneTrend,
   recordSnapshot,
   recordSnapshotFromGz,

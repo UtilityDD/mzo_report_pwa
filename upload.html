@@ -52,7 +52,10 @@
     .perm-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-size: 0.92rem; }
     .perm-list li > span:first-child { flex: 1; min-width: 0; }
     .perm-list .pill { flex-shrink: 0; }
-    #docketAccess { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 12px; }
+    #docketAccess { display:flex; align-items:center; gap:10px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding:0 0 12px; margin-bottom:12px; }
+    #docketAccess > div { flex:1 1 135px; }
+    #docketAccess .btn { min-height:44px; padding:0 12px; font-size:.88rem; }
+    #docketAccess [hidden], #permList[hidden] { display:none; }
     .perm-name { font-weight: 600; }
     .pill { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
     .pill.ok { background: var(--ok-bg); color: var(--ok); }
@@ -129,9 +132,11 @@
     <section class="card" aria-labelledby="permTitle">
       <h2 id="permTitle">Report upload access</h2>
       <div id="docketAccess">
-        <strong class="perm-name">Docket Calls</strong>
-        <p class="muted">Uploads are not enabled yet, including for admins.</p>
-        <a class="btn" href="/docket.html" style="min-height:44px">View Docket report</a>
+        <div><strong class="perm-name">Docket Calls</strong>
+          <div class="muted" id="docketStatus" role="status">Checking access…</div>
+        </div>
+        <a class="btn primary" id="openDocket" href="/docket.html#docketUpload" hidden>Open uploader →</a>
+        <button type="button" id="retryDocket" hidden>Retry</button>
       </div>
       <ul class="perm-list" id="permList"><li class="muted">Checking your access…</li></ul>
     </section>
@@ -189,7 +194,7 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
   <script src="/mzo_scope.js?v=3"></script>
-  <script src="/lib/mzo_upload_detect.js?v=4"></script>
+  <script src="/lib/mzo_upload_detect.js?v=5"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
     (function () {
@@ -253,16 +258,33 @@
         return parts.join(' · ');
       }
 
+      function showDocketAccess(result) {
+        const data = result.data;
+        const allowed = !!data?.canUpload;
+        $('openDocket').hidden = !allowed;
+        $('retryDocket').hidden = !result.error;
+        $('docketStatus').textContent = result.error ? 'Could not check Docket access.'
+          : allowed ? 'Choose a CSV or TSV and review it before publishing.'
+          : data?.enabled === false ? 'Docket uploads are turned off for everyone, including admins.'
+          : 'Ask an admin for Docket upload permission.';
+      }
+      $('retryDocket').onclick = () => loadAccess();
       async function loadAccess() {
+        $('retryDocket').hidden = true;
+        $('openDocket').hidden = true;
+        $('docketStatus').textContent = 'Checking access…';
         const results = await Promise.all(D.SOURCES.map(async (src) => {
+          let result;
           try {
-            const res = await fetch(src.metaUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            const res = await fetch(src.metaUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
             if (res.status === 401) return { src, auth: false };
-            if (!res.ok) return { src, error: true };
-            return { src, data: await res.json() };
+            result = res.ok ? { src, data: await res.json() }
+              : res.status === 403 ? { src, data: { canUpload: false } } : { src, error: true };
           } catch (e) {
-            return { src, error: true };
+            result = { src, error: true };
           }
+          if (src.key === 'docket') showDocketAccess(result);
+          return result;
         }));
         if (results.some((r) => r.auth === false)) {
           location.href = '/login.html?next=' + encodeURIComponent(location.pathname);
@@ -273,9 +295,11 @@
         let any = false;
         results.forEach((r) => {
           const can = !!(r.data && r.data.canUpload);
-          perms[r.src.key] = { canUpload: can, last: r.data ? lastSummary(r.data) : '' };
+          perms[r.src.key] = { canUpload: can, error: r.error, disabled: !can && r.data?.enabled === false,
+            last: r.data ? lastSummary(r.data) : '' };
           if (!can) return;
           any = true;
+          if (r.src.key === 'docket') return;
           const li = document.createElement('li');
           const last = perms[r.src.key].last;
           const openBtn = r.src.directLink && r.src.page
@@ -285,12 +309,13 @@
             (last ? '<br><span class="muted">' + esc(last) + '</span>' : '') + '</span>' + openBtn;
           list.appendChild(li);
         });
-        if (!any) {
+        if (!any && !results.some(r => r.error)) {
           const li = document.createElement('li');
           li.className = 'muted';
-          li.textContent = 'You are not authorized to upload any reports yet. Ask an admin to grant upload permission in User Management.';
+          li.textContent = 'No report uploads are currently available to this account.';
           list.appendChild(li);
         }
+        list.hidden = !list.children.length;
         accessLoaded = true;
         $('addCard').hidden = !any;
         $('unbilledHelperCard').hidden = !(perms.unbilled && perms.unbilled.canUpload);
@@ -417,6 +442,8 @@
         if (it.status === 'blocked') return { pill: 'warn', text: 'Needs a fix' };
         if (!accessLoaded) return { pill: 'ok', text: 'Recognised' };
         const p = perms[it.det.source];
+        if (p?.error) return { pill: 'warn', text: 'Access check failed' };
+        if (p?.disabled) return { pill: 'warn', text: 'Uploads off' };
         if (!p || !p.canUpload) return { pill: 'no', text: 'Not allowed' };
         if (it.seen) return { pill: 'warn', text: 'Sent before' };
         return { pill: 'ok', text: 'Ready' };
@@ -446,6 +473,8 @@
           let reason = '';
           if (det.reason) reason = '<p class="reason ' + (it.status === 'blocked' ? 'warn' : 'bad') + '">' + esc(det.reason) + '</p>';
           else if (src && !accessLoaded) reason = '<p class="reason warn">Go online to upload this file.</p>';
+          else if (src && perms[src.key]?.error) reason = '<p class="reason warn">Could not check access. Try again.</p>';
+          else if (src && perms[src.key]?.disabled) reason = '<p class="reason warn">Uploads are turned off for this report.</p>';
           else if (src && !can) reason = '<p class="reason bad">Your account cannot upload ' + esc(src.shortLabel) + '.</p>';
           if (it.warn) reason += '<p class="reason warn">' + esc(it.warn) + '</p>';
           const needsDate = ready && src && src.key !== 'defective' && src.key !== 'cmo' && src.key !== 'unbilled' && src.key !== 'unbilled_detail';
@@ -934,6 +963,7 @@
         setFolderUi();
         render();
         if (navigator.onLine === false) {
+          $('docketStatus').textContent = 'Connect to check Docket upload access.';
           $('permList').innerHTML = '<li class="muted">Connect to the internet to check which reports you can upload.</li>';
           $('addCard').hidden = false;
           return;

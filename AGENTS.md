@@ -8,6 +8,8 @@ disagree, **DEVELOPER.md wins for detail; this file wins for process.**
 
 ## Production Google access
 
+On pages using auth.js, await window.mzoSessionReady before loading office data. Stop if it resolves false. A temporary service error offers retry and preserves the saved profile.
+
 Login uses login.html, server.js, lib/google_login.js and vm/portal_login_vm.js. Review links in Admin > Users after verifying the account owner. Treat requested offices as unverified. Select the approved office independently for a new account. Check account ownership before replacing a link. Preserve existing PIN access by default. Never copy or promote pilot records into production. Test with node scripts/test_login_vm.js against its isolated fixture VM. See DEVELOPER.md for the VM switch and rollback.
 
 ## 1. What this is
@@ -90,6 +92,10 @@ Login-gated PWA for Malda Zone (WBSEDCL) operational reports.
 
 ### 4c. Add or change an upload
 
+Keep Docket Calls visible in Upload Center even when disabled. Show the uploader link only when the metadata API grants upload access.
+
+Docket Calls uses the Docket page for validation and publication. Production with VM login enables direct uploads. DOCKET_DIRECT_ENABLED=0 disables them. A publication replaces all open calls within the approved scope. Require confirmation for omitted occupied offices and use the isolated fixture VM in scripts/test_login_vm.js for write checks.
+
 Uploads are the most fragile area. How it works now:
 
 - **Upload Center** (`upload.html`, home bar cloud button): the user adds CSV / Excel
@@ -141,6 +147,9 @@ Rules for any upload change:
   Keep the Apps Script URL and shared secret in server environment variables.
 
 ### 4d. Add an admin setting or tab
+
+- Admins inherit all enabled uploads, sync and stock actions. Check the verified
+  role on the server. Keep individual grants separate for standard users.
 
 - Admin user flags live on the portal user row. After an admin changes a flag,
   the user must sign in again (profile is cached in localStorage).

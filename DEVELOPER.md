@@ -69,6 +69,8 @@ To expose Pending NSC's optional **Disha synced data folder** source locally, se
 
 ## Auth and office scope
 
+Pages using `auth.js` share `window.mzoSessionReady`. Wait for true before reading the current profile or displaying scoped rows. A successful session check saves the profile before setting the sign-in flag. A 401 or 403 clears both. Temporary HTTP errors and unreadable responses stop loading and offer retry. Offline or rejected network requests can use an existing sign-in flag with a saved profile containing Username. The session watcher in `mzo_errors.js` skips its duplicate check when this promise exists.
+
 **Server:** `requireAuth` in `server.js`. Session cookie `mzo_session` (HMAC, 24h). The login form still posts to Vercel `/api/login`. When `LOGIN_USE_VM=1` and the VM URL/secret are set, Vercel loads portal users from the Oracle VM (`/api/login-vm/users`, same shared-secret bridge as Stock). VM mode is strict: an empty or unreachable VM returns 503 and never falls back to Supabase or a local user file. Admin user create/update/delete and legacy PIN hash upgrades write to the VM only in this mode. Missing settings also fail closed. Confirm existing users with a count-only audit. The copy:login-vm command forces replacement and requires a verified backup and reconciliation. In VM login mode, activity reads and writes use the VM only. User administration rechecks the signed-in administrator against the current VM list. A confirmed missing account fails session refresh. Previously signed sessions can retain their signed profile during a temporary store outage. The VM file is `/opt/mzo/data/portal_users.json` and must stay off git.
 
 `JWT_SECRET` is set on the Smart Lineman Vercel project for the **production** target. Its value was not readable from this workspace, and preview deployments do not get that variable. `server.js` still falls back to the built-in secret when `JWT_SECRET` is missing, and it logs a warning in that case. Do not delete the fallback until preview has the same variable and a login on that preview has been checked. The warning does not print the secret.
@@ -103,6 +105,17 @@ Office codes match `/66[123]\d{4}/` (e.g. `6611108`, `C36611108`). If a dataset�
 ---
 
 ## DataHub
+
+### Direct Docket exports
+
+The verified production portal with VM login enables direct uploads by default. DOCKET_DIRECT_ENABLED=0 overrides this. Other environments default off. The VM compares the first export against the current compressed snapshot and later exports against the private version. Confirm the exact omitted occupied offices before publication. The private directory retains the legacy CSV and the previous direct version. The mzo-docket-backup timer rotates seven daily archives, including trends. Before the first export, leave scheduled sync running. Once direct data exists, VM ingest skips Docket automatically.
+
+Upload Center always lists Docket Calls. The metadata response uses enabled=false when the service is off. Only canUpload=true shows the direct link to /docket.html#docketUpload. The page checks access again before opening the form. File handoff continues to use ?handoff=1.
+
+Deploy vm/docket_vm.js, vm/stock_allotment_vm.js, vm/portal_login_vm.js and vm/nsc_snapshots_vm.js together. The VM also requires ../lib/mzo_docket_upload.js and ../config/zones.json relative to its module directory. Verify the dedicated service can write the private docket-private directory beside the zones directory and the existing trends directory. Include both in private backups. Confirm the bridge origin serves OPTIONS and GET for /api/zones-vm/docket/read. Leave DOCKET_DIRECT_ENABLED unset until those checks pass and LOGIN_USE_VM=1 is configured.
+
+Set DOCKET_DIRECT_ENABLED=1 at the portal to allow admins and users with docket-upload-autho=Y to preview and publish. The Upload Center hands off to docket.html. The first export must cover the zone. Verify file coverage before publication because omitted offices within the replacement scope lose their previous open calls. The VM checks the expected version and retains other offices. Confirm direct read and snapshot counts, then exclude docket from the Sheet timer. DataHub receives a short-lived single-use ticket from /api/docket/meta and reads the scoped CSV from the VM. The legacy source remains in use before the first export. Disabling the switch returns reads to that source, which may be stale. Reconcile versions and restore the timer before rollback. Never use live uploads for QA.
+
 
 **Do not send report data through Vercel.** Register the **Google published CSV** (or other origin URL) in `DATASETS`. The browser fetches it; IndexedDB holds the body. Login/session/admin and tiny `/api/.../meta` JSON are the only Vercel APIs involved in data loading. Do not add `/api/.../dataset` proxies that GET a sheet and return CSV. `originHeavy` dumps (NSC, Withheld, Stock) still have a dataset URL as a last-resort fallback — homepage Sync uses `skipVercelBody` and prefers origin `csvUrl` from meta so dump bytes do not transit Vercel.
 
@@ -269,6 +282,10 @@ Short screens, one or two actions, no explanation. Titles: **Page not found**, *
 ---
 
 ## Upload Center
+
+The portal admin role includes all enabled uploads, sync and stock actions
+without per-user grants. Keep service switches and zone validation in place.
+When Docket is disabled, changing an account permission cannot activate it.
 
 `upload.html` (home bar cloud button, shown to admins and users with an NSC, Stock, or Defective upload flag) takes CSV / Excel files or a connected folder (desktop Chrome / Edge, via `showDirectoryPicker`; other desktop browsers pick a folder each time). `lib/mzo_upload_detect.js` finds the header row, identifies the report, and checks that the report's uploader can read the file (same sheet choice and header on row 1 by default; Defective is converted to CSV from its header row). CMO Grievances is admin-only and accepts its original workbook with the CMO header row anywhere in the first 25 rows. The Upload Center never publishes: `mzo_upload_handoff.js` stores the file in IndexedDB and opens the uploader with `?handoff=1`; the uploader fills its own input and the user taps its own Upload / Publish button. Handoffs expire after 30 minutes. Steps to add a report are in [AGENTS.md](AGENTS.md) §4c. Tests: `node scripts/test_upload_detect.js` (part of `npm test`).
 
