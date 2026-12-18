@@ -5310,6 +5310,7 @@ app.get('/api/defective/meta', async (req, res) => {
         status: 'success',
         canUpload,
         canSync,
+        vmConfigured: stockAllotmentVmConfigured_(),
         isAdmin: isPortalAdmin_(user),
         sheetScriptUrl: canUpload && DEFECTIVE_SHEET_SCRIPT_URL ? DEFECTIVE_SHEET_SCRIPT_URL : '',
         spreadsheetId: DEFECTIVE_SPREADSHEET_ID,
@@ -5362,6 +5363,92 @@ app.post('/api/defective/sync', async (req, res) => {
             status: 'error',
             message: `Sync failed: ${err.message}`
         });
+    }
+});
+
+app.post('/api/defective/publish-vm', async (req, res) => {
+    try {
+        if (!req.user) {
+            return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        }
+        const uploadUser = await resolveDefectiveUser_(req);
+        if (!canUploadDefective_(uploadUser)) {
+            return res.status(403).json({
+                status: 'error',
+                message: 'Not authorized to publish defective meter data.'
+            });
+        }
+        if (!stockAllotmentVmConfigured_()) {
+            return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+        }
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const dataset = String(body.dataset || 'defective').trim().toLowerCase();
+        if (dataset !== 'defective' && dataset !== 'defective_details') {
+            return res.status(400).json({ status: 'error', message: 'Invalid dataset (expected defective or defective_details).' });
+        }
+
+        let csvText = '';
+        if (body.csvGzipBase64 && typeof body.csvGzipBase64 === 'string') {
+            const gzBuf = Buffer.from(body.csvGzipBase64, 'base64');
+            csvText = zlib.gunzipSync(gzBuf).toString('utf8');
+        } else if (typeof body.csvText === 'string') {
+            csvText = body.csvText;
+        }
+        if (!csvText || !csvText.trim()) {
+            return res.status(400).json({ status: 'error', message: 'CSV payload is empty.' });
+        }
+
+        const reportDate = String(body.reportDate || '').trim();
+        const zoneId = userZoneId_(uploadUser);
+        const qs = new URLSearchParams({
+            dataset,
+            replaceScope: 'zone',
+            defaultZoneId: zoneId
+        });
+        if (reportDate) qs.set('reportDate', reportDate);
+
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: csvText
+        });
+        const vmData = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || vmData.status !== 'success') {
+            return res.status(502).json({
+                status: 'error',
+                message: vmData.error || ('VM ingest failed (HTTP ' + vmRes.status + ')')
+            });
+        }
+
+        const zInfo = (vmData.zones && (vmData.zones[zoneId] || Object.values(vmData.zones)[0])) || {};
+        console.log(
+            `[Defective publish-vm] ${uploadUser.Username || 'user'} published ${dataset} (${zInfo.rowsTotal || 0} rows, ver=${zInfo.version || ''})`
+        );
+        if (dataset === 'defective') {
+            try {
+                await logAdminAction(req, 'publish_defective_vm', {
+                    target: `zones/${zoneId}/defective`,
+                    details: `Published Defective Meter to VM: ${zInfo.rowsTotal || 0} summary rows (source: ${Number(body.sourceRows) || 0} rows, reportDate: ${reportDate || 'n/a'})`
+                });
+            } catch (_) {}
+        }
+
+        return res.json({
+            status: 'success',
+            dataset,
+            version: zInfo.version || '',
+            rowsTotal: zInfo.rowsTotal || 0,
+            unmappedRows: vmData.unmappedRows || 0,
+            reportDate: vmData.reportDate || reportDate,
+            updatedAt: vmData.updatedAt || new Date().toISOString()
+        });
+    } catch (e) {
+        console.error('[Defective publish-vm] Error:', e.message);
+        return res.status(500).json({ status: 'error', message: e.message });
     }
 });
 

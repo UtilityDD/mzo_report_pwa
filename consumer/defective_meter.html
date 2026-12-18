@@ -626,9 +626,6 @@
                 <div>
 <div class="d-flex align-items-center gap-2 flex-wrap">
   <h1 class="title">Defective Meter Dashboard</h1>
-  <button type="button" id="defectiveCloudSyncBtn" class="btn btn-sm btn-success fw-bold px-2 py-0 ms-2 rounded shadow-sm" style="display: none; font-size: 11px; letter-spacing: 0.5px; height: 22px; line-height: 20px; background: #059669; border-color: #047857; color: white;" title="Sync data directly from source Google Sheet to Cloud Cache">
-    <i class="fas fa-cloud-arrow-down me-1"></i> Sync Sheet
-  </button>
   <button type="button" id="defective-upload-toggle" class="btn btn-sm header-upload-btn px-2 py-0 ms-2 rounded shadow-sm">
     UPLOAD CSV
   </button>
@@ -737,6 +734,16 @@
                     <div class="metric-label">Smart meter</div>
                     <div id="smart-meter-count" class="metric-value">0</div>
                 </div>
+                <div class="metric-card metric-card--list" data-metric-type="warranty">
+                    <div class="metric-chip">Names</div>
+                    <div class="metric-label">Under warranty</div>
+                    <div id="warranty-meter-count" class="metric-value">0</div>
+                </div>
+                <div class="metric-card metric-card--list" data-metric-type="electromechanical">
+                    <div class="metric-chip">Names</div>
+                    <div class="metric-label">Electromechanical</div>
+                    <div id="electromech-meter-count" class="metric-value">0</div>
+                </div>
                 <div class="metric-card metric-card--list" data-metric-type="loadAbove6">
                     <div class="metric-chip">Names</div>
                     <div class="metric-label">Load &gt; 6 kW</div>
@@ -832,14 +839,14 @@
     <script src="/mzo_scope.js?v=10"></script>
     <script src="/mzo_upload_handoff.js?v=1"></script>
     <script src="/lib/sheet_mirror_client.js?v=108"></script>
-    <script src="/lib/defective_meter_pipeline.js?v=84"></script>
+    <script src="/lib/defective_meter_pipeline.js?v=85"></script>
     <script>
         // Global variables to store data and current state
         let defectiveMeterData = []; // summary rows (counts), not 281k consumers
         let detailsRows = [];
         let detailsLoaded = false;
         let detailsLoading = null;
-        let sheetMeta = { summaryCsvUrl: '', detailsCsvUrl: '', sheetScriptUrl: '', canUpload: false };
+        let sheetMeta = { summaryCsvUrl: '', detailsCsvUrl: '', sheetScriptUrl: '', canUpload: false, vmConfigured: true };
         let filteredData = [];
         let currentActiveTab = 'by-class'; // Default active tab changed to 'by-class'
         let currentSelectedYear = 'All'; // Default selected year for filtering
@@ -1551,6 +1558,10 @@ function updateDashboard() {
     industrialDefectiveCard.textContent = (P ? P.sumField(filteredData, 'industrial') : 0).toLocaleString();
     const smartMeterCard = document.getElementById('smart-meter-count');
     if (smartMeterCard) smartMeterCard.textContent = (P ? P.sumField(filteredData, 'smart') : 0).toLocaleString();
+    const warrantyCard = document.getElementById('warranty-meter-count');
+    if (warrantyCard) warrantyCard.textContent = (P ? P.sumField(filteredData, 'warranty') : 0).toLocaleString();
+    const electromechCard = document.getElementById('electromech-meter-count');
+    if (electromechCard) electromechCard.textContent = (P ? P.sumField(filteredData, 'electromech') : 0).toLocaleString();
     document.getElementById('load-above-6').textContent = (P ? P.sumField(filteredData, 'load_gt6') : 0).toLocaleString();
     document.getElementById('load-3-to-6').textContent = (P ? P.sumField(filteredData, 'load_3_6') : 0).toLocaleString();
     document.getElementById('load-1-to-3').textContent = (P ? P.sumField(filteredData, 'load_1_3') : 0).toLocaleString();
@@ -1965,6 +1976,8 @@ function renderCccWiseModalContent(metricType) {
         '3phase': '3-Phase Defective Meters (CCC-wise)',
         industrial: 'Industrial Defective Meters (CCC-wise)',
         smartmeter: 'Smart Meters (CCC-wise)',
+        warranty: 'Under-Warranty Defective Meters (CCC-wise)',
+        electromechanical: 'Electromechanical Defective Meters (CCC-wise)',
         loadAbove6: 'Load > 6KW (CCC-wise)',
         load3to6: 'Load 3-6KW (CCC-wise)',
         load1to3: 'Load 1-3KW (CCC-wise)',
@@ -2220,53 +2233,105 @@ function renderConsumerWiseModalContent(cccCode, cccName, originalMetricType) {
             return sheetMeta.sheetScriptUrl || DEFECTIVE_SHEET_DEFAULTS.sheetScriptUrl || '';
         }
 
+        async function gzipCsvToBase64(csvText) {
+            if (typeof CompressionStream === 'undefined') return null;
+            const stream = new Blob([csvText]).stream().pipeThrough(new CompressionStream('gzip'));
+            const buf = await new Response(stream).arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+                bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            return btoa(bin);
+        }
+
+        async function postDefectiveVmDataset(dataset, csvText, meta) {
+            const gz = await gzipCsvToBase64(csvText).catch(() => null);
+            const payload = {
+                dataset,
+                reportDate: (meta && meta.reportAsOn) || '',
+                originalName: (meta && meta.originalName) || '',
+                sourceRows: (meta && meta.sourceRows) || 0,
+                ...(gz ? { csvGzipBase64: gz } : { csvText })
+            };
+            const res = await fetch('/api/defective/publish-vm', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status !== 'success') {
+                throw new Error(data.message || data.error || ('VM publish failed (HTTP ' + res.status + ')'));
+            }
+            return data;
+        }
+
         async function publishDefectiveDump(file) {
             const P = window.MzoDefectivePipeline;
-            const Mirror = window.MzoSheetMirror;
-            if (!P || !Mirror) throw new Error('Upload failed to load.');
-            const scriptUrl = resolvePublishUrl();
-            if (!scriptUrl || !/macro/i.test(scriptUrl)) {
-                throw new Error('Google Sheet mirror is not configured.');
-            }
-            setUploadBar(4, 'Reading file…');
+            if (!P) throw new Error('Upload pipeline failed to load.');
+
+            setUploadBar(6, 'Reading file…');
             const text = await file.text();
-            setUploadBar(12, 'Preparing rows…');
+            setUploadBar(18, 'Aggregating summary & priority lists…');
             const built = P.buildFromCsvText(text);
-            if (!built.summary.length) throw new Error('No rows found.');
-            const totalRows = built.summary.length + built.details.length;
-            let sent = 0;
-            const onProg = function (n) {
-                sent += n;
-                const pct = 20 + Math.round((sent / Math.max(totalRows, 1)) * 75);
-                setUploadBar(pct, 'Publishing… ' + sent + ' / ' + totalRows);
-            };
-            setUploadBar(20, 'Publishing summary…');
-            await Mirror.publishTab(scriptUrl, 'summary', built.summaryHeaders, built.summary, onProg, 'summary');
-            setUploadBar(55, 'Publishing names…');
-            await Mirror.publishTab(scriptUrl, 'details', built.detailsHeaders, built.details, onProg, 'details');
-            try {
-                await Mirror.postScript(scriptUrl, {
-                    action: 'savemeta',
-                    meta: {
-                        uploadedAt: new Date().toISOString(),
-                        originalName: file.name,
-                        sourceRows: built.sourceRows,
-                        summaryRows: built.summary.length,
-                        detailsRows: built.details.length,
-                        reportAsOn: built.reportAsOn
-                    }
+            if (!built.summary.length) throw new Error('No valid defective meter rows found.');
+
+            const warrantyCount = P.sumField(built.summary, 'warranty');
+            const electromechCount = P.sumField(built.summary, 'electromech');
+            let publishedVersion = '';
+
+            if (sheetMeta.vmConfigured !== false) {
+                setUploadBar(40, 'Compressing & uploading summary to Oracle VM…');
+                const summaryCsv = P.rowsToCsv(built.summaryHeaders, built.summary);
+                const sumRes = await postDefectiveVmDataset('defective', summaryCsv, {
+                    reportAsOn: built.reportAsOn,
+                    originalName: file.name,
+                    sourceRows: built.sourceRows
                 });
-            } catch (metaErr) {
-                console.warn('defective savemeta', metaErr);
+                publishedVersion = sumRes.version || '';
+
+                setUploadBar(72, 'Compressing & uploading priority names (' + built.details.length.toLocaleString('en-IN') + ' rows) to Oracle VM…');
+                const detailsCsv = P.rowsToCsv(built.detailsHeaders, built.details);
+                await postDefectiveVmDataset('defective_details', detailsCsv, {
+                    reportAsOn: built.reportAsOn,
+                    originalName: file.name,
+                    sourceRows: built.sourceRows
+                });
+            } else {
+                const Mirror = window.MzoSheetMirror;
+                const scriptUrl = resolvePublishUrl();
+                if (!Mirror || !scriptUrl || !/macro/i.test(scriptUrl)) {
+                    throw new Error('Neither Oracle VM nor Google Sheet mirror is configured.');
+                }
+                const totalRows = built.summary.length + built.details.length;
+                let sent = 0;
+                const onProg = function (n) {
+                    sent += n;
+                    const pct = 20 + Math.round((sent / Math.max(totalRows, 1)) * 75);
+                    setUploadBar(pct, 'Publishing… ' + sent + ' / ' + totalRows);
+                };
+                setUploadBar(20, 'Publishing summary…');
+                await Mirror.publishTab(scriptUrl, 'summary', built.summaryHeaders, built.summary, onProg, 'summary');
+                setUploadBar(55, 'Publishing names…');
+                await Mirror.publishTab(scriptUrl, 'details', built.detailsHeaders, built.details, onProg, 'details');
             }
+
             detailsLoaded = false;
             detailsRows = [];
             detailsLoading = null;
+            setUploadBar(94, 'Refreshing local cache…');
             if (window.mzoDataHub && typeof mzoDataHub.refresh === 'function') {
                 try { await mzoDataHub.refresh('CACHE_DEFECTIVE'); } catch (e) {}
                 try { await mzoDataHub.refresh('CACHE_DEFECTIVE_DETAILS'); } catch (e) {}
             }
-            return built;
+            return {
+                ...built,
+                warrantyCount,
+                electromechCount,
+                version: publishedVersion
+            };
         }
 
         async function initAdminUpload() {
@@ -2419,6 +2484,7 @@ function renderConsumerWiseModalContent(cccCode, cccName, originalMetricType) {
                     sheetMeta.summaryCsvUrl = data.summaryCsvUrl || sheetMeta.summaryCsvUrl;
                     sheetMeta.detailsCsvUrl = data.detailsCsvUrl || sheetMeta.detailsCsvUrl;
                     sheetMeta.sheetScriptUrl = data.sheetScriptUrl || DEFECTIVE_SHEET_DEFAULTS.sheetScriptUrl;
+                    if (typeof data.vmConfigured === 'boolean') sheetMeta.vmConfigured = data.vmConfigured;
                     const allowed = !!data.canUpload || localProfileAllowsUpload();
                     const canSync = !!data.canSync || allowed;
                     sheetMeta.canUpload = allowed;
@@ -2465,9 +2531,10 @@ function renderConsumerWiseModalContent(cccCode, cccName, originalMetricType) {
                     btn.disabled = true;
                     setLoading(true, 'Please wait… Publishing dump');
                     try {
-                        await publishDefectiveDump(file);
-                        setUploadBar(100, 'Published.');
-                        setUploadMsg('Published.', true);
+                        const result = await publishDefectiveDump(file);
+                        const summaryText = `Published to VM: ${result.sourceRows.toLocaleString('en-IN')} rows read · ${result.summary.length.toLocaleString('en-IN')} summary rows · ${result.details.length.toLocaleString('en-IN')} priority names (${result.warrantyCount.toLocaleString('en-IN')} under warranty, ${result.electromechCount.toLocaleString('en-IN')} electromechanical)` + (result.version ? ` · ver ${result.version}` : '');
+                        setUploadBar(100, 'Published to VM & daily trend recorded.');
+                        setUploadMsg(summaryText, true);
                         setLoading(true, 'Please wait... Loading data');
                         await loadSummaryDashboard();
                     } catch (err) {
