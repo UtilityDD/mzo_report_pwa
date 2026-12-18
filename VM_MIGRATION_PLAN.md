@@ -53,10 +53,11 @@
 - [ ] Remove local origins after the pilot ends.
 - [x] Local pilot only. Added registration, admin review, correction and rejection with isolated sample account linking, office assignments, permissions and a simulated PIN flag.
 - [x] Confirmed a distinct invited Google applicant and reviewer in the private local pilot records. The new sample account matches the approved office, role, rights and subject. Linked-account history retention passed with synthetic data only.
-- [ ] Verify retained history with an invited account linking to an existing sample before enabling real account links.
+- [x] Verified existing account history and permissions against the protected pre-release backup after a live approved administrator sign-in on 2026-12-18. The invited sample-link check was superseded by this live comparison.
 - [x] Deployed the login module to the dedicated VM service after verifying a private backup on 2026-12-18. All 158 account records were byte-identical after deployment. Google links require admin review and PIN removal is independently disabled by default.
 - [x] Implemented production account linking, report sessions, link revocation and separately gated per-account PIN retirement. Synthetic VM approval and revocation tests passed.
-- [ ] Confirm a real sign-in, admin decision and scoped portal access on the live Vercel release. Keep PIN retirement disabled until recovery and retained history are verified.
+- [x] Confirmed one approved administrator sign-in and one pending request. Added registration, correction, new account creation and replacement with synthetic VM coverage.
+- [ ] Confirm live scoped access with a restricted office account and verify recovery on an installed mobile PWA. Keep PIN retirement disabled until recovery and retained history are verified.
 
 ### Phase 1 — Retrofitable Multi-Zone Config & Single Node Process
 - [x] Create `config/zones.json` containing Malda Zone hierarchy (`malda` → regions → divisions → CCCs + office codes) and expose via `/config/zones.json` + `/api/config/zones`.

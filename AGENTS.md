@@ -8,7 +8,7 @@ disagree, **DEVELOPER.md wins for detail; this file wins for process.**
 
 ## Production Google access
 
-Login uses login.html, server.js, lib/google_login.js and vm/portal_login_vm.js. Review links in Admin > Users after verifying the account owner. Preserve existing PIN access by default. Never copy or promote pilot records into production. Test with node scripts/test_login_vm.js against its isolated fixture VM. See DEVELOPER.md for the VM switch and rollback.
+Login uses login.html, server.js, lib/google_login.js and vm/portal_login_vm.js. Review links in Admin > Users after verifying the account owner. Treat requested offices as unverified. Select the approved office independently for a new account. Check account ownership before replacing a link. Preserve existing PIN access by default. Never copy or promote pilot records into production. Test with node scripts/test_login_vm.js against its isolated fixture VM. See DEVELOPER.md for the VM switch and rollback.
 
 ## 1. What this is
 

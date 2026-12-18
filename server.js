@@ -451,6 +451,8 @@ function portalUserToClient(row) {
         Username: row.username || '',
         PIN: row.pin != null ? String(row.pin) : '',
         Name: row.name || '',
+        designation: row.designation || '',
+        zone_id: row.zone_id || '',
         role: row.role || '',
         LastLogin: row.last_login || '',
         'dtr-autho': row.dtr_autho || '',
@@ -999,6 +1001,7 @@ async function requireAuth(req, res, next) {
         pathName === '/login.html' || 
         pathName === '/api/login' ||
         pathName === '/api/login/google' ||
+        pathName === '/api/login/google/register' ||
         pathName === '/api/news' || 
         pathName === '/sw.js' ||
         pathName === '/manifest.json' ||

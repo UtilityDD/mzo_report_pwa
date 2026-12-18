@@ -1062,6 +1062,10 @@
     #googleReview article { border-top: 1px solid var(--card-border); margin-top: 12px; padding-top: 12px; overflow-wrap: anywhere; }
     #googleReview select { width: 100%; min-height: 44px; margin: 8px 0; color: var(--text-main); background: var(--card-bg); }
     #googleReview button { min-height: 44px; margin: 6px 6px 0 0; }
+    #googleReview details { margin-top: 6px; border-top: 1px solid var(--card-border); }
+    #googleReview textarea { display: block; width: 100%; padding: 10px; border-radius: 8px; font: inherit; color: var(--text-main); background: var(--card-bg); }
+    #googleReview label { display: block; margin: 10px 0 4px; }
+    #googleReview article strong { display: block; margin: 6px 0; }
     .user-chip {
       padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
       border: 1px solid var(--border-color, #cbd5e1); background: transparent; color: var(--text-muted, #64748b);
@@ -2079,7 +2083,7 @@
         <div class="pin-health-summary" id="pinHealthSummary" role="status" aria-live="polite" hidden></div>
         <details id="googleReview" hidden>
           <summary id="googleSummary">Google access</summary>
-          <p>Verify the email with the account owner before linking. The selected portal account keeps its office, permissions and history. For a new user, create the portal account first.</p>
+          <p>Verify the email and office independently with the account owner. Linking preserves their permissions and history. Ask for a correction if details are missing.</p>
           <div id="googleRows"></div>
         </details>
 
@@ -3078,6 +3082,7 @@
       }
     }
 
+    let googleLinks = new Map();
     async function loadGoogleReview() {
       const box = document.getElementById('googleReview');
       const rows = document.getElementById('googleRows');
@@ -3091,29 +3096,51 @@
         const pending = data.requests.filter(r => r.state === 'pending').length;
         document.getElementById('googleSummary').textContent =
           'Google access · ' + pending + ' pending · ' + data.links.length + ' linked';
-        const linked = new Set(data.links.map(r => r.username));
-        const eligible = usersData.filter(u => !linked.has(u.Username) &&
-          (u.role !== 'admin' || u.Username === JSON.parse(localStorage.getItem('mzo_user_profile')).Username));
+        googleLinks = new Map(data.links.map(r => [r.username, r]));
+        filterUsers();
+        const reviewer = JSON.parse(localStorage.getItem('mzo_user_profile')).Username;
+        const eligible = usersData.filter(u => u.role !== 'admin' || u.Username === reviewer);
+        const offices = new Map(data.offices.map(o => [o.id, o.label]));
         for (const entry of [...data.requests, ...data.links]) {
           const row = document.createElement('article');
           row.textContent = entry.email + ' · ' + (entry.username || entry.state);
+          function line(tag, text) {
+            const element = document.createElement(tag);
+            element.textContent = text;
+            row.appendChild(element);
+            return element;
+          }
+          if (entry.name) {
+            line('strong', entry.name + ' · ' + entry.designation);
+            line('p', 'Requested office · ' + (offices.get(entry.office) || 'Check office'));
+          }
+          if (entry.note) line('p', 'Review note · ' + entry.note);
+          if (entry.at) line('p', 'Submitted ' + new Date(entry.at).toLocaleString());
+          if (entry.username) line('p', entry.signedIn ? 'Google sign-in verified' : 'Awaiting first Google sign-in');
           rows.appendChild(row);
           const controls = document.createElement('div');
           row.appendChild(controls);
-          function button(label, action, select) {
+          function button(label, action, select, parent = controls, noteField) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = action === 'approve' ? 'btn btn-primary' : 'btn btn-secondary';
             btn.textContent = label;
             btn.onclick = async () => {
-              const username = select?.value || entry.username;
-              if (select && !username) return showToast('Choose the matching portal account.', 'error');
-              if (!confirm(label + ' for ' + entry.email + (username ? ' (' + username + ')' : '') + '?')) return;
+              const username = action === 'create' ? undefined : select?.value || entry.username;
+              const office = action === 'create' ? select.value : undefined;
+              const note = noteField?.value.trim();
+              if (select && !select.value) return showToast('Choose an account or office first.', 'error');
+              if (action === 'correct' && !note) return showToast('Explain what needs to change.', 'error');
+              const previous = action === 'replace' ? googleLinks.get(username) : undefined;
+              const details = previous ? 'Replace ' + previous.email + ' on ' + username + ' with ' + entry.email +
+                '? This ends access through the old Google account.' :
+                label + ' for ' + entry.email + (office ? ' at ' + offices.get(office) : username ? ' (' + username + ')' : '') + '?';
+              if (!confirm(details)) return;
               btn.disabled = true;
               try {
                 const response = await fetch('/api/admin/google', {
                   method: 'POST', headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ id: entry.id, username, action })
+                  body: JSON.stringify({ id: entry.id, username, action, office, note, previousLink: previous?.id })
                 });
                 const result = await response.json();
                 if (!response.ok || result.status !== 'success') throw new Error(result.message || 'Change failed.');
@@ -3124,22 +3151,55 @@
                 btn.disabled = false;
               }
             };
-            controls.appendChild(btn);
+            parent.appendChild(btn);
+          }
+          function section(title) {
+            const block = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = title;
+            block.appendChild(summary);
+            controls.appendChild(block);
+            return block;
           }
           if (entry.state === 'pending') {
-            const select = document.createElement('select');
-            select.setAttribute('aria-label', 'Portal account for ' + entry.email);
-            select.add(new Option('Choose a verified account', ''));
-            for (const u of eligible) {
-              const office = u.ccc_code || u.division_code || u.region_code || u.zone_code;
-              select.add(new Option([u.Username, u.Name, office].filter(Boolean).join(' · '), u.Username));
+            for (const replacing of [false, true]) {
+              const options = eligible.filter(u => googleLinks.has(u.Username) === replacing);
+              if (!options.length) continue;
+              const parent = replacing ? section('Recover or replace a Google account') : controls;
+              const select = document.createElement('select');
+              select.setAttribute('aria-label', replacing ? 'Account to recover' : 'Portal account for ' + entry.email);
+              select.add(new Option(replacing ? 'Choose the account to recover' : 'Choose a verified account', ''));
+              for (const u of options) {
+                const office = u.ccc_code || u.division_code || u.region_code || u.zone_code;
+                select.add(new Option([u.Username, u.Name, office].filter(Boolean).join(' · '), u.Username));
+              }
+              parent.appendChild(select);
+              button(replacing ? 'Replace Google account' : 'Approve link', replacing ? 'replace' : 'approve', select, parent);
             }
-            controls.appendChild(select);
-            button('Approve link', 'approve', select);
-            button('Decline', 'reject');
-          } else if (entry.state === 'rejected') button('Reopen', 'reopen');
+            if (entry.name && entry.office) {
+              const create = section('Create a new portal account');
+              const hint = document.createElement('p');
+              hint.textContent = 'Choose the verified office. Creates a standard Google-only user with an assigned ID and no upload permissions.';
+              const office = document.createElement('select');
+              office.setAttribute('aria-label', 'Approved office');
+              office.add(new Option('Choose approved office', ''));
+              for (const item of data.offices) office.add(new Option(item.label, item.id));
+              create.append(hint, office);
+              button('Create and approve', 'create', office, create);
+            }
+            const review = section('Request correction or decline');
+            const note = document.createElement('textarea');
+            note.maxLength = 240;
+            note.rows = 3;
+            note.placeholder = 'Message shown to the applicant';
+            note.setAttribute('aria-label', note.placeholder);
+            review.appendChild(note);
+            button('Request correction', 'correct', null, review, note);
+            button('Decline', 'reject', null, review, note);
+          } else if (entry.state === 'rejected' || entry.state === 'correction') button('Reopen', 'reopen');
           else {
-            button('Revoke Google access', 'revoke');
+            if (entry.canRevoke) button('Revoke Google access', 'revoke');
+            else line('p', 'To recover access, approve a replacement request or set a PIN before revoking this link.');
             if (data.allowRetirement && entry.canRetire) button('Remove PIN sign-in', 'retire');
           }
         }
@@ -3156,7 +3216,7 @@
       const legacy = Number(health.legacy_plaintext || 0);
       const blank = Number(health.blank || 0);
       const review = Number(health.unrecognized || 0);
-      host.innerHTML = `<strong>PIN health</strong> · ${hashed} protected · ${legacy} legacy (upgrades after successful sign-in) · ${blank} blank (reset needed) · ${review} unrecognized (review or reset). PIN values are never shown here.`;
+      host.innerHTML = `<strong>PIN health</strong> · ${hashed} protected · ${legacy} legacy (upgrades after successful sign-in) · ${blank} blank (no PIN) · ${review} unrecognized (review or reset). PIN values are never shown here.`;
       host.hidden = false;
     }
 
@@ -3404,7 +3464,9 @@
         const roleBadge = user.role === 'admin'
           ? '<span class="badge badge-admin">Admin</span>'
           : '<span class="badge badge-user">User</span>';
-        const pinBadge = pinStatusBadge(user.pin_status);
+        const link = googleLinks.get(username);
+        const pinBadge = link && user.pin_status === 'blank'
+          ? '<span class="badge badge-pin-healthy">Google only</span>' : pinStatusBadge(user.pin_status);
         const scope = [user.region_code, user.division_code, user.ccc_code].filter(Boolean).join(' · ') || '—';
         const open = openUsername === username;
         const used = usedStamp(username);
@@ -3412,7 +3474,7 @@
           <div class="user-item${open ? ' open' : ''}">
             <button type="button" class="user-line" data-username="${id}" aria-expanded="${open ? 'true' : 'false'}">
               <span class="user-id">${id}</span>
-              <span class="user-name">${esc(user.Name || '—')}</span>
+              <span class="user-name">${esc(user.Name || '—')}${link ? ' · Google linked' : ''}</span>
               <span class="user-used ${used.cls}" title="${esc(used.title)}">${esc(used.text)}</span>
               ${roleBadge}
               ${pinBadge}
@@ -3421,7 +3483,9 @@
             <div class="user-detail">
               <div class="user-facts">
                 ${userFact('Scope', esc(scope))}
-                ${userFact('PIN storage', pinStatusBadge(user.pin_status))}
+                ${userFact('PIN storage', pinBadge)}
+                ${link ? userFact('Google', esc(link.email)) : ''}
+                ${user.designation ? userFact('Designation', esc(user.designation)) : ''}
                 ${userFact('Used', used.when ? esc(used.text + ' · ' + used.when) : (lastUsedReady ? '—' : '…'))}
                 ${userFact('SS', formatSsAuthDisplay(user['ss-autho']))}
                 ${userFact('DTR', esc(user['dtr-autho'] || '—'))}

@@ -640,6 +640,20 @@
     #googleButton { display: flex; justify-content: center; min-height: 40px; }
     #googleNote { margin: 10px auto 0; color: var(--text-desc); }
     #googleRetry { background: transparent; border: none; color: var(--text-title); text-decoration: underline; min-height: 44px; cursor: pointer; }
+    #googleForm { text-align: left; min-width: 0; }
+    #googleForm label { display: block; color: var(--text-title); margin-top: 14px; font-weight: 600; }
+    #googleForm input, #googleForm select {
+      display: block; width: 100%; min-height: 46px; margin-top: 5px; padding: 10px 12px;
+      color: var(--input-text); background: var(--input-bg); border: 1px solid var(--input-border);
+      border-radius: 10px; font: inherit; font-size: 16px; font-weight: 400;
+    }
+    #googleForm button { margin-top: 18px; }
+    #googleFormError { color: var(--text-title); margin-top: 8px; }
+    #googleAccess { overflow-wrap: anywhere; }
+    #googleHeading { color: var(--text-title); font-size: 18px; }
+    #googleNote { color: var(--text-title); opacity: .9; }
+    #loginForm[hidden], #googleForm[hidden] { display: none; }
+    #loginCard { min-width: 0; }
     .login-container:has(#googleAccess:not([hidden])) { gap: 18px; padding-block: 26px; }
   </style>
 </head>
@@ -677,7 +691,15 @@
     </form>
     <section id="googleAccess" hidden aria-label="Google sign-in">
       <div id="googleButton"></div>
+      <h3 id="googleHeading" tabindex="-1" hidden></h3>
       <p id="googleNote" role="status"></p>
+      <form id="googleForm" hidden>
+        <label>Full name<input name="fullName" autocomplete="name" maxlength="80" required></label>
+        <label>Designation<input name="designation" autocomplete="organization-title" maxlength="80" required></label>
+        <label>Office<select name="office" required></select></label>
+        <p id="googleFormError" role="alert"></p>
+        <button type="submit" class="login-btn" id="googleSubmit">Submit request</button>
+      </form>
       <button type="button" id="googleRetry" hidden>Try Google again</button>
     </section>
   </div>
@@ -822,6 +844,11 @@
     const googleButton = document.getElementById('googleButton');
     const googleNote = document.getElementById('googleNote');
     const googleRetry = document.getElementById('googleRetry');
+    const googleHeading = document.getElementById('googleHeading');
+    const googleForm = document.getElementById('googleForm');
+    const googleSubmit = document.getElementById('googleSubmit');
+    const formError = document.getElementById('googleFormError');
+    let applicationId;
     googleRetry.onclick = () => location.reload();
 
     function googleMessage(text) {
@@ -831,6 +858,54 @@
       googleNote.textContent = text;
       googleRetry.hidden = false;
     }
+
+    function showApplication(data) {
+      const editing = ['register', 'correction'].includes(data.status);
+      const titles = { register: 'Request access', correction: 'Update your request',
+        pending: 'Awaiting approval', rejected: 'Request declined' };
+      loginForm.hidden = editing;
+      googleForm.hidden = !editing;
+      googleHeading.hidden = false;
+      googleHeading.textContent = titles[data.status];
+      googleRetry.textContent = editing ? 'Back to sign-in' : 'Sign in again with Google';
+      if (editing) {
+        applicationId = data.formId;
+        const fields = googleForm.elements;
+        fields.fullName.value = data.form.name || '';
+        fields.designation.value = data.form.designation || '';
+        fields.office.replaceChildren(new Option('Select your office', ''));
+        for (const item of data.offices) fields.office.add(new Option(item.label, item.id));
+        fields.office.value = data.form.office || '';
+        googleSubmit.textContent = data.status === 'correction' ? 'Resubmit request' : 'Submit request';
+        googleMessage(data.email + ' · ' + (data.note || 'An administrator will verify your details before you can open reports.'));
+      } else {
+        googleMessage(data.status === 'pending'
+          ? 'An administrator will review your request. Sign in with Google again to check its status.'
+          : (data.note || 'Contact a portal administrator if you need help.'));
+      }
+      googleHeading.focus();
+    }
+
+    googleForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      googleSubmit.disabled = true;
+      formError.textContent = '';
+      const fields = googleForm.elements;
+      try {
+        const response = await fetch('/api/login/google/register', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ formId: applicationId, name: fields.fullName.value.trim(),
+            designation: fields.designation.value.trim(), office: fields.office.value })
+        });
+        const data = await response.json();
+        if (response.ok && data.status === 'pending') showApplication(data);
+        else formError.textContent = [403, 409].includes(response.status)
+          ? 'This form expired or changed. Sign in again with Google.'
+          : data.message || 'Your request could not be submitted.';
+      } catch {
+        formError.textContent = 'Check your connection and try again.';
+      } finally { googleSubmit.disabled = false; }
+    });
 
     async function finishGoogle(result) {
       if (loginSubmit.disabled) return;
@@ -847,8 +922,7 @@
           openPortal(data.profile);
           return;
         }
-        if (data.status === 'pending') googleMessage('Your Google account is awaiting admin approval. Sign in again after approval or use your PIN.');
-        else if (data.status === 'rejected') googleMessage('Your request was declined. Contact a portal administrator.');
+        if (response.ok && ['register', 'correction', 'pending', 'rejected'].includes(data.status)) showApplication(data);
         else googleMessage(data.message || 'Google sign-in failed. Try again or use your PIN.');
       } catch {
         googleMessage('Could not connect to Google sign-in. Try again or use your PIN.');
@@ -869,7 +943,7 @@
         sdk.onerror = () => googleMessage('Google could not load. You can still use your PIN.');
         sdk.onload = () => {
           googleBox.hidden = false;
-          googleNote.textContent = 'First time? Continuing sends your verified email to a portal admin for approval.';
+          googleNote.textContent = 'First time? Sign in with Google to request access or check your approval status.';
           google.accounts.id.initialize({ client_id: config.clientId, nonce: config.nonce, callback: finishGoogle });
           google.accounts.id.renderButton(googleButton, {
             type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',

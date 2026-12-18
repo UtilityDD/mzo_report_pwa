@@ -87,7 +87,7 @@ async function googleFlow(port, admin) {
   const reviewPath = '/api/admin/google';
   const clientId = 'test.apps.googleusercontent.com';
   const headers = { ...admin, Origin: origin, Accept: 'application/json' };
-  const cookie = (res, key) => (res.headers['set-cookie'] || []).find(c => c.startsWith(key + '='))?.split(';')[0];
+  const cookie = (res, key) => (res.headers['set-cookie'] || []).find(c => c.startsWith(key + '=') && !c.startsWith(key + '=;'))?.split(';')[0];
   let claims;
   const challenge = async () => {
     const response = await request(port, 'GET', path);
@@ -99,7 +99,7 @@ async function googleFlow(port, admin) {
   };
   const login = options => request(port, 'POST', path, options);
   const list = async () => JSON.parse((await request(port, 'GET', reviewPath, { headers })).body);
-  const decide = (id, action, username) => request(port, 'POST', reviewPath, { headers, body: { id, action, username } });
+  const decide = (id, action, username, extra = {}) => request(port, 'POST', reviewPath, { headers, body: { id, action, username, ...extra } });
   delete process.env.VERCEL;
   delete process.env.GOOGLE_ALLOW_PIN_RETIREMENT;
   process.env.GOOGLE_LOGIN_ENABLED = '0';
@@ -127,13 +127,37 @@ async function googleFlow(port, admin) {
     invalid.body.credential = 'invalid';
     assert.strictEqual((await login(invalid)).status, 401);
     assert.strictEqual((await list()).requests.length, 0);
+    const start = await login(await challenge());
+    const registration = JSON.parse(start.body);
+    assert.strictEqual(registration.status, 'register');
+    assert.ok(!cookie(start, 'mzo_session'));
+    assert.strictEqual((await list()).requests.length, 0);
+    const office = registration.offices.find(o => o.label.startsWith('CCC')).id;
+    const submit = (form, extra = {}) => request(port, 'POST', path + '/register', {
+      headers: { Origin: origin, Cookie: cookie(form, 'mzo_application') },
+      body: { formId: JSON.parse(form.body).formId, name: 'Fixture', designation: 'Tester', office,
+        email: 'forged@example.test', role: 'admin', ...extra }
+    });
+    assert.strictEqual((await submit(start, { formId: 'wrong' })).status, 403);
+    assert.strictEqual((await submit(start, { office: 'unknown' })).status, 400);
+    assert.strictEqual((await submit(start)).status, 200);
+    assert.strictEqual((await submit(start)).status, 409);
+    const first = (await list()).requests[0];
+    assert.strictEqual(first.email, claims.email);
+    assert.strictEqual((await decide(first.id, 'correct')).status, 409);
+    assert.strictEqual((await decide(first.id, 'correct', null, { note: 'Fix title' })).status, 200);
+    const correction = await login(await challenge());
+    assert.strictEqual(JSON.parse(correction.body).note, 'Fix title');
+    assert.strictEqual(JSON.parse(correction.body).form.office, office);
+    assert.strictEqual((await submit(correction, { designation: 'Assistant' })).status, 200);
+    assert.strictEqual((await list()).requests[0].designation, 'Assistant');
     const pending = await login(await challenge());
     assert.strictEqual(JSON.parse(pending.body).status, 'pending');
     assert.ok(!cookie(pending, 'mzo_session'));
     const { id } = (await list()).requests[0];
     assert.strictEqual((await decide(id, 'reject')).status, 200);
     assert.strictEqual(JSON.parse((await login(await challenge())).body).status, 'rejected');
-    assert.strictEqual((await decide(id, 'reopen')).status, 200);
+    assert.strictEqual((await decide((await list()).requests[0].id, 'reopen')).status, 200);
     assert.strictEqual((await decide(id, 'approve', 'clerk')).status, 409);
     const current = (await list()).requests[0].id;
     assert.strictEqual((await decide(current, 'approve', 'clerk')).status, 200);
@@ -156,6 +180,38 @@ async function googleFlow(port, admin) {
     assert.strictEqual((await decide(current, 'revoke')).status, 200);
     assert.strictEqual((await request(port, 'GET', '/api/session-check', session)).status, 401);
     assert.strictEqual((await request(port, 'POST', '/api/login', { body: { username: 'clerk', pin: '1234' } })).status, 200);
+
+    assert.strictEqual((await submit(await login(await challenge()))).status, 200);
+    const newId = (await list()).requests[0].id;
+    assert.strictEqual((await decide(newId, 'create', null, { office: 'invalid' })).status, 409);
+    assert.strictEqual((await decide(newId, 'create', null, { office })).status, 200);
+    const created = await login(await challenge());
+    const scoped = JSON.parse(created.body).profile;
+    assert.strictEqual(scoped.role, 'user');
+    assert.strictEqual(scoped.ccc_code, JSON.parse(office)[3]);
+    assert.ok(!scoped['dtr-autho']);
+    const browser = { localStorage: { getItem: key => key === 'mzo_user_profile' ? JSON.stringify(scoped) : null } };
+    require('vm').runInNewContext(fs.readFileSync(require.resolve('../mzo_scope.js'), 'utf8'), browser);
+    browser.MzoScope.loadZones(require('../config/zones.json'));
+    const rows = registration.offices.filter(o => o.label.startsWith('CCC')).map(o => ({ CCC: JSON.parse(o.id)[3] }));
+    assert.ok(rows.length > 1);
+    assert.deepStrictEqual(Array.from(browser.MzoScope.filterRows(rows)), [rows[0]]);
+    assert.strictEqual((await decide(newId, 'revoke')).status, 409);
+    const alt = async () => {
+      const options = await challenge();
+      claims.sub = 'alternate';
+      claims.email = 'alternate@example.test';
+      return login(options);
+    };
+    assert.strictEqual((await submit(await alt())).status, 200);
+    const replacement = (await list()).requests[0].id;
+    assert.strictEqual((await decide(replacement, 'replace', scoped.Username, { previousLink: 'stale' })).status, 409);
+    assert.strictEqual((await decide(replacement, 'replace', scoped.Username, { previousLink: newId })).status, 200);
+    session.headers.Cookie = cookie(created, 'mzo_session');
+    assert.strictEqual((await request(port, 'GET', '/api/session-check', session)).status, 401);
+    const recovered = JSON.parse((await alt()).body).profile;
+    assert.strictEqual(recovered.Username, scoped.Username);
+    assert.strictEqual(recovered.ccc_code, scoped.ccc_code);
   } finally {
     OAuth2Client.prototype.verifyIdToken = original;
     delete process.env.GOOGLE_LOGIN_ENABLED;

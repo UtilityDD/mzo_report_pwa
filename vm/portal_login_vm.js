@@ -35,6 +35,8 @@ function toDbRow(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const row = {
     google_link: src.google_link || undefined,
+    zone_id: str(src.zone_id) || undefined,
+    designation: str(src.designation) || undefined,
     username: str(src.username || src.Username),
     pin: src.pin != null ? String(src.pin) : (src.PIN != null ? String(src.PIN) : ''),
     name: str(src.name || src.Name),
@@ -117,6 +119,35 @@ async function readBody(req) {
 
 // The VM is the single consumer of challenges across Vercel instances.
 const challenges = new Map();
+const applications = new Map();
+function offices() {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'zones.json'), 'utf8'));
+  const options = [];
+  for (const [zone_id, zone] of Object.entries(config.zones)) {
+    function add(level, region_code = '', division_code = '', ccc_code = '') {
+      const names = [zone.name, region_code, division_code, ccc_code].filter(Boolean);
+      options.push({
+        id: JSON.stringify([zone_id, region_code, division_code, ccc_code]),
+        label: level + ' - ' + names.reverse().join(' / '),
+        scope: { zone_id, zone_code: zone.name, region_code, division_code, ccc_code }
+      });
+    }
+    add('Zone');
+    for (const [region, r] of Object.entries(zone.regions)) {
+      add('Region', region);
+      for (const [division, d] of Object.entries(r.divisions)) {
+        add('Division', region, division);
+        for (const unit of d.cccs) add('CCC', region, division, unit.name);
+      }
+    }
+  }
+  return options;
+}
+
+function cleanText(value, limit) {
+  if (typeof value !== 'string' || value.length > limit || /[<>\x00-\x1f]/.test(value)) return '';
+  return value.trim();
+}
 const requestsFile = USERS_FILE + '.google-requests';
 function saveRequests(requests) {
   const tmp = requestsFile + '.tmp';
@@ -150,6 +181,25 @@ function googleAccess(body, res) {
     return user ? account(user) : deny();
   }
   const requests = fs.existsSync(requestsFile) ? JSON.parse(fs.readFileSync(requestsFile, 'utf8')) : [];
+  if (body.action === 'submit') {
+    const grant = applications.get(body.ticket);
+    if (!grant || grant.expires <= now || grant.clientId !== clientId) return deny();
+    const { sub, email, priorId } = grant;
+    if (users.some(u => u.google_link && (u.google_link.sub === sub || u.google_link.email === email))) return deny();
+    const prior = requests.find(r => r.sub === sub || r.email === email);
+    if (priorId ? !prior || prior.id !== priorId || prior.state !== 'correction' : !!prior) return deny();
+    const name = cleanText(body.name, 80);
+    const designation = cleanText(body.designation, 80);
+    const office = offices().find(o => o.id === body.office);
+    if (!name || !designation || !office) return ok({ state: 'invalid' });
+    if (!prior && requests.length >= 2000) return ok({ state: 'unavailable' });
+    const entry = { id: crypto.randomUUID(), sub, email, name, designation, office: office.id, state: 'pending', at: now };
+    if (prior) requests[requests.indexOf(prior)] = entry;
+    else requests.push(entry);
+    saveRequests(requests);
+    applications.delete(body.ticket);
+    return ok({ state: 'pending' });
+  }
   if (body.action === 'signin') {
     const expires = challenges.get(body.secret);
     challenges.delete(body.secret);
@@ -165,19 +215,28 @@ function googleAccess(body, res) {
     }
     if (users.some(u => u.google_link && u.google_link.email === body.email)) return deny();
     const prior = requests.find(r => r.sub === body.sub || r.email === body.email);
-    if (prior) return prior.sub === body.sub && prior.email === body.email ? ok({ state: prior.state }) : deny();
-    if (requests.length >= 2000) return ok({ state: 'unavailable' });
-    requests.push({ id: crypto.randomUUID(), sub: body.sub, email: body.email, state: 'pending', at: now });
-    saveRequests(requests);
-    return ok({ state: 'pending' });
+    if (prior && (prior.sub !== body.sub || prior.email !== body.email)) return deny();
+    if (prior && prior.state !== 'correction') return ok({ state: prior.state, note: prior.note });
+    for (const [key, grant] of applications) if (grant.expires <= now) applications.delete(key);
+    if (applications.size >= 2000) return ok({ state: 'unavailable' });
+    const ticket = crypto.randomBytes(32).toString('base64url');
+    applications.set(ticket, { sub: body.sub, email: body.email, priorId: prior?.id, clientId, expires: now + 600000 });
+    return ok({
+      state: prior ? 'correction' : 'register', ticket, note: prior?.note, email: body.email,
+      form: { name: prior?.name, designation: prior?.designation, office: prior?.office },
+      offices: offices().map(({ id, label }) => ({ id, label }))
+    });
   }
   const reviewer = users[findIndex(users, body.reviewer)];
   if (!reviewer || reviewer.role !== 'admin') return deny();
   if (body.action === 'list') {
     return ok({
-      requests: requests.map(({ id, email, state, at }) => ({ id, email, state, at })),
+      offices: offices().map(({ id, label }) => ({ id, label })),
+      requests: requests.map(({ id, email, state, at, name, designation, office, note }) =>
+        ({ id, email, state, at, name, designation, office, note })),
       links: users.filter(u => u.google_link).map(u => ({
         username: u.username, email: u.google_link.email, id: u.google_link.id,
+        canRevoke: !!u.pin, signedIn: !!u.google_link.firstLogin,
         canRetire: !!(u.pin && u.google_link.firstLogin && u.role !== 'admin')
       }))
     });
@@ -197,15 +256,32 @@ function googleAccess(body, res) {
   const i = requests.findIndex(r => r.id === body.id);
   const request = requests[i];
   if (!request) return deny();
-  if (body.action === 'reject' && request.state === 'pending') {
-    request.state = 'rejected';
-    request.reviewer = reviewer.username;
-  } else if (body.action === 'reopen' && request.state === 'rejected') {
-    request.state = 'pending';
+  if (['correct', 'reject'].includes(body.action) && request.state === 'pending') {
+    const note = cleanText(body.note, 240);
+    if (!note && (body.action === 'correct' || body.note)) return deny();
+    request.state = body.action === 'correct' ? 'correction' : 'rejected';
+    request.note = note;
     request.id = crypto.randomUUID();
-  } else if (body.action === 'approve' && request.state === 'pending') {
-    const target = users[findIndex(users, body.username)];
-    if (!target || target.google_link || (target.role === 'admin' && reviewer !== target)) return deny();
+    request.reviewer = reviewer.username;
+  } else if (body.action === 'reopen' && ['rejected', 'correction'].includes(request.state)) {
+    request.state = 'pending';
+    delete request.note;
+    request.id = crypto.randomUUID();
+  } else if (['approve', 'create', 'replace'].includes(body.action) && request.state === 'pending') {
+    let target = users[findIndex(users, body.username)];
+    if (body.action === 'create') {
+      const office = offices().find(o => o.id === body.office);
+      if (!office || !request.name || !request.designation || !request.office) return deny();
+      const username = 'g-' + crypto.randomUUID().slice(0, 12);
+      if (findIndex(users, username) !== -1) return deny();
+      target = toDbRow({ username, name: request.name, designation: request.designation, role: 'user', ...office.scope });
+      users.push(target);
+    } else {
+      if (!target || (target.role === 'admin' && reviewer !== target)) return deny();
+      if (body.action === 'replace') {
+        if (!body.previousLink || target.google_link?.id !== body.previousLink) return deny();
+      } else if (target.google_link) return deny();
+    }
     if (users.some(u => u.google_link && (u.google_link.sub === request.sub || u.google_link.email === request.email))) return deny();
     target.google_link = { id: request.id, email: request.email, sub: request.sub, reviewer: reviewer.username, at: now };
     writeUsers(users);
