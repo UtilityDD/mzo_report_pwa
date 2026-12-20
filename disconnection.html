@@ -1407,6 +1407,9 @@
                                 <th>Consumer ID</th>
                                 <th>Name</th>
                                 <th>CCC</th>
+                                <th class="text-end">OSD (₹)</th>
+                                <th class="text-end">Paid (₹)</th>
+                                <th>Discon. date</th>
                                 <th class="text-end">Follow-ups</th>
                             </tr>
                         </thead>
@@ -2115,7 +2118,10 @@
                     dateStr: hasDate ? dateStr : '',
                     baseDate: baseDateRaw,
                     disconDate: hasDisconDate ? disconDateRaw : '',
-                    paidDate: hasPaidDate ? paidDateRaw : '',
+                    // Some sheet exports mangle PAID DATE into a number; PAID/DISCON DATE is the payment date when paid
+                    paidDate: (hasPaidDate && /^\d{1,2}[./-]\d{1,2}[./-]\d{4}$/.test(paidDateRaw))
+                        ? paidDateRaw
+                        : (hasPaidAmount && hasDate ? dateStr : ''),
                     reconnectNeeded: reconnectFlag,
                     paymentHistory: paymentHistory,
                     govtStat: govtStat,
@@ -2320,24 +2326,32 @@
                 groups.set(key, { consumer, latest: notes[0], count: notes.length });
             });
             const items = Array.from(groups.values()).sort((a, b) => String(b.latest.at || '').localeCompare(String(a.latest.at || '')));
-            const fp = (followupRecentOnly ? 'recent:' : 'all:') + items.map((item) => item.latest.id + '|' + item.count + '|' + item.consumer.id).join('\n');
+            const fp = (followupRecentOnly ? 'recent:' : 'all:') + items.map((item) => item.latest.id + '|' + item.count + '|' + item.consumer.id + '|' + item.consumer.outstandingOSD + '|' + item.consumer.finalPaidAmount + '|' + item.consumer.disconDate + '|' + item.consumer.paidDate).join('\n');
             if (countEl) {
                 countEl.textContent = items.length ? String(items.length) : '';
             }
             if (fp === followupBoardFp) return;
             followupBoardFp = fp;
             if (!items.length) {
-                host.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-secondary">No follow-ups for the current filters.</td></tr>';
+                host.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-secondary">No follow-ups for the current filters.</td></tr>';
                 return;
             }
-            host.innerHTML = items.map(({ consumer, count }) => `
+            host.innerHTML = items.map(({ consumer, count }) => {
+                const paid = Number(consumer.finalPaidAmount) || 0;
+                const paidCell = paid > 0
+                    ? `<span class="text-success fw-semibold">₹${formatCurrency(paid, true)}</span>${consumer.paidDate ? `<div class="text-secondary" style="font-size:0.7rem;">${escapeHtml(consumer.paidDate)}</div>` : ''}`
+                    : '<span class="text-secondary">—</span>';
+                return `
                 <tr data-followup-consumer="${escapeHtml(consumer.id)}" style="cursor:pointer;">
                     <td data-label="Consumer ID" class="fw-semibold text-indigo font-monospace">${escapeHtml(consumer.id)}</td>
                     <td data-label="Name" class="fw-medium">${escapeHtml(consumer.name || consumer.id)}</td>
                     <td data-label="CCC">${escapeHtml(consumer.cccName || '-')}</td>
+                    <td data-label="OSD" class="text-end" style="font-variant-numeric:tabular-nums;">₹${formatCurrency(Number(consumer.outstandingOSD) || 0, true)}</td>
+                    <td data-label="Paid" class="text-end" style="font-variant-numeric:tabular-nums;">${paidCell}</td>
+                    <td data-label="Discon. date">${consumer.disconDate ? escapeHtml(consumer.disconDate) : '<span class="text-secondary">—</span>'}</td>
                     <td data-label="Follow-ups" class="text-end">${count}</td>
-                </tr>
-            `).join('');
+                </tr>`;
+            }).join('');
         }
 
         function renderRecoveryAndLeaderboard(baseData) {
