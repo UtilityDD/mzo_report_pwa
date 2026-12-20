@@ -4641,6 +4641,7 @@
             window.nscShowingFollowups = true;
             document.querySelectorAll('#pills-tab [data-analysis]').forEach((btn) => btn.classList.remove('active'));
             followBtn.classList.add('active');
+            if (typeof nscResetFollowupSort === 'function') nscResetFollowupSort();
             if (typeof renderNscFollowupBoard === 'function') renderNscFollowupBoard();
             return;
           }
@@ -5212,6 +5213,14 @@
     .nsc-fu-del { border: 0; background: transparent; color: var(--text-secondary, #6c757d); padding: 0 0.15rem; }
     .nsc-fu-panel { border-top: 1px solid var(--gray-200, #e5e7eb); margin-top: 0.75rem; padding: 0.75rem; }
     .nsc-fu-latest-cell { max-width: 340px; min-width: 190px; }
+    /* Follow-ups board: same compact rhythm as the Consumer list */
+    #nscFollowupBoard .nsc-fu-list th,
+    #nscFollowupBoard .nsc-fu-list td { padding: 5px 8px !important; font-size: 0.76rem !important; line-height: 1.25; vertical-align: middle; }
+    #nscFollowupBoard .nsc-fu-list .class-col { width: 1%; white-space: nowrap !important; text-align: center; padding-left: 4px !important; padding-right: 4px !important; }
+    #nscFollowupBoard .nsc-fu-list .nsc-fu-delay { white-space: nowrap !important; font-variant-numeric: tabular-nums; }
+    #nscFollowupBoard .nsc-fu-list .delay-hot { color: #d00000; font-weight: 700; }
+    #nscFollowupBoard .nsc-fu-list.consumer-compact th,
+    #nscFollowupBoard .nsc-fu-list.consumer-compact td { padding: 4px 4px !important; font-size: 0.68rem !important; }
     .nsc-fu-latest-note {
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow: hidden; text-overflow: ellipsis; white-space: normal;
@@ -5794,58 +5803,69 @@
           notes.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
           items.push({ row: row, latest: notes[0], count: notes.length });
         });
-        items.sort((a, b) => String(b.latest.at || '').localeCompare(String(a.latest.at || '')));
-        if (followSort) {
-          const dir = followSort.dir === 'asc' ? 1 : -1;
-          items.sort((a, b) => {
-            let cmp = 0;
-            if (followSort.key === 'count') cmp = a.count - b.count;
-            else if (followSort.key === 'latest') cmp = String(a.latest.at || '').localeCompare(String(b.latest.at || ''));
-            else if (followSort.key === 'appl') cmp = String(a.row.APPL_NO || '').localeCompare(String(b.row.APPL_NO || ''), undefined, { numeric: true });
-            else if (followSort.key === 'ccc') cmp = String(a.row.SUPP_OFF || '').localeCompare(String(b.row.SUPP_OFF || ''), undefined, { sensitivity: 'base' });
-            else cmp = String(a.row.NAME || '').localeCompare(String(b.row.NAME || ''), undefined, { sensitivity: 'base' });
-            return dir * cmp || String(b.latest.at || '').localeCompare(String(a.latest.at || ''));
-          });
-        }
+        // Default (and reset) order: longest delay first, newest follow-up breaks ties
+        const active = followSort || { key: 'delay', dir: 'desc' };
+        const delayOf = (row) => parseFloat(row._delaySc != null ? row._delaySc : row.DelayInSC) || 0;
+        const dir = active.dir === 'asc' ? 1 : -1;
+        items.sort((a, b) => {
+          let cmp = 0;
+          if (active.key === 'delay') cmp = delayOf(a.row) - delayOf(b.row);
+          else if (active.key === 'latest') cmp = String(a.latest.at || '').localeCompare(String(b.latest.at || ''));
+          else if (active.key === 'appl') cmp = String(a.row.APPL_NO || '').localeCompare(String(b.row.APPL_NO || ''), undefined, { numeric: true });
+          else if (active.key === 'class') cmp = String(a.row.CONN_CLASS || '').localeCompare(String(b.row.CONN_CLASS || ''));
+          else if (active.key === 'ccc') cmp = String(a.row.SUPP_OFF || '').localeCompare(String(b.row.SUPP_OFF || ''), undefined, { sensitivity: 'base' });
+          else cmp = String(a.row.NAME || '').localeCompare(String(b.row.NAME || ''), undefined, { sensitivity: 'base' });
+          return dir * cmp || String(b.latest.at || '').localeCompare(String(a.latest.at || ''));
+        });
         if (countEl) countEl.textContent = items.length ? String(items.length) : 'No follow-ups for the current filters.';
-        const fp = (followSort ? followSort.key + followSort.dir : 'default') + '\n' + items.map((item) => item.latest.id + '|' + item.count + '|' + item.row.APPL_NO).join('\n');
+        const narrow = window.innerWidth <= 768;
+        const fp = (narrow ? 'n:' : 'w:') + active.key + active.dir + '\n' + items.map((item) => item.latest.id + '|' + item.count + '|' + item.row.APPL_NO + '|' + delayOf(item.row)).join('\n');
         if (fp === boardFp) return;
         boardFp = fp;
         if (!items.length) {
           host.innerHTML = '<div class="text-center p-3 text-muted">No follow-ups for the current filters.</div>';
           return;
         }
-        const narrow = window.innerWidth <= 768;
+        // Same Class and Delay columns as the Consumer tab; the follow-up count rides in the note's small print
         const head = narrow
-          ? sortTh('appl', 'APPL NO', '', followSort) + sortTh('name', 'NAME & LATEST FOLLOW-UP', '', followSort) + sortTh('count', 'COUNT', 'text-end', followSort)
-          : sortTh('appl', 'APPL NO', '', followSort) + sortTh('name', 'NAME', '', followSort) + sortTh('ccc', 'CCC', '', followSort) + sortTh('latest', 'LATEST FOLLOW-UP', '', followSort) + sortTh('count', 'FOLLOW-UPS', 'text-end', followSort);
-        host.innerHTML = '<div class="table-responsive sticky-table-container"><table class="table table-sm table-hover mb-0 sticky-table' +
+          ? sortTh('appl', 'APPL NO', '', active) + sortTh('class', 'CLASS', 'class-col', active) + sortTh('name', 'NAME & LATEST FOLLOW-UP', '', active) + sortTh('delay', 'DELAY', 'text-end', active)
+          : sortTh('appl', 'APPL NO', '', active) + sortTh('class', 'CLASS', 'class-col', active) + sortTh('name', 'NAME', '', active) + sortTh('ccc', 'CCC', '', active) + sortTh('latest', 'LATEST FOLLOW-UP', '', active) + sortTh('delay', 'DELAY', 'text-end', active);
+        host.innerHTML = '<div class="table-responsive sticky-table-container"><table class="table table-sm table-hover mb-0 sticky-table nsc-fu-list' +
           (narrow ? ' consumer-compact' : '') + '"><thead><tr>' + head + '</tr></thead><tbody>' +
           items.map((item) => {
             const name = item.row.NAME || item.row.APPL_NO;
             const office = item.row.SUPP_OFF || '-';
             const noteText = String(item.latest && item.latest.note || '').replace(/\s+/g, ' ').trim();
-            const metaText = quietLine(item.latest);
+            const metaParts = [quietLine(item.latest)];
+            if (item.count > 1) metaParts.push(item.count + ' follow-ups');
+            const metaText = metaParts.filter(Boolean).join(' · ');
+            const connClass = String(item.row.CONN_CLASS || '-').toUpperCase();
+            const days = delayOf(item.row);
+            const delayCell = narrow
+              ? '<td class="text-end nsc-fu-delay' + (days > 7 ? ' delay-hot' : '') + '">' + consumerDelayText(days) + '</td>'
+              : '<td class="text-end nsc-fu-delay">' + formatDuration(item.row.DelayInSC) + '</td>';
             if (narrow) {
               return '<tr data-nsc-fu-appl="' + esc(item.row.APPL_NO) + '" style="cursor:pointer;">' +
                 '<td class="appl-no-col">' + esc(item.row.APPL_NO) + '</td>' +
+                '<td class="class-col">' + esc(connClass) + '</td>' +
                 '<td class="consumer-name"><div>' + esc(name) + '</div>' +
                 (noteText ? '<div class="nsc-fu-mobile-note" title="' + esc(noteText) + '">' + esc(noteText) + (metaText ? ' · ' + esc(metaText) : '') + '</div>' : '') +
-                '</td>' +
-                '<td class="text-end">' + item.count + '</td></tr>';
+                '</td>' + delayCell + '</tr>';
             }
             return '<tr data-nsc-fu-appl="' + esc(item.row.APPL_NO) + '" style="cursor:pointer;">' +
               '<td class="appl-no-col">' + esc(item.row.APPL_NO) + '</td>' +
+              '<td class="class-col">' + esc(connClass) + '</td>' +
               '<td class="consumer-name">' + esc(name) + '</td>' +
               '<td>' + esc(office) + '</td>' +
               '<td class="nsc-fu-latest-cell">' +
               '<div class="nsc-fu-latest-note" title="' + esc(noteText) + '">' + esc(noteText || '—') + '</div>' +
               (metaText ? '<div class="nsc-fu-latest-meta">' + esc(metaText) + '</div>' : '') +
-              '</td>' +
-              '<td class="text-end">' + item.count + '</td></tr>';
+              '</td>' + delayCell + '</tr>';
           }).join('') +
           '</tbody></table></div>';
       };
+      // Opening the tab always starts from longest delay first
+      window.nscResetFollowupSort = function nscResetFollowupSort() { followSort = null; boardFp = ''; };
       function panelHtml(appl, draft) {
         return '<div class="nsc-fu-panel" data-nsc-fu-root="' + esc(appl) + '">' +
           '<div class="fw-bold mb-2">Follow-ups</div><div data-nsc-fu-list>' + listHtml(appl) + '</div>' + composerHtml(appl, draft) + '</div>';
@@ -5891,7 +5911,7 @@
         const sortHead = e.target.closest('#nscFollowupBoard th[data-sort]');
         if (sortHead) {
           const key = sortHead.getAttribute('data-sort');
-          followSort = nextSort(followSort, key, '', 'desc', key === 'count' ? 'desc' : 'asc');
+          followSort = nextSort(followSort, key, 'delay', 'desc', (key === 'delay' || key === 'latest') ? 'desc' : 'asc');
           boardFp = '';
           renderNscFollowupBoard();
           return;
