@@ -5927,7 +5927,16 @@ app.post('/api/capex/publish-vm', async (req, res) => {
     if (!stockAllotmentVmConfigured_()) {
         return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
     }
-    const csv = String((req.body && req.body.csv) || '').trim();
+    let csv = '';
+    if (req.body && typeof req.body.csvGzipBase64 === 'string' && req.body.csvGzipBase64) {
+        try {
+            csv = zlib.gunzipSync(Buffer.from(req.body.csvGzipBase64, 'base64')).toString('utf8').trim();
+        } catch (_) {
+            return res.status(400).json({ status: 'error', message: 'Invalid gzipped CSV payload.' });
+        }
+    } else {
+        csv = String((req.body && req.body.csv) || '').trim();
+    }
     const reportDate = String((req.body && req.body.reportDate) || '').trim();
     if (!csv) return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
     if (csv.length > 16 * 1024 * 1024) {
@@ -5995,7 +6004,16 @@ app.post('/api/pending-mc/publish-vm', async (req, res) => {
     if (!stockAllotmentVmConfigured_()) {
         return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
     }
-    const csv = String((req.body && req.body.csv) || '').trim();
+    let csv = '';
+    if (req.body && typeof req.body.csvGzipBase64 === 'string' && req.body.csvGzipBase64) {
+        try {
+            csv = zlib.gunzipSync(Buffer.from(req.body.csvGzipBase64, 'base64')).toString('utf8').trim();
+        } catch (_) {
+            return res.status(400).json({ status: 'error', message: 'Invalid gzipped CSV payload.' });
+        }
+    } else {
+        csv = String((req.body && req.body.csv) || '').trim();
+    }
     const reportDate = String((req.body && req.body.reportDate) || '').trim();
     if (!csv) return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
     if (csv.length > 16 * 1024 * 1024) {

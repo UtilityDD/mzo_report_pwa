@@ -753,11 +753,23 @@
           const prepared = MzoCapexUpload.buildCsv(aoa, { headerRow: it.det.headerRow });
           if (!prepared.rowsAccepted) throw new Error('No valid CAPEX rows found in the file.');
           const reportDate = prepared.reportDate || '';
+          let payload = { csv: prepared.csv, reportDate: reportDate };
+          if (typeof CompressionStream !== 'undefined') {
+            try {
+              const gzStream = new Blob([prepared.csv]).stream().pipeThrough(new CompressionStream('gzip'));
+              const gzBytes = new Uint8Array(await new Response(gzStream).arrayBuffer());
+              let bin = '';
+              for (let i = 0; i < gzBytes.length; i += 0x8000) {
+                bin += String.fromCharCode.apply(null, gzBytes.subarray(i, i + 0x8000));
+              }
+              payload = { csvGzipBase64: btoa(bin), reportDate: reportDate };
+            } catch (_) {}
+          }
           const res = await fetch('/api/capex/publish-vm', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ csv: prepared.csv, reportDate: reportDate })
+            body: JSON.stringify(payload)
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || data.status !== 'success') {
