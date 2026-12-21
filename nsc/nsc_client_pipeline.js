@@ -32,7 +32,18 @@
     'DAKSHIN DINAJPUR REGION': 'Dakshin Dinajpur'
   };
 
+  const REGION_FROM_DIVN = {
+    Malda: 'Malda',
+    Chanchal: 'Malda',
+    Gazole: 'Malda',
+    Raiganj: 'Uttar Dinajpur',
+    Islampur: 'Uttar Dinajpur',
+    Balurghat: 'Dakshin Dinajpur',
+    Buniadpur: 'Dakshin Dinajpur'
+  };
+
   const DIVN_ALIASES = {
+    GAZOL: 'Gazole',
     'MALDA DIVISIOIN': 'Malda',
     'MALDA DIVISION': 'Malda',
     'RAIGANJ (D) DIVISION': 'Raiganj',
@@ -76,9 +87,27 @@
     CCC: 'SUPP_OFF', 'CCC NAME': 'SUPP_OFF', 'CCC CODE': 'CCC_CODE',
     REGION_NAME: 'REG', 'SCN STATUS': 'SCN_STATUS', STATUS: 'SCN_STATUS',
     SCN_WITHHELD_DATE: 'SCN_WITHELD_DATE', 'SCN WITHHELD DATE': 'SCN_WITHELD_DATE',
-    SCN_WITHHELD_REASON: 'SCN_WITHELD_REASON', 'SCN WITHHELD REASON': 'SCN_WITHELD_REASON',
+    SCN_WITHHELD_REASON: 'SCN_WITHELD_REASON',     'SCN WITHHELD REASON': 'SCN_WITHELD_REASON',
     PROB_TYPE: 'PROB_TYPE', 'PROB TYPE': 'PROB_TYPE', PROBTYPE: 'PROB_TYPE',
-    PROBLEM_TYPE: 'PROB_TYPE', 'PROBLEM TYPE': 'PROB_TYPE'
+    PROBLEM_TYPE: 'PROB_TYPE', 'PROBLEM TYPE': 'PROB_TYPE',
+    'APPLICATION NUMBER': 'APPL_NO', APPLICATION_NO: 'APPL_NO', 'APPL NO': 'APPL_NO',
+    'APPLICANT TYPE': 'APPLICANT_TYPE',
+    'CONSUMER ID': 'CON_ID', CONSUMER_ID: 'CON_ID',
+    'PHONE NUMBER': 'PHONE_NO', 'CREATION DATE': 'CREATION_DATE',
+    'LOAD( IN WATT )': 'LOAD_WATTS', 'LOAD (IN WATT)': 'LOAD_WATTS',
+    'LOAD(INWATT)': 'LOAD_WATTS', 'LOAD IN WATT': 'LOAD_WATTS', LOAD: 'LOAD_WATTS',
+    PHASE: 'APPLIED_PHASE', CLASS: 'CONN_CLASS', CATEGORY: 'CONN_CAT',
+    'CONN TYPE': 'CONN_TYPE', 'CONNECTION TYPE': 'CONN_TYPE',
+    'NO OF POLES': 'NO_OF_POLES', 'COLLECTION DATE': 'COLL_DATE',
+    'WORK ORDER ISSUED': 'WO_ISSUED', 'WORK ORDER NUMBER': 'WON',
+    'WORK ORDER CREATION DATE': 'WO_CREATION_DATE',
+    'INSPECTION DATE': 'INSPECTION_DATE',
+    'INSPECTION DISPUTE REASON': 'INSPECTION_DISPUTE_REASON',
+    'INSPECTION COMMENT': 'INSPECTION_COMMENT', 'TURN KEY': 'TURN_KEY',
+    'QUOTATION ISSUE DATE': 'QUOTATION_ISSUE_DATE', 'AGENCY NAME': 'AGENCY_NAME',
+    'METER NUMBER': 'METER_NUMBER', 'IS DUARE SARKAR': 'IS_DUARE_SARKAR',
+    'DS NUMBER': 'DS_NUMBER', 'DS FORM DATE': 'DS_FORM_DATE',
+    'IS PORTAL APPL': 'IS_PORTAL_APPL'
   };
 
   function excelSerialToDate(serial) {
@@ -90,6 +119,11 @@
     }
     const s = String(serial).trim();
     if (!s) return null;
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/);
+    if (iso) {
+      const d = new Date(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10));
+      return isNaN(d.getTime()) ? null : d;
+    }
     const m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
     if (m) {
       let dd = parseInt(m[1], 10);
@@ -174,23 +208,56 @@
   function normalizeSuppOff(name) {
     let s = cellStr(name);
     if (!s) return '';
-    s = s.replace(/\s+CCC\s*$/i, '').replace(/\s+/g, ' ').trim();
+    s = s.replace(/\s+CCC(?:\s*-?\s*\d+)?\s*$/i, '').replace(/\s+/g, ' ').trim();
     if (s === s.toUpperCase() && /[A-Z]/.test(s)) {
       s = s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
     }
     return s;
   }
 
+  function canonicalHeaderKey(k) {
+    const trimmed = String(k || '').replace(/^\uFEFF/, '').trim();
+    const upper = trimmed.replace(/\s+/g, ' ').toUpperCase();
+    return HEADER_ALIASES[upper] || trimmed;
+  }
+
   function canonicalizeRow(row) {
     if (!row || typeof row !== 'object') return row;
     const out = {};
     for (const k of Object.keys(row)) {
-      const trimmed = String(k || '').replace(/^\uFEFF/, '').trim();
-      const upper = trimmed.replace(/\s+/g, ' ').toUpperCase();
-      const canon = HEADER_ALIASES[upper] || trimmed;
+      const canon = canonicalHeaderKey(k);
       if (!(canon in out) || out[canon] === '' || out[canon] == null) out[canon] = row[k];
     }
     return out;
+  }
+
+  /** Rows from the first sheet grid, starting at the real NSC header row.
+   * Oracle pending NSC exports have a title row above the column headers. */
+  function rowsFromGrid(sheet) {
+    const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false, blankrows: false });
+    let headerRow = 0;
+    for (let i = 0; i < Math.min(grid.length, 25); i++) {
+      const keys = new Set((grid[i] || []).map(canonicalHeaderKey));
+      if (keys.has('APPL_NO') && (keys.has('CCC_CODE') || keys.has('SUPP_OFF') || keys.has('DIVN_NAME'))) {
+        headerRow = i;
+        break;
+      }
+    }
+    const keys = (grid[headerRow] || []).map(canonicalHeaderKey);
+    const rows = [];
+    for (let i = headerRow + 1; i < grid.length; i++) {
+      const arr = grid[i] || [];
+      if (!arr.some((v) => String(v == null ? '' : v).trim() !== '')) continue;
+      const obj = {};
+      for (let c = 0; c < keys.length; c++) {
+        const key = keys[c];
+        if (!key) continue;
+        const val = arr[c] == null ? '' : arr[c];
+        if (!(key in obj) || obj[key] === '' || obj[key] == null) obj[key] = val;
+      }
+      rows.push(canonicalizeRow(obj));
+    }
+    return { rows, headerRow };
   }
 
   function officeMapFromWorkbook(workbook) {
@@ -267,15 +334,20 @@
     const regionCounts = {};
     let skippedDup = 0;
     let skippedBlank = 0;
+    const hasStatusColumn = rawRows.some((r) => Object.prototype.hasOwnProperty.call(canonicalizeRow(r), 'SCN_STATUS'));
 
     for (let i = 0; i < rawRows.length; i++) {
       const raw = canonicalizeRow(rawRows[i]);
-      const status = cellStr(raw.SCN_STATUS);
+      const rawStatus = cellStr(raw.SCN_STATUS);
+      // Oracle pending NSC exports have no status column; every row is pending.
+      const status = rawStatus || (!hasStatusColumn && cellStr(raw.APPL_NO) ? 'Pending' : '');
       const statusKey = status.toLowerCase();
       statusCounts[status || '(blank)'] = (statusCounts[status || '(blank)'] || 0) + 1;
 
-      const reg = cellStr(raw.REG);
-      const region = normalizeRegion(reg);
+      const divnName = resolveDivnName(raw, workbookOfficeMap);
+      const rawReg = cellStr(raw.REG || raw.REGION);
+      const region = normalizeRegion(rawReg) || REGION_FROM_DIVN[divnName] || '';
+      const regOut = rawReg || (region ? region.toUpperCase() + ' REGION' : '');
       regionCounts[region || '(blank)'] = (regionCounts[region || '(blank)'] || 0) + 1;
 
       const coll = excelSerialToDate(raw.COLL_DATE);
@@ -297,8 +369,8 @@
         : 'Non Pole Case';
 
       const row = {
-        REG: reg,
-        DIVN_NAME: resolveDivnName(raw, workbookOfficeMap),
+        REG: regOut,
+        DIVN_NAME: divnName,
         SUPP_OFF: normalizeSuppOff(raw.SUPP_OFF),
         CCC_CODE: cellStr(raw.CCC_CODE),
         APPL_NO: cellStr(raw.APPL_NO),
@@ -343,11 +415,11 @@
         PROB_TYPE: cellStr(raw.PROB_TYPE)
       };
 
-      if (NSC_PUBLISH_STATUSES.has(statusKey) || withheldStatusKey(statusKey)) {
+      if (NSC_PUBLISH_STATUSES.has(statusKey) || statusKey === 'pending' || withheldStatusKey(statusKey)) {
         const key = applKeyOf(row);
         if (!key) {
           skippedBlank += 1;
-        } else if (NSC_PUBLISH_STATUSES.has(statusKey)) {
+        } else if (NSC_PUBLISH_STATUSES.has(statusKey) || statusKey === 'pending') {
           if (publishedByAppl.has(key)) skippedDup += 1;
           publishedByAppl.set(key, row);
         } else {
@@ -410,7 +482,7 @@
     if (!sheetName) throw new Error('No worksheet found in workbook.');
     const sheet = workbook.Sheets[sheetName];
     const officeMap = officeMapFromWorkbook(workbook);
-    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false }).map(canonicalizeRow);
+    const { rows } = rowsFromGrid(sheet);
     if (!rows.length) {
       throw new Error('Sheet "' + sheetName + '" has no data rows.');
     }

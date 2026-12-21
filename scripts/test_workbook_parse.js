@@ -164,6 +164,60 @@ async function testParsing() {
     assert.strictEqual(datedResult.published[0].COLL_DATE, '02/11/2026');
     assert.strictEqual(datedResult.published[0].DelayRange, '16-30 Day');
 
+    // Oracle pending NSC export: title row, spaced headers, no status column, ISO timestamps.
+    const oracleSheet = XLSX.utils.aoa_to_sheet([
+        ['Pending New Service Connections for zone MALDA generated on 21.12.2026'],
+        ['DIVISION', 'SUPPLY OFFICE', 'CCC CODE', 'PROB TYPE', 'APPLICATION NUMBER',
+            'CREATION DATE', 'CONSUMER ID', 'NAME', 'PHONE NUMBER', 'ADDRESS', 'APPLICANT TYPE',
+            'LOAD( IN WATT )', 'PHASE', 'CLASS', 'CATEGORY', 'CONN TYPE', 'NO OF POLES',
+            'QUOTATION ISSUE DATE', 'COLLECTION DATE', 'WORK ORDER ISSUED', 'WORK ORDER NUMBER',
+            'WORK ORDER CREATION DATE', 'AGENCY NAME', 'METER NUMBER', 'IS DUARE SARKAR',
+            'DS NUMBER', 'DS FORM DATE', 'IS PORTAL APPL'],
+        ['RAIGANJ', 'KARANDIGHI CCC-6621106', '6621106', 'New Connection', 'APPL-ORACLE-1',
+            '2026-07-28 15:07:01', 'CON-ORACLE-1', 'Oracle Applicant', '9000000011', 'SOME ADDRESS',
+            'Individual Owner', '600', 'I', 'D', 'R', 'Normal Postpaid', '2',
+            '2026-07-28 00:07:00', '2026-08-14 00:08:00', 'Y', '89574',
+            '2026-12-08 13:12:56', 'Ms TEST AGENCY', 'EE684184', 'N', '', '', 'N'],
+        ['GAZOL', 'AIHO CCC-6613102', '6613102', 'New Connection(ICDS)', 'APPL-ORACLE-2',
+            '2026-09-21 12:09:01', 'CON-ORACLE-2', 'Oracle Applicant Two', '9000000012', 'OTHER ADDRESS',
+            'Individual Owner', '38794', 'III', 'C', 'R', 'Smart Postpaid', '',
+            '2026-09-21 00:09:00', '2026-12-19 00:12:00', 'N', '', '', '', '', 'N', '', '', 'Y']
+    ]);
+    const oracleBook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(oracleBook, oracleSheet, 'Sheet0');
+    const oracleXlsx = writeBook(oracleBook, 'xlsx');
+    const oracleResult = processNscWorkbook(oracleXlsx, 'Pending_NSC_MALDA _2112.xlsx', nscOpts);
+    assert.strictEqual(oracleResult.sheetName, 'Sheet0');
+    assert.strictEqual(oracleResult.published.length, 2, 'oracle pending rows published');
+    assert.strictEqual(oracleResult.withheld.length, 0, 'oracle has no withheld rows');
+    assert.strictEqual(oracleResult.published[0].SCN_STATUS, 'Pending', 'missing status defaults to Pending');
+    assert.strictEqual(oracleResult.published[0].APPL_NO, 'APPL-ORACLE-1');
+    assert.strictEqual(oracleResult.published[0].DIVN_NAME, 'Raiganj');
+    assert.strictEqual(oracleResult.published[0].REGION, 'Uttar Dinajpur');
+    assert.strictEqual(oracleResult.published[0].REG, 'UTTAR DINAJPUR REGION');
+    assert.strictEqual(oracleResult.published[0].SUPP_OFF, 'Karandighi');
+    assert.strictEqual(oracleResult.published[0].APPLICANT_TYPE, 'Individual Owner');
+    assert.strictEqual(oracleResult.published[0].LOAD_WATTS, '600');
+    assert.strictEqual(oracleResult.published[0].APPLIED_PHASE, 'I');
+    assert.strictEqual(oracleResult.published[0].CONN_CLASS, 'D');
+    assert.strictEqual(oracleResult.published[0].CONN_CAT, 'R');
+    assert.strictEqual(oracleResult.published[0].CONN_TYPE, 'Normal Postpaid');
+    assert.strictEqual(oracleResult.published[0].NO_OF_POLES, '2');
+    assert.strictEqual(oracleResult.published[0].COLL_DATE, '14/08/2026');
+    assert.strictEqual(oracleResult.published[0].WO_ISSUED, 'Y');
+    assert.strictEqual(oracleResult.published[0].WON, '89574');
+    assert.strictEqual(oracleResult.published[0].WO_CREATION_DATE, '08/12/2026');
+    assert.strictEqual(oracleResult.published[0].AGENCY_NAME, 'Ms TEST AGENCY');
+    assert.strictEqual(oracleResult.published[0].METER_NUMBER, 'EE684184');
+    assert.strictEqual(oracleResult.published[0].IS_PORTAL_APPL, 'N');
+    assert.strictEqual(oracleResult.published[0].PROB_TYPE, 'New Connection');
+    assert.strictEqual(oracleResult.published[0].DelayInSC, '109', 'delay uses COLLECTION DATE');
+    assert.strictEqual(oracleResult.published[0].PoleNonPole, 'Pole Case');
+    assert.strictEqual(oracleResult.published[1].DIVN_NAME, 'Gazole');
+    assert.strictEqual(oracleResult.published[1].REGION, 'Malda');
+    assert.strictEqual(oracleResult.published[1].PoleNonPole, 'Non Pole Case');
+    assert.ok(/PROB_TYPE/.test(oracleResult.csv.split(/\r?\n/)[0]), 'server CSV carries PROB_TYPE');
+
     loadBrowserScript('nsc/nsc_client_pipeline.js');
     const clientNsc = global.NSCClientPipeline.processNscArrayBuffer(
         asArray(nscXlsx),
@@ -177,6 +231,21 @@ async function testParsing() {
         'PROB_TYPE is kept as the last published column'
     );
     assert.strictEqual(clientNsc.published[0].PROB_TYPE, '', 'missing PROB_TYPE stays blank');
+
+    const oracleClient = global.NSCClientPipeline.processNscArrayBuffer(
+        asArray(oracleXlsx),
+        '2026-12-01',
+        'Pending_NSC_MALDA _2112.xlsx'
+    );
+    assert.strictEqual(oracleClient.sheetName, 'Sheet0');
+    assert.strictEqual(oracleClient.published.length, 2, 'browser oracle pending rows');
+    assert.strictEqual(oracleClient.withheld.length, 0, 'browser oracle withheld rows');
+    assert.strictEqual(oracleClient.published[0].APPL_NO, 'APPL-ORACLE-1');
+    assert.strictEqual(oracleClient.published[0].SCN_STATUS, 'Pending');
+    assert.strictEqual(oracleClient.published[0].PROB_TYPE, 'New Connection');
+    assert.strictEqual(oracleClient.published[0].REGION, 'Uttar Dinajpur');
+    assert.strictEqual(oracleClient.published[0].SUPP_OFF, 'Karandighi');
+    assert.strictEqual(oracleClient.published[1].DIVN_NAME, 'Gazole');
 
     // PROB_TYPE survives a renamed header ("Prob Type") and spacing in the value.
     const probLines = nscCsv.trim().split(/\r?\n/);

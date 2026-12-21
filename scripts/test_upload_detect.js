@@ -150,6 +150,25 @@ test('NSC in Malda PNSC sheet is ready', () => {
   assert.strictEqual(r.rows, 2);
 });
 
+// 9b. Oracle pending NSC export has a title row above its headers.
+test('Oracle pending NSC export is ready', () => {
+  const buf = xlsxBuf({
+    Sheet0: [
+      ['Pending New Service Connections for zone MALDA generated on 21.12.2026'],
+      ['DIVISION', 'SUPPLY OFFICE', 'CCC CODE', 'PROB TYPE', 'APPLICATION NUMBER',
+        'CREATION DATE', 'CONSUMER ID', 'NAME'],
+      ['MALDA', 'MANIKCHAK CCC-6611101', '6611101', 'New Connection', 'A1',
+        '2026-07-28 15:07:01', 'C1', 'Test Applicant']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'Pending_NSC_MALDA _2112.xlsx');
+  assert.strictEqual(r.source, 'nsc', r.reason);
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.sheetName, 'Sheet0');
+  assert.strictEqual(r.headerRow, 1);
+  assert.strictEqual(r.rows, 1);
+});
+
 // 10. Header with no data rows is blocked.
 test('header only is blocked', () => {
   const r = D.detectBuffer(XLSX, csvBuf('Plant,Material,Material Description,Storage Location,Unrestricted\n'), 'stock.csv');
