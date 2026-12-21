@@ -26,9 +26,9 @@ const DATASETS = [
     { key: 'CACHE_STOCK', label: 'Stock Data', url: '/api/stock/dataset', type: 'csv', originHeavy: true, versionUrl: '/api/stock/meta', csvUrlField: 'csvUrl' },
     { key: 'CACHE_POWER_MAP', label: 'Power Map', url: '/api/power-map/data', type: 'csv', originHeavy: true, versionUrl: '/api/power-map/meta', csvUrlField: 'csvUrl' },
     { key: 'CACHE_STOCK_METADATA', label: 'Stock Metadata', url: 'https://docs.google.com/spreadsheets/d/1wDvPuAxNfdO9QzUaIUubg2JnkFM5ZleFNXQdi8s5uh0/export?format=csv&gid=696716331', type: 'csv' },
-    { key: 'CACHE_CAPEX', label: 'CAPEX Details', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQI2neSVbvMR4fF910Q0AWUcq02leP-sob8q4f9goT46hgLutCpxCjSL6y6X3s2vYBJRNN7WrFCjE0R/pub?gid=439685010&single=true&output=csv', type: 'csv' },
-    { key: 'CACHE_VENDORS', label: 'Vendor Map', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTZPn6CB_cHTFVb8S5vpvaBnczj63fYMTI0RVEdMzVcQ8O6XQi5iwTbMp2xa5vsL6zHGWxezWUSehrN/pub?gid=1818971964&single=true&output=csv', type: 'csv' },
-    { key: 'CACHE_COSTCENTER', label: 'Cost Center Map', url: '/costcenter.json', type: 'json' },
+    { key: 'CACHE_CAPEX', label: 'CAPEX Details', url: '', type: 'csv' },
+    { key: 'CACHE_VENDORS', label: 'Vendor Map', url: '', type: 'csv' },
+    { key: 'CACHE_COSTCENTER', label: 'Cost Center Map', url: '/costcenter.json', type: 'json', vmCsvToJson: costCenterCsvToJson },
     { key: 'CACHE_REM_v2', label: 'REM Data', url: 'https://docs.google.com/spreadsheets/d/18y_nHZngDDO13nlluN9qba7AfgDe5dKGGHnXRYUU-b8/gviz/tq?tqx=out:csv', type: 'csv' },
     { key: 'CACHE_DEFECTIVE', label: 'Defective Meter', url: 'https://docs.google.com/spreadsheets/d/1dMLSX2bZBqZMPooh7_CrniCjqgy4MijaFW62GKJJldA/export?format=csv&gid=0', type: 'csv', originHeavy: true, versionUrl: '/api/defective/meta', csvUrlField: 'summaryCsvUrl', versionField: 'version', lazySync: true },
     { key: 'CACHE_DEFECTIVE_DETAILS', label: 'Defective Meter Details', url: 'https://docs.google.com/spreadsheets/d/1dMLSX2bZBqZMPooh7_CrniCjqgy4MijaFW62GKJJldA/export?format=csv&gid=1638574999', type: 'csv', originHeavy: true, versionUrl: '/api/defective/meta', csvUrlField: 'detailsCsvUrl', versionField: 'version', lazySync: true },
@@ -92,8 +92,41 @@ const VM_DATASET_SLUGS = {
     CACHE_DOCKET: 'docket',
     CACHE_CMO: 'cmo',
     CACHE_UPCOMING_DD: 'upcoming_dd',
-    CACHE_DD_VISIT: 'dd_visit'
+    CACHE_DD_VISIT: 'dd_visit',
+    CACHE_CAPEX: 'capex',
+    CACHE_VENDORS: 'vendors',
+    CACHE_COSTCENTER: 'costcenter'
 };
+
+// Fixed Cost Center Map CSV (from VM) -> array shape the report pages read.
+function costCenterCsvToJson(text) {
+    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (!lines.length) return [];
+    const parseLine = function (line) {
+        const out = [];
+        let cur = '', q = false;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (c === '"') {
+                if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q;
+            } else if (c === ',' && !q) {
+                out.push(cur);
+                cur = '';
+            } else cur += c;
+        }
+        out.push(cur);
+        return out;
+    };
+    const header = parseLine(lines[0]).map(function (h) { return h.trim(); });
+    return lines.slice(1).map(function (line) {
+        const cols = parseLine(line);
+        const obj = {};
+        header.forEach(function (h, i) {
+            obj[h] = String(cols[i] == null ? '' : cols[i]).trim();
+        });
+        return obj;
+    });
+}
 
 class DataHub {
     constructor() {
@@ -1047,14 +1080,18 @@ class DataHub {
                 }
 
                 const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+                const vmCsvJson = !!(isVmZoneFetch && typeof dataset.vmCsvToJson === 'function');
                 let data;
-                if (dataset.type === 'json') {
+                if (dataset.type === 'json' && !vmCsvJson) {
                     if (contentType.indexOf('text/html') !== -1 || contentType.indexOf('application/xhtml') !== -1) {
                         throw new Error('Sheet returned a page');
                     }
                     data = await response.json();
                 } else {
                     data = await response.text();
+                }
+                if (vmCsvJson && typeof data === 'string') {
+                    data = dataset.vmCsvToJson(data);
                 }
                 if (this._sheetProblem(data, dataset) || (dataset.type !== 'json' && (contentType.indexOf('text/html') !== -1 || contentType.indexOf('application/xhtml') !== -1))) {
                     throw new Error(this._sheetProblem(data, dataset) === 'empty' ? 'Sheet was empty' : 'Sheet returned a page');

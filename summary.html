@@ -1267,6 +1267,9 @@
             async function loadDataSource(key, label, type, url, fetchFn) {
                 let data = null;
                 if (typeof mzoDataHub !== 'undefined') {
+                    if (key === 'CACHE_CAPEX' && typeof mzoDataHub.waitForDataset === 'function') {
+                        await mzoDataHub.waitForDataset(key).catch(() => false);
+                    }
                     data = await mzoDataHub.get(key);
                 }
 
@@ -1290,7 +1293,7 @@
             // Concurrent data loading with DataHub prioritization
             const [nscData, advancesData, remData, weeklyData, defectiveData, cmoData, safetyData, loadExtData, solarData, lossData, costCenterData] = await Promise.all([
                 loadDataSource('CACHE_NSC_v5', 'NSC Data', 'csv', '/api/nsc/dataset', fetchCsvData),
-                loadDataSource('CACHE_CAPEX', 'CAPEX Details', 'csv', 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQI2neSVbvMR4fF910Q0AWUcq02leP-sob8q4f9goT46hgLutCpxCjSL6y6X3s2vYBJRNN7WrFCjE0R/pub?gid=439685010&single=true&output=csv', fetchCsvData),
+                loadDataSource('CACHE_CAPEX', 'CAPEX Details', 'csv', null, fetchCsvData),
                 loadDataSource('CACHE_REM_v2', 'REM Data', 'csv', 'https://docs.google.com/spreadsheets/d/18y_nHZngDDO13nlluN9qba7AfgDe5dKGGHnXRYUU-b8/gviz/tq?tqx=out:csv', fetchCsvData),
                 loadDataSource('CACHE_WEEKLY', 'Weekly Report', 'csv', WEEKLY_CSV_URL, fetchCsvData),
                 loadDataSource('CACHE_DEFECTIVE', 'Defective Meter', 'csv', DEFECTIVE_CSV_URL, fetchCsvData),
@@ -1299,7 +1302,7 @@
                 loadDataSource('CACHE_LOAD_EXT', 'Load Extension', 'csv', LOAD_EXT_CSV_URL, fetchCsvData),
                 loadDataSource('CACHE_SOLAR', 'Solar Data', 'csv', SOLAR_CSV_URL, fetchCsvData),
                 loadDataSource('CACHE_LOSS', 'Loss Report', 'csv', null, fetchCsvData),
-                loadDataSource('CACHE_COSTCENTER', 'Cost Center Map', 'json', '/data/costcenter.json', fetchJsonData)
+                mzoDataHub.waitForDataset('CACHE_COSTCENTER').then(() => mzoDataHub.get('CACHE_COSTCENTER'))
             ]);
 
             // Store in global object for re-rendering

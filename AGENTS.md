@@ -99,7 +99,7 @@ Uploads are the most fragile area. How it works now:
 - **Upload Center** (`upload.html`, home bar cloud button): the user adds CSV / Excel
   files or connects a folder (desktop Chrome / Edge). `lib/mzo_upload_detect.js`
   identifies the report from its header row and checks the uploader can read it.
-  Docket, Pending MC and Unbilled publish in the queue. Other uploaders use handoff.
+  Docket, Pending MC, CAPEX and Unbilled publish in the queue. Other uploaders use handoff.
 - **Handoff**: `mzo_upload_handoff.js` stores the file in IndexedDB and opens the
   report's own uploader with `?handoff=1`. That page fills its file input; the user
   taps its own Upload / Publish button. Publish code lives only in the uploader.
@@ -108,7 +108,13 @@ Uploads are the most fragile area. How it works now:
   legacy `dm1` admin identity) at `cmo_upload.html`.
   Permission is the server's `canUpload` from each
   report's `/api/.../meta` (flags `nsc-upload-autho`, `stock-upload-autho`,
-  `defective-upload-autho`).
+  `defective-upload-autho`, `capex-upload-autho`).
+- **Advance to Vendor (CAPEX)**: raw Oracle export uploads in the Upload Center
+  (`lib/mzo_capex_upload.js`, `POST /api/capex/publish-vm`). DataHub `CACHE_CAPEX`
+  is the VM dataset `capex`. Vendor Map and Cost Center Map are fixed VM datasets
+  `vendors` and `costcenter`; refresh them with `scripts/seed_capex_maps_vm.js`.
+  Do not restore the old Google Sheet URL. Deploy `vm/portal_login_vm.js` so the
+  new permission field persists with `LOGIN_USE_VM=1`.
 - Other sources are still refreshed by Node scripts (`npm run sync:*`) or Apps Script
   (`lib/*.gs`).
 

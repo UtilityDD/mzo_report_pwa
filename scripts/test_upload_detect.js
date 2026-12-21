@@ -188,6 +188,44 @@ test('Oracle Pending Master Card export is ready and preferred over NSC', () => 
   assert.strictEqual(r.rows, 1);
 });
 
+// 9d. Raw Oracle CAPEX export (single pipe-delimited column, page headers, repeated run).
+test('Oracle CAPEX export is ready and counts unique section rows', () => {
+  const rawHeader = '|Reporting Date|Plant|Project ID|Network|Cost Centre|Vendor|Material Code|Material description|Issued Document|Issued Date|Net Balance Qty|Net Balance Value|Ageing in Days|0-6 Months|6-9 Months|9-12 Months|12-20 Months|20-24 Months|24-36 Months|36-60 Months|> 60 Months|';
+  const sep = '|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|';
+  const data = '|18.12.2026    |6632 |11L/AB/25/0014      |000071837119|C366320000 |0000701690|0103011511   |M.S. FLAT 65 X 6MM                      |7209290908     |01.09.2026 |         0.186 |       15,859.68 | 108          |   15,859.68 |        0.00 |        0.00 |        0.00 |       0.00 |       0.00 |        0.00 |        0.00 |';
+  const buf = xlsxBuf({
+    Sheet1: [
+      ['---------------------------'],
+      ['|Data statistics|Number of|'],
+      ['|Records passed |   1|'],
+      ['---------------------------'],
+      [sep],
+      [rawHeader],
+      [sep],
+      [data],
+      ['|Data statistics|Number of|'],
+      ['|Records passed |   1|'],
+      [sep],
+      [rawHeader],
+      [sep],
+      [data],
+      ['|Data statistics|Number of|'],
+      ['|Records passed |   1|'],
+      [sep],
+      [rawHeader],
+      [sep],
+      ['|18.12.2026    |6632 |11L/AB/25/0099      |000071837119|C366320090 |0000701690|0504130432   |GI STAY SET HT(1830X20MM)WRKG LD-7900KG |7209290999     |02.09.2026 |        10.000 |        8,264.28 | 108          |    8,264.28 |        0.00 |        0.00 |        0.00 |       0.00 |       0.00 |        0.00 |        0.00 |']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'CAPEX ADV_MALDA ZONE.xlsx');
+  assert.strictEqual(r.source, 'capex', r.reason);
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.sheetName, 'Sheet1');
+  assert.strictEqual(r.headerRow, 5);
+  assert.strictEqual(r.rows, 2);
+  assert.strictEqual(D.getSource('capex').metaUrl, '/api/capex/meta');
+});
+
 // 10. Header with no data rows is blocked.
 test('header only is blocked', () => {
   const r = D.detectBuffer(XLSX, csvBuf('Plant,Material,Material Description,Storage Location,Unrestricted\n'), 'stock.csv');

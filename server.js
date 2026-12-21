@@ -467,6 +467,7 @@ function portalUserToClient(row) {
         'disconnection-sync-autho': row.disconnection_sync_autho || '',
         'docket-upload-autho': row.docket_upload_autho || '',
         'pending-mc-sync-autho': row.pending_mc_sync_autho || '',
+        'capex-upload-autho': row.capex_upload_autho || '',
         'load-ext-sync-autho': row.load_ext_sync_autho || '',
         'si-autho': row.si_autho || '',
         'si-divisions': row.si_divisions || '',
@@ -512,6 +513,9 @@ function clientUserToPortal(user) {
         ).trim(),
         pending_mc_sync_autho: String(
             user['pending-mc-sync-autho'] != null ? user['pending-mc-sync-autho'] : (user.pending_mc_sync_autho || '')
+        ).trim(),
+        capex_upload_autho: String(
+            user['capex-upload-autho'] != null ? user['capex-upload-autho'] : (user.capex_upload_autho || '')
         ).trim(),
         load_ext_sync_autho: String(
             user['load-ext-sync-autho'] != null ? user['load-ext-sync-autho'] : (user.load_ext_sync_autho || '')
@@ -1667,6 +1671,7 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
             'defective-upload-autho': '',
             'disconnection-sync-autho': '',
             'pending-mc-sync-autho': '',
+            'capex-upload-autho': '',
             'load-ext-sync-autho': '',
             'si-autho': '',
             'si-divisions': '',
@@ -5870,6 +5875,114 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     });
 });
 
+function canUploadCapex_(user) {
+    if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
+    const flag = user['capex-upload-autho'] != null ? user['capex-upload-autho'] : user.capex_upload_autho;
+    return flagAuthoYes_(flag);
+}
+
+app.get('/api/capex/meta', async (req, res) => {
+    if (!req.user) {
+        return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    }
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = canUploadCapex_(user);
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(user);
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.capex) info = ds.capex;
+            }
+        } catch (_) {}
+    }
+    res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
+    return res.json({
+        status: 'success',
+        canUpload,
+        isAdmin: isPortalAdmin_(user),
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        stats: info ? { rows: info.rows || 0 } : null,
+        source: 'oracle_vm'
+    });
+});
+
+app.post('/api/capex/publish-vm', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canUploadCapex_(user)) {
+        return res.status(403).json({ status: 'error', message: 'Forbidden: CAPEX upload permission required.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    const csv = String((req.body && req.body.csv) || '').trim();
+    const reportDate = String((req.body && req.body.reportDate) || '').trim();
+    if (!csv) return res.status(400).json({ status: 'error', message: 'Missing CSV payload.' });
+    if (csv.length > 16 * 1024 * 1024) {
+        return res.status(413).json({ status: 'error', message: 'CAPEX CSV exceeds 16 MB limit.' });
+    }
+    const lines = csv.split(/\r?\n/);
+    const header = String(lines[0] || '').toUpperCase();
+    if (!header.includes('REPORTING DATE') || !header.includes('COST CENTRE') || !header.includes('NET BALANCE VALUE')) {
+        return res.status(400).json({ status: 'error', message: 'CSV must include Reporting Date, Cost Centre and Net Balance Value headers.' });
+    }
+    try {
+        // VM scoped ingest needs a zone column; each upload replaces the uploader's zone.
+        const zoneId = userZoneId_(user) || 'malda';
+        const zoned = [lines[0] + ',Zone'];
+        for (let i = 1; i < lines.length; i++) {
+            if (!lines[i].trim()) continue;
+            zoned.push(lines[i] + ',' + zoneId);
+        }
+        const qs = new URLSearchParams({ dataset: 'capex', reportDate, replaceScope: 'zone' });
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/ingest?' + qs.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: zoned.join('\n'),
+            redirect: 'follow'
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: data.error || ('VM ingest failed (HTTP ' + vmRes.status + ')') });
+        }
+        const zInfo = data.zones && (data.zones[zoneId] || Object.values(data.zones)[0]);
+        await logActivity({
+            username: req.user.Username || req.user.username || 'user',
+            name: req.user.Name || req.user.name || 'User',
+            type: 'admin_action',
+            target: 'capex',
+            details: `Published CAPEX directly to Oracle VM (${zInfo ? zInfo.rowsTotal : data.totalInputRows} rows, date ${reportDate || 'n/a'})`
+        }).catch(() => {});
+        return res.json({
+            status: 'success',
+            source: 'oracle_vm',
+            detectedScope: data.detectedScope,
+            rowsRead: data.totalInputRows,
+            rowsAccepted: zInfo ? zInfo.rowsTotal : data.totalInputRows,
+            rowsTotal: zInfo ? zInfo.rowsTotal : data.totalInputRows,
+            version: zInfo ? zInfo.version : ('z:' + Date.now()),
+            zones: data.zones
+        });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: 'Oracle VM bridge unavailable.', detail: err.message });
+    }
+});
+
 let isPendingMcSyncing_ = false;
 
 app.post('/api/pending-mc/publish-vm', async (req, res) => {
@@ -6450,6 +6563,10 @@ app.get('/api/hub/versions', async (req, res) => {
     // metadata version so homepage Sync cannot download a stale csvUrl.
     delete versions.CACHE_PENDING_MC;
     csvUrls.CACHE_PENDING_MC = PENDING_MC_SHEET_FALLBACK_URL;
+    // CAPEX, Vendor Map and Cost Center Map are VM-only now; drop old sheet metadata.
+    delete versions.CACHE_CAPEX;
+    delete versions.CACHE_VENDORS;
+    delete versions.CACHE_COSTCENTER;
 
     res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
     return res.json({ status: 'success', versions, csvUrls });

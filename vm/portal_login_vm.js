@@ -12,7 +12,7 @@ const DB_FIELDS = [
   'username', 'pin', 'name', 'role', 'last_login',
   'dtr_autho', 'ss_autho', 'dd_autho', 'nsc_autho', 'nsc_upload_autho',
   'stock_upload_autho', 'stock_allot_autho', 'stock_cancel_autho',
-  'defective_upload_autho', 'disconnection_sync_autho', 'pending_mc_sync_autho', 'docket_upload_autho',
+  'defective_upload_autho', 'disconnection_sync_autho', 'pending_mc_sync_autho', 'capex_upload_autho', 'docket_upload_autho',
   'load_ext_sync_autho', 'si_autho', 'si_divisions', 'sheets_autho',
   'zone_code', 'region_code', 'division_code', 'ccc_code', 'updated_at'
 ];
@@ -54,6 +54,7 @@ function toDbRow(raw) {
     disconnection_sync_autho: str(src.disconnection_sync_autho != null ? src.disconnection_sync_autho : src['disconnection-sync-autho']),
     docket_upload_autho: str(src.docket_upload_autho || src['docket-upload-autho']) || undefined,
     pending_mc_sync_autho: str(src.pending_mc_sync_autho != null ? src.pending_mc_sync_autho : src['pending-mc-sync-autho']),
+    capex_upload_autho: str(src.capex_upload_autho != null ? src.capex_upload_autho : src['capex-upload-autho']),
     load_ext_sync_autho: str(src.load_ext_sync_autho != null ? src.load_ext_sync_autho : src['load-ext-sync-autho']),
     si_autho: str(src.si_autho != null ? src.si_autho : src['si-autho']),
     si_divisions: str(src.si_divisions != null ? src.si_divisions : src['si-divisions']),
