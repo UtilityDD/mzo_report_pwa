@@ -4624,9 +4624,9 @@ app.get('/api/trend/:dataset', async (req, res) => {
     try {
         const zoneId = userZoneId_(req.user);
         const dataset = String(req.params.dataset || '').trim().toLowerCase();
-        const qs = new URLSearchParams({ zone: zoneId });
+        const qs = new URLSearchParams({ zone: zoneId, dataset });
         const vmRes = await fetch(
-            STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/trends/' + encodeURIComponent(dataset) + '?' + qs.toString(),
+            STOCK_ALLOTMENT_VM_URL + '/api/zones-vm/trends?' + qs.toString(),
             { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET } }
         );
         const data = await vmRes.json().catch(() => ({}));
