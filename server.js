@@ -1570,6 +1570,17 @@ async function docketRequest(req, res) {
                     }
                 }
             }
+            // Include Regional Office bulk consumer code (e.g. 6610000, 6620000, 6630000) for zone/region scope.
+            const regBulkCode = r.prefix ? String(r.prefix) + '0000' : '';
+            if (regBulkCode && /^\d{7}$/.test(regBulkCode)) {
+                const regAllowed = admin || (
+                    !user.division_code &&
+                    (!user.ccc_code || matches(user.ccc_code, [regBulkCode, region + ' Regional Office', region + ' Bulk']))
+                );
+                if (regAllowed && (scope.unscoped || scope.codes.has(regBulkCode) || scope.prefixes.some(prefix => regBulkCode.startsWith(prefix)))) {
+                    codes.push(regBulkCode);
+                }
+            }
         }
         if (!codes.length || (!admin && scope.unscoped && !zoneCode)) return res.sendStatus(403);
         const full = scope.unscoped && (admin || !(user.region_code || user.division_code || user.ccc_code));
