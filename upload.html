@@ -186,7 +186,8 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="/mzo_data_hub.js?v=92"></script>
   <script src="/mzo_scope.js?v=3"></script>
-  <script src="/lib/mzo_upload_detect.js?v=7"></script>
+  <script src="/lib/mzo_upload_detect.js?v=8"></script>
+  <script src="/lib/mzo_pending_mc_upload.js?v=1"></script>
   <script src="/lib/mzo_docket_upload.js"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
   <script>
@@ -683,77 +684,27 @@
           const ws = wb.Sheets[it.det.sheetName];
           const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: false });
           const rawHdr = (aoa[it.det.headerRow] || []).map((h) => String(h == null ? '' : h).trim());
-          // Canonicalize headers so pending_mc.html & mzo_standing.js always get exact case-sensitive columns
-          const canonHdr = rawHdr.map((h) => {
-            const u = h.toUpperCase();
-            if (u === 'SUBSTR(A-SUPP_OFF,-7,7)') return 'SUBSTR(A.SUPP_OFF,-7,7)';
-            if (u === 'SUBSTR(A-SUPP_OFF,-7,4)') return 'SUBSTR(A.SUPP_OFF,-7,4)';
-            if (u === 'REGION') return 'Region';
-            if (u === 'DIVISION') return 'Division';
-            if (u === 'CCC') return 'CCC';
-            if (u === 'REPORT DATE') return 'Report Date';
-            return h;
-          });
-          const hdrUp = canonHdr.map((h) => h.toUpperCase());
-          const iCode = hdrUp.findIndex((h) => h === 'SUBSTR(A.SUPP_OFF,-7,7)' || h === 'CCC_CODE' || h === 'OFFICE_CODE');
-          const iSupp = hdrUp.findIndex((h) => h === 'SUPP_OFF' || h === 'CCC');
-          const iCccCol = canonHdr.indexOf('CCC');
-          const iDivCol = canonHdr.indexOf('Division');
-          const iRegCol = canonHdr.indexOf('Region');
-          const iRepCol = canonHdr.indexOf('Report Date');
-          const dateCols = new Set();
-          hdrUp.forEach((u, idx) => {
-            if (u === 'METER INSTALLATION DATE' || u === 'COLL_DATE' || u === 'MTR_INST_DT') dateCols.add(idx);
-          });
-
-          const outHdr = canonHdr.slice();
-          if (iCccCol < 0) outHdr.push('CCC');
-          if (iRepCol < 0) outHdr.push('Report Date');
-          if (iDivCol < 0) outHdr.push('Division');
-          if (iRegCol < 0) outHdr.push('Region');
-
-          const fmtCell = (val, colIdx) => {
-            if (val == null || val === '') return '';
-            if (dateCols.has(colIdx) && typeof val === 'number' && val > 20000 && val < 90000 && XLSX.SSF && XLSX.SSF.parse_date_code) {
-              const d = XLSX.SSF.parse_date_code(val);
-              if (d && d.y && d.m && d.d) {
-                return String(d.d).padStart(2, '0') + '-' + String(d.m).padStart(2, '0') + '-' + d.y;
-              }
-            }
-            return String(val).trim();
-          };
-          const escCell = (v) => {
-            const s = String(v == null ? '' : v);
-            return /[,"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-          };
-          const outLines = [outHdr.map(escCell).join(',')];
-          let accepted = 0;
-          for (let r = it.det.headerRow + 1; r < aoa.length; r++) {
-            const row = aoa[r];
-            if (!row || !row.some((v) => String(v == null ? '' : v).trim() !== '')) continue;
-            const cells = canonHdr.map((_, idx) => fmtCell(row[idx], idx));
-            const codeRaw = iCode >= 0 ? cells[iCode].replace(/\D+/g, '') : '';
-            const suppRaw = iSupp >= 0 ? cells[iSupp] : '';
-            const p = (window.MzoScope && typeof MzoScope.parentOfCcc === 'function')
-              ? (MzoScope.parentOfCcc(codeRaw) || MzoScope.parentOfCcc(suppRaw))
-              : null;
-            const cccVal = (p && p.ccc) || suppRaw || codeRaw;
-            const divVal = (p && p.division) || (iDivCol >= 0 ? cells[iDivCol] : '');
-            const regVal = (p && p.region) || (iRegCol >= 0 ? cells[iRegCol] : '');
-            if (iCccCol >= 0) cells[iCccCol] = cccVal; else cells.push(cccVal);
-            if (iRepCol >= 0) cells[iRepCol] = reportDateDmy; else cells.push(reportDateDmy);
-            if (iDivCol >= 0) cells[iDivCol] = divVal; else cells.push(divVal);
-            if (iRegCol >= 0) cells[iRegCol] = regVal; else cells.push(regVal);
-            outLines.push(cells.map(escCell).join(','));
-            accepted++;
+          if (!window.MzoPendingMcUpload || typeof MzoPendingMcUpload.buildCsv !== 'function') {
+            throw new Error('Pending MC upload helper failed to load. Reload the page and try again.');
           }
+          const prepared = MzoPendingMcUpload.buildCsv(
+            rawHdr,
+            aoa.slice(it.det.headerRow + 1),
+            reportDateDmy,
+            {
+              parentOfCcc: (window.MzoScope && typeof MzoScope.parentOfCcc === 'function')
+                ? (code) => MzoScope.parentOfCcc(code)
+                : null
+            }
+          );
+          const accepted = prepared.accepted;
           if (!accepted) throw new Error('No data rows found in Pending Master Card file.');
 
           const res = await fetch('/api/pending-mc/publish-vm', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ csv: outLines.join('\n'), reportDate: reportDateDmy })
+            body: JSON.stringify({ csv: prepared.csv, reportDate: reportDateDmy })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || data.status !== 'success') {

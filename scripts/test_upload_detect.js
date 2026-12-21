@@ -169,6 +169,25 @@ test('Oracle pending NSC export is ready', () => {
   assert.strictEqual(r.rows, 1);
 });
 
+// 9c. Oracle pending Master Card export goes to Pending MC, not NSC.
+test('Oracle Pending Master Card export is ready and preferred over NSC', () => {
+  const buf = xlsxBuf({
+    Sheet0: [
+      ['Pending Master Card for zone MALDA generated on 21.12.2026'],
+      ['DIVISION', 'SUPPLY OFFICE', 'CCC CODE', 'PROB TYPE', 'APPLICATION NUMBER',
+        'CREATION DATE', 'CONSUMER ID', 'NAME', 'METER INSTALL DATE'],
+      ['MALDA', 'MANIKCHAK CCC-6611101', '6611101', 'New Connection', 'A1',
+        '2026-08-18 14:08:10', 'C1', 'Test Applicant', '2026/12/12 00:00:00']
+    ]
+  });
+  const r = D.detectBuffer(XLSX, buf, 'Pending_Master_Card_MALDA 2112.xlsx');
+  assert.strictEqual(r.source, 'pending_mc', r.reason);
+  assert.strictEqual(r.status, 'ready', r.reason);
+  assert.strictEqual(r.sheetName, 'Sheet0');
+  assert.strictEqual(r.headerRow, 1);
+  assert.strictEqual(r.rows, 1);
+});
+
 // 10. Header with no data rows is blocked.
 test('header only is blocked', () => {
   const r = D.detectBuffer(XLSX, csvBuf('Plant,Material,Material Description,Storage Location,Unrestricted\n'), 'stock.csv');
