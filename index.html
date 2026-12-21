@@ -19,7 +19,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
   <script src="mzo_data_hub.js?v=92"></script>
-  <script src="mzo_scope.js?v=2"></script>
+  <script src="mzo_scope.js?v=3"></script>
   <script src="mzo_standing.js?v=7"></script>
   <script src="mzo_presets_hub.js?v=87"></script>
   <script src="mzo_docket_briefing.js"></script>
@@ -2907,7 +2907,33 @@
       transition: opacity 0.5s ease;
     }
 
-    .sync-card {
+    .sync-btn-header.sync-warning {
+      position: relative;
+    }
+    .sync-btn-header.sync-warning::after {
+      content: '!';
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      border-radius: 50%;
+      background: #fbbf24;
+      color: #111827;
+      font: bold 13px/18px Inter, sans-serif;
+      width: 18px;
+    }
+    #syncIssues {
+      text-align: left;
+      margin-top: 12px;
+      font-size: 14px;
+      color: #e5e7eb;
+    }
+    #syncIssues summary { cursor: pointer; padding: 12px 0; }
+    #syncIssues ul { max-height: 25vh; overflow: auto; }
+    #syncIssues li { margin: 8px 0 8px 16px; }
+    #syncOverlay button { min-height: 44px; }
+    #syncOverlay .sync-card {
+      max-height: 92vh;
+      overflow: auto;
       background: rgba(31, 41, 55, 0.5);
       border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 16px;
@@ -5344,12 +5370,16 @@
         <div class="progress-bar-fill" id="syncProgressFill"></div>
       </div>
 
-      <div class="sync-status" id="syncStatusText">Initializing...</div>
+      <div class="sync-status" role="status" id="syncStatusText">Initializing...</div>
+      <details id="syncIssues" hidden>
+        <summary>View affected reports</summary>
+        <ul></ul>
+      </details>
 
       <button type="button" class="retry-btn" id="syncHideBtn" style="display:none;margin-top:12px;background:transparent;box-shadow:none;border:1px solid rgba(255,255,255,.25);">
         Continue
       </button>
-      <button class="retry-btn" id="syncRetryBtn" onclick="performSync(true)">
+      <button class="retry-btn" id="syncRetryBtn">
         <i class="fas fa-redo"></i> Retry Sync
       </button>
     </div>
@@ -7012,7 +7042,7 @@
         const yes = ['y', 'yes', '1', 'true', 'upload', 'allot'];
         const sheetTokens = String(profile['sheets-autho'] || profile.sheets_autho || '').trim().toLowerCase().split(/[,;\s]+/);
         if (sheetTokens.indexOf('upload_center') !== -1 || sheetTokens.indexOf('unbilled_upload') !== -1) return true;
-        return ['nsc-upload-autho', 'stock-upload-autho', 'defective-upload-autho', 'docket-upload-autho', 'unbilled-upload-autho', 'pending-mc-sync-autho', 'capex-upload-autho', 'upload-center-autho'].some(function (k) {
+        return ['nsc-upload-autho', 'stock-upload-autho', 'defective-upload-autho', 'docket-upload-autho', 'unbilled-upload-autho', 'pending-mc-sync-autho', 'disconnection-sync-autho', 'capex-upload-autho', 'upload-center-autho'].some(function (k) {
           const raw = profile[k] != null ? profile[k] : profile[k.replace(/-/g, '_')];
           return yes.indexOf(String(raw || '').trim().toLowerCase()) !== -1;
         });
@@ -8187,11 +8217,20 @@
     });
 
     // --- Data Sync Logic (truly global scope for onclick handler) ---
+    let syncing = false;
+    let syncCloseTimer;
     function startManualSync() {
+      if (syncing || document.querySelector('.sync-btn-header.sync-warning')) {
+        document.getElementById('syncOverlay').style.display = 'flex';
+        return;
+      }
       performSync(true);
     }
 
-    async function performSync(isManual = false) {
+    async function performSync(isManual = false, retryFailed = false) {
+      if (syncing) return;
+      syncing = true;
+      clearTimeout(syncCloseTimer);
       const syncOverlay = document.getElementById('syncOverlay');
       const syncProgressFill = document.getElementById('syncProgressFill');
       const syncStatusText = document.getElementById('syncStatusText');
@@ -8204,75 +8243,72 @@
       const miniProgress = document.getElementById('syncProgressMini');
       const miniFill = document.getElementById('syncProgressMiniFill');
 
-      // Show full overlay only on manual sync or absolute first load
-      const showOverlay = isManual || !localStorage.getItem('mzoDataSynced');
-      
-      if (overlayTitle) overlayTitle.textContent = isManual ? 'Checking versions' : 'Preparing Data';
-      if (overlaySub) {
-        overlaySub.textContent = isManual
-          ? 'Reports download only when the stored copy is out of date.'
-          : 'Checking report versions. Files download only if they changed.';
+      const issues = document.getElementById('syncIssues');
+      const button = document.querySelector('.sync-btn-header');
+      const showOverlay = isManual || (!localStorage.getItem('mzo_last_sync_attempt') && !localStorage.getItem('mzoDataSynced'));
+      overlayTitle.textContent = retryFailed ? 'Retrying reports' : 'Checking reports';
+      overlaySub.textContent = 'You can continue using saved reports during this check.';
+      syncStatusText.textContent = 'Checking versions...';
+      syncStatusText.style.color = '';
+      syncIcon.className = 'fas fa-sync-alt sync-icon spinning';
+      syncIcon.style.color = '';
+      issues.hidden = true;
+      issues.open = false;
+      retryBtn.style.display = 'none';
+      hideBtn.style.display = 'inline-flex';
+      hideBtn.onclick = () => { syncOverlay.style.display = 'none'; };
+      if (showOverlay) syncOverlay.style.display = 'flex';
+      miniProgress.style.display = 'block';
+      miniFill.style.width = syncProgressFill.style.width = '0%';
+      let success = false;
+      try {
+        success = await syncAllData((completed, total, message) => {
+          const percent = total ? Math.round(completed * 100 / total) : 0;
+          syncProgressFill.style.width = miniFill.style.width = percent + '%';
+          syncStatusText.textContent = message;
+        }, { forceCheck: true, includeLazy: isManual, retryFailed });
+      } catch (error) {
+        console.warn('Report check interrupted', error);
+      } finally {
+        syncing = false;
+        miniProgress.style.display = 'none';
       }
-
-      if (showOverlay && syncOverlay) {
-        syncOverlay.style.display = 'flex';
-        syncOverlay.style.opacity = '1';
-        syncIcon.className = 'fas fa-sync-alt sync-icon spinning';
-        syncIcon.style.color = '';
-        if (syncStatusText) syncStatusText.style.color = '';
-        if (retryBtn) retryBtn.style.display = 'none';
-        if (hideBtn) {
-          hideBtn.style.display = 'inline-flex';
-          hideBtn.onclick = function () {
-            syncOverlay.style.opacity = '0';
-            setTimeout(function () { syncOverlay.style.display = 'none'; }, 300);
-          };
-        }
+      const stats = window.mzoDataHub.lastSyncStats;
+      const failures = stats.failures || [];
+      const saved = failures.filter(item => item.cached).length;
+      const complete = success && !stats.failed && stats.checked === stats.total;
+      button.classList.toggle('sync-warning', !complete);
+      button.title = complete ? 'Check report versions' : 'Sync incomplete. View details and retry';
+      button.setAttribute('aria-label', button.title);
+      syncIcon.className = complete ? 'fas fa-check-circle sync-icon' : 'fas fa-exclamation-triangle sync-icon';
+      syncIcon.style.color = syncStatusText.style.color = complete ? '#6ee7b7' : '#fbbf24';
+      overlayTitle.textContent = complete ? 'Check complete' : 'Sync incomplete';
+      overlaySub.textContent = (stats.updated || 0) + ' updated / ' + (stats.current || 0) + ' current'
+        + (stats.deferred ? ' / ' + stats.deferred + ' checked on opening' : '');
+      if (complete) {
+        syncStatusText.textContent = retryFailed ? 'Retry successful' : 'Reports checked successfully';
+        syncCloseTimer = setTimeout(hideBtn.onclick, 1800);
+      } else {
+        const last = localStorage.getItem('mzo_last_sync_success');
+        syncStatusText.textContent = (failures.length
+          ? [saved && (saved + (saved === 1 ? ' saved copy may be outdated' : ' saved copies may be outdated')),
+             failures.length > saved && ((failures.length - saved) + ' unavailable')].filter(Boolean).join(' / ')
+          : 'The check was interrupted. Try again.')
+          + (last ? ' | Last complete check ' + new Date(last).toLocaleString('en-IN') : '');
+        issues.hidden = !failures.length;
+        issues.querySelector('summary').textContent = 'View affected reports (' + failures.length + ')';
+        issues.querySelector('ul').replaceChildren(...failures.map(item => {
+          const li = document.createElement('li');
+          li.textContent = item.label + ' - ' + item.reason + '. ' +
+            (item.cached ? 'Saved copy' + (item.fetched ? ' last checked ' + item.fetched : '') : 'Unavailable');
+          return li;
+        }));
+        retryBtn.textContent = failures.length ? 'Retry failed' : 'Retry sync';
+        retryBtn.onclick = () => performSync(true, failures.length > 0);
+        retryBtn.style.display = 'inline-flex';
       }
-
-      if (miniProgress) miniProgress.style.display = 'block';
-
-      const success = await syncAllData((completed, total, statusMsg) => {
-        const percent = total ? Math.round((completed / total) * 100) : 0;
-        if (showOverlay) {
-            if (syncProgressFill) syncProgressFill.style.width = `${percent}%`;
-            if (syncStatusText) syncStatusText.textContent = `${statusMsg} (${percent}%)`;
-        }
-        if (miniFill) miniFill.style.width = `${percent}%`;
-      }, {
-        forceCheck: true,
-        includeLazy: isManual
-      });
-
-      const stats = window.mzoDataHub && window.mzoDataHub.lastSyncStats;
-      const doneMsg = stats
-        ? ('Checked ' + stats.checked + ' · ' + (stats.updated ? stats.updated + ' updated' : 'All up to date'))
-        : 'Sync Complete!';
-
-      if (showOverlay && syncOverlay) {
-          syncStatusText.textContent = doneMsg;
-          syncStatusText.style.color = "#10b981";
-          syncIcon.className = 'fas fa-check-circle sync-icon';
-          syncIcon.style.color = "#10b981";
-          if (hideBtn) hideBtn.style.display = 'none';
-          if (retryBtn) retryBtn.style.display = 'none';
-      }
-
-      if (window.mzoDataHub && typeof window.mzoDataHub.markSyncComplete === 'function') {
-        window.mzoDataHub.markSyncComplete();
-      }
-
       if (typeof initExecutiveChart === 'function') initExecutiveChart(0, true);
-
-      setTimeout(() => {
-        if (showOverlay && syncOverlay) syncOverlay.style.opacity = '0';
-        if (miniProgress) miniProgress.style.display = 'none';
-        
-        setTimeout(() => {
-          if (showOverlay && syncOverlay) syncOverlay.style.display = 'none';
-          if (window.mzoDocketBriefing) window.mzoDocketBriefing.schedule();
-        }, 500);
-      }, 800);
+      if (window.mzoDocketBriefing) window.mzoDocketBriefing.schedule();
     }
 
     // --- Executive Loss Chart Logic ---

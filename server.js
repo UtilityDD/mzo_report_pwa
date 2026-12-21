@@ -1589,7 +1589,7 @@ async function docketRequest(req, res) {
         if (!codes.length || (!admin && scope.unscoped && !zoneCode)) return res.sendStatus(403);
         const full = scope.unscoped && (admin || !(user.region_code || user.division_code || user.ccc_code));
         if (scope.unscoped && !full) return res.sendStatus(403);
-        const canUpload = admin || /^y$/i.test(user['docket-upload-autho']);
+        const canUpload = admin || flagAuthoYes_(user['docket-upload-autho']);
         if (publish && !canUpload) return res.sendStatus(403);
         const payload = { zone, codes, full, action: publish ? 'publish' : 'meta', download: !publish && req.query.download === '1' };
         const scopeId = crypto.createHash('sha256').update(JSON.stringify([user.Username, zone, codes, full])).digest('hex');
