@@ -283,6 +283,11 @@
         }
         .dk-bar-fill { height: 100%; border-radius: 999px; background: var(--mzo-brand, #3b82f6); }
         .dk-sub-txt { font-size: 0.71rem; color: var(--mzo-text-2, #94a3b8); }
+        .dk-trend-empty {
+            display: inline-flex; align-items: center; margin-left: 4px; padding: 2px 8px;
+            border-radius: 999px; border: 1px dashed var(--mzo-line, #334155);
+            font-size: 0.7rem; color: var(--mzo-text-2, #94a3b8); white-space: nowrap;
+        }
 
         /* Pagination Footer */
         .dk-pager {
@@ -652,6 +657,47 @@
                 return out;
             }
 
+            // Zone-aware config (cached by mzo_scope.js) for Regional Office bulk codes.
+            let zonesCfg = null;
+            let zonesCfgPromise = null;
+            function ensureZonesConfig() {
+                if (zonesCfg) return Promise.resolve(zonesCfg);
+                if (zonesCfgPromise) return zonesCfgPromise;
+                try {
+                    const cached = localStorage.getItem('mzo_zones_config_v1');
+                    if (cached) { zonesCfg = JSON.parse(cached); return Promise.resolve(zonesCfg); }
+                } catch (_) {}
+                zonesCfgPromise = fetch('/config/zones.json', { cache: 'no-cache' })
+                    .then(r => (r && r.ok ? r.json() : null))
+                    .then(cfg => {
+                        if (cfg && cfg.zones) {
+                            zonesCfg = cfg;
+                            try { localStorage.setItem('mzo_zones_config_v1', JSON.stringify(cfg)); } catch (_) {}
+                        }
+                        return zonesCfg;
+                    })
+                    .catch(() => null);
+                return zonesCfgPromise;
+            }
+            function bulkOfficeFromCode(code) {
+                const m = /^(\d{3})0000$/.exec(String(code || '').trim());
+                if (!m || !zonesCfg || !zonesCfg.zones) return null;
+                const zoneId = (window.MzoScope && typeof window.MzoScope.getZoneId === 'function' ? window.MzoScope.getZoneId() : '') || zonesCfg.defaultZone || 'malda';
+                const z = zonesCfg.zones[zoneId];
+                if (!z || !z.regions) return null;
+                for (const [regName, r] of Object.entries(z.regions)) {
+                    if (String((r && r.prefix) || '') === m[1]) {
+                        return {
+                            region: regName,
+                            division: regName + ' Regional Bulk',
+                            ccc: regName + ' Regional Office (Bulk)',
+                            code
+                        };
+                    }
+                }
+                return null;
+            }
+
             function resolveOfficeMeta(row) {
                 const code = String(row.ccc_code || '').trim();
                 const divCode = String(row.Divn_code || code.slice(0, 4)).trim();
@@ -660,11 +706,18 @@
                 let division = (scope && typeof scope.divisionNameOf === 'function') ? scope.divisionNameOf(code || divCode) : '';
                 let ccc = (scope && typeof scope.cccNameOf === 'function') ? scope.cccNameOf(code) : '';
 
-                // Regional Office bulk consumer rows (e.g. 6610000, 6620000, 6630000)
-                if (!ccc && /0000$/.test(code)) {
-                    const rawName = String(row.ccc_name || '').replace(/-\d+$/, '').trim();
-                    ccc = rawName || ((region ? region + ' ' : '') + 'Regional Office (Bulk)');
-                    if (!division) division = (region ? region + ' ' : '') + 'Regional Bulk';
+                // Regional Office bulk consumer rows (e.g. 6610000, 6620000, 6630000), resolved from config/zones.json
+                if (/0000$/.test(code)) {
+                    const bulk = bulkOfficeFromCode(code);
+                    if (bulk) {
+                        region = bulk.region;
+                        division = bulk.division;
+                        ccc = bulk.ccc;
+                    } else if (!ccc) {
+                        const rawName = String(row.ccc_name || '').replace(/-\d+$/, '').trim();
+                        ccc = rawName || ((region ? region + ' ' : '') + 'Regional Office (Bulk)');
+                        if (!division) division = (region ? region + ' ' : '') + 'Regional Bulk';
+                    }
                 }
                 if (!ccc) ccc = String(row.ccc_name || code || 'Unknown').replace(/-\d+$/, '').trim();
                 if (!division) division = divCode || 'Other Division';
@@ -892,6 +945,27 @@
                 nextBtn.disabled = page >= totalPages;
             }
 
+            function renderHeaderTrend(baseRows) {
+                const zEl = document.getElementById('dkZoneSpark');
+                if (!zEl || !window.MzoTrendSpark || typeof window.MzoTrendSpark.inlineHtml !== 'function') return;
+                if (!trendData) return;
+                let level = 'zone';
+                let name = 'total';
+                if (cccSel.value) { level = 'ccc'; name = cccSel.value; }
+                else if (divSel.value) { level = 'division'; name = divSel.value; }
+                else if (regionSel.value) { level = 'region'; name = regionSel.value; }
+                const liveCount = (baseRows || getBaseOfficeRows()).length;
+                const html = window.MzoTrendSpark.inlineHtml(trendData, level, name, liveCount);
+                if (html) {
+                    zEl.innerHTML = html;
+                } else {
+                    const hasDays = !!(trendData.days && trendData.days.length);
+                    zEl.innerHTML = '<span class="dk-trend-empty" title="' +
+                        (hasDays ? 'No snapshot for this office yet' : 'Daily trend starts after the first snapshot upload') + '">' +
+                        (hasDays ? 'No trend for this office yet' : 'Trend starts after first upload') + '</span>';
+                }
+            }
+
             function renderOfficeTable(rows) {
                 lastExportRows = rows;
                 pagerEl.hidden = true;
@@ -923,7 +997,7 @@
                 tbodyEl.innerHTML = list.map(g => {
                     const pct = Math.round((g.total / maxTot) * 100);
                     const sparkHtml = (window.MzoTrendSpark && trendData && typeof window.MzoTrendSpark.inlineHtml === 'function')
-                        ? window.MzoTrendSpark.inlineHtml(trendData, officeLevel, g.key) : '';
+                        ? window.MzoTrendSpark.inlineHtml(trendData, officeLevel, g.key, g.total) : '';
                     return `<tr data-offkey="${esc(g.key)}">
                         <td>
                             <strong>${esc(g.key)}</strong> ${sparkHtml}
@@ -1014,6 +1088,7 @@
                 officeLvlSeg.hidden = activeTab !== 'offices';
 
                 const baseRows = getBaseOfficeRows();
+                renderHeaderTrend(baseRows);
                 renderSafetyBar(baseRows);
                 renderKpis(baseRows);
 
@@ -1210,13 +1285,11 @@
                 if (window.MzoTrendSpark && typeof window.MzoTrendSpark.load === 'function') {
                     window.MzoTrendSpark.load('docket').then(t => {
                         trendData = t;
-                        const zEl = document.getElementById('dkZoneSpark');
-                        if (zEl && typeof window.MzoTrendSpark.inlineHtml === 'function') {
-                            zEl.innerHTML = window.MzoTrendSpark.inlineHtml(t, 'zone', 'total');
-                        }
+                        renderHeaderTrend(getBaseOfficeRows());
                         if (activeTab === 'offices' && allRows.length) renderAll();
                     }).catch(() => {});
                 }
+                await ensureZonesConfig();
 
                 let cachedCsv = null;
                 if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub._peek === 'function') {

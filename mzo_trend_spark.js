@@ -13,6 +13,8 @@
   let chartInst = null;
   let activeRange = '90';
   let showSecondary = false;
+  const showMetrics = { tech: false, crit: false, sla48: false };
+  let histRows = [];
   let injected = false;
 
   function esc(v) {
@@ -137,6 +139,23 @@
       }
       .mzo-tp-admin button { border-color:#ef4444; color:#ef4444; cursor:pointer; }
       .mzo-tp-note { font-size:0.75rem; opacity:0.75; margin-top:8px; }
+      .mzo-tp-empty { font-size:0.8rem; padding:14px 12px; margin-top:10px; border-radius:9px; border:1px dashed rgba(148,163,184,0.35); opacity:0.85; }
+      .mzo-tp-docket-metrics { display:none; align-items:center; gap:10px; flex-wrap:wrap; }
+      .mzo-tp-docket-metrics label { display:inline-flex; align-items:center; gap:4px; font-size:0.75rem; opacity:0.9; cursor:pointer; }
+      .mzo-tp-hist { margin-top:12px; }
+      .mzo-tp-hist-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; font-size:0.75rem; font-weight:700; }
+      .mzo-tp-csv {
+        border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit;
+        font-size:0.72rem; font-weight:600; padding:3px 9px; border-radius:6px; cursor:pointer;
+      }
+      .mzo-tp-csv:hover { border-color:#3b82f6; color:#60a5fa; }
+      .mzo-tp-hist-wrap { overflow:auto; max-height:230px; border:1px solid rgba(148,163,184,0.22); border-radius:8px; }
+      .mzo-tp-table { width:100%; border-collapse:collapse; font-size:0.75rem; font-variant-numeric:tabular-nums; }
+      .mzo-tp-table th { position:sticky; top:0; background:var(--mzo-surface, #0f172a); text-align:right; padding:6px 8px; font-size:0.67rem; text-transform:uppercase; letter-spacing:0.04em; opacity:0.8; border-bottom:1px solid rgba(148,163,184,0.22); white-space:nowrap; }
+      html[data-mzo-theme="light"] .mzo-tp-table th, html[data-bs-theme="light"] .mzo-tp-table th { background:#ffffff; }
+      .mzo-tp-table th:first-child, .mzo-tp-table td:first-child { text-align:left; }
+      .mzo-tp-table td { padding:5px 8px; text-align:right; border-bottom:1px solid rgba(148,163,184,0.12); white-space:nowrap; }
+      .mzo-tp-table tr:last-child td { border-bottom:0; }
     `;
     document.head.appendChild(style);
 
@@ -170,10 +189,23 @@
             <input type="checkbox" id="mzoTpSecChk" />
             <span id="mzoTpSecLbl">Show aged</span>
           </label>
+          <div class="mzo-tp-docket-metrics" id="mzoTpDocketMetrics">
+            <label><input type="checkbox" id="mzoTpTechChk" /> Technical</label>
+            <label><input type="checkbox" id="mzoTpCritChk" /> Critical</label>
+            <label><input type="checkbox" id="mzoTpSlaChk" /> &gt;48h</label>
+          </div>
         </div>
-        <div class="mzo-tp-chart-wrap"><canvas id="mzoTpCanvas"></canvas></div>
+        <div class="mzo-tp-empty" id="mzoTpEmpty" hidden></div>
+        <div class="mzo-tp-chart-wrap" id="mzoTpChartWrap"><canvas id="mzoTpCanvas"></canvas></div>
         <div class="mzo-tp-note" id="mzoTpNote"></div>
         <div class="mzo-tp-stats" id="mzoTpStats"></div>
+        <div class="mzo-tp-hist" id="mzoTpHist" hidden>
+          <div class="mzo-tp-hist-head">
+            <span>Daily History</span>
+            <button type="button" class="mzo-tp-csv" id="mzoTpCsvBtn">CSV</button>
+          </div>
+          <div class="mzo-tp-hist-wrap"><table class="mzo-tp-table" id="mzoTpTable"></table></div>
+        </div>
         <div class="mzo-tp-admin" id="mzoTpAdmin">
           <span>Admin: drop a bad snapshot day</span>
           <div style="display:flex;gap:6px;align-items:center;">
@@ -202,6 +234,20 @@
       showSecondary = !!e.target.checked;
       renderModal();
     });
+
+    wrap.querySelector('#mzoTpTechChk').addEventListener('change', (e) => {
+      showMetrics.tech = !!e.target.checked;
+      renderModal();
+    });
+    wrap.querySelector('#mzoTpCritChk').addEventListener('change', (e) => {
+      showMetrics.crit = !!e.target.checked;
+      renderModal();
+    });
+    wrap.querySelector('#mzoTpSlaChk').addEventListener('change', (e) => {
+      showMetrics.sla48 = !!e.target.checked;
+      renderModal();
+    });
+    wrap.querySelector('#mzoTpCsvBtn').addEventListener('click', exportModalCsv);
 
     wrap.querySelector('#mzoTpDelBtn').addEventListener('click', async () => {
       if (!activeModal) return;
@@ -250,6 +296,17 @@
     for (let i = 0; i < keys.length; i++) {
       if (normName(keys[i]) === nk) return bucket[keys[i]];
     }
+    // Regional Office bulk rows can appear as "Malda Regional Office" or "Malda Regional Office (Bulk)".
+    const bulkCore = (v) => normName(v)
+      .replace(/\(bulk\)/g, '')
+      .replace(/\b(regional office|regional bulk|bulk)\b/g, '')
+      .replace(/\s+/g, ' ').trim();
+    const targetCore = bulkCore(officeName);
+    if (targetCore) {
+      for (let i = 0; i < keys.length; i++) {
+        if (bulkCore(keys[i]) === targetCore) return bucket[keys[i]];
+      }
+    }
     return null;
   }
 
@@ -257,20 +314,24 @@
     const ser = lookupSeries(payload, level, officeName);
     if (!ser || !Array.isArray(ser.total)) return [];
     const pts = [];
+    const numAt = (arr, i) => (arr && arr[i] != null && !isNaN(arr[i])) ? Number(arr[i]) : null;
     for (let i = 0; i < payload.days.length; i++) {
       const v = ser.total[i];
       if (v == null || isNaN(v)) continue;
       pts.push({
         date: payload.days[i],
         total: Number(v),
-        over30: ser.over30 && ser.over30[i] != null ? Number(ser.over30[i]) : null
+        over30: numAt(ser.over30, i),
+        tech: numAt(ser.tech, i),
+        crit: numAt(ser.crit, i),
+        sla48: numAt(ser.sla48, i)
       });
     }
     if (typeof liveCount === 'number' && !isNaN(liveCount) && liveCount > 0 && pts.length) {
       const last = pts[pts.length - 1];
       const todayIso = new Date().toISOString().slice(0, 10);
       if (last.date < todayIso && last.total !== liveCount) {
-        pts.push({ date: 'Live', total: liveCount, over30: null, isLive: true });
+        pts.push({ date: 'Live', total: liveCount, over30: null, tech: null, crit: null, sla48: null, isLive: true });
       }
     }
     return pts;
@@ -283,7 +344,9 @@
         cls: 'mzo-tp-flat',
         color: '#3b82f6',
         shortText: cur != null ? 'Day 1' : '—',
-        fullText: pts && pts.length === 1 ? 'Day 1 baseline (' + fmtDateShort(pts[0].date) + ')' : 'No snapshots yet'
+        fullText: pts && pts.length === 1
+          ? 'Day 1 recorded (' + fmtDateShort(pts[0].date) + ') — trend starts after next daily upload'
+          : 'No snapshots yet'
       };
     }
     const cur = pts[pts.length - 1].total;
@@ -325,14 +388,13 @@
       '</svg>';
   }
 
-  function pillHtml(dataset, level, officeName, liveCount, prefix) {
-    const st = stateByDataset[dataset];
-    if (!st || !st.data || !st.data.days || !st.data.days.length) return '';
-    const pts = buildPoints(st.data, level, officeName, liveCount);
+  function pillFromPayload(dataset, payload, level, officeName, liveCount, prefix) {
+    if (!payload || !Array.isArray(payload.days) || !payload.days.length) return '';
+    const pts = buildPoints(payload, level, officeName, liveCount);
     if (!pts.length) return '';
     const d = deltaInfo(pts);
     const svg = sparklineSvg(pts.map((p) => p.total), d.color);
-    const sDs = String(dataset).replace(/'/g, "\\'");
+    const sDs = String(dataset || payload.dataset || 'docket').replace(/'/g, "\\'");
     const sLvl = String(level).replace(/'/g, "\\'");
     const sName = String(officeName).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
     const sCnt = typeof liveCount === 'number' && !isNaN(liveCount) ? liveCount : 'null';
@@ -345,6 +407,50 @@
       '</button>';
   }
 
+  function pillHtml(dataset, level, officeName, liveCount, prefix) {
+    const ds = String(dataset || '').toLowerCase();
+    const st = stateByDataset[ds];
+    return pillFromPayload(ds, st && st.data, level, officeName, liveCount, prefix);
+  }
+
+  function inlineHtml(payload, level, officeName, liveCount, prefix) {
+    if (!payload) return '';
+    return pillFromPayload(payload.dataset || 'docket', payload, level || 'zone', officeName || '', liveCount, prefix);
+  }
+
+  function csvCell(v) {
+    const s = v == null ? '' : String(v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  function exportModalCsv() {
+    if (!activeModal) return;
+    const st = stateByDataset[activeModal.dataset];
+    const payload = st && st.data;
+    if (!payload) return;
+    const pts = buildPoints(payload, activeModal.level, activeModal.name, activeModal.liveCount).filter((p) => !p.isLive);
+    if (!pts.length) return;
+    const head = ['Date', 'Open', 'Technical', 'Critical', '>48h', 'Daily Change'];
+    const lines = [head.join(',')];
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      const prev = i > 0 ? pts[i - 1] : null;
+      const delta = prev ? (p.total - prev.total) : '';
+      lines.push([p.date, p.total, p.tech == null ? '' : p.tech, p.crit == null ? '' : p.crit,
+        p.sla48 == null ? '' : p.sla48, delta === '' ? '' : (delta > 0 ? '+' + delta : String(delta))]
+        .map(csvCell).join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = activeModal.dataset + '_trend_' + String(activeModal.name || 'zone').replace(/[^a-z0-9]+/gi, '_') + '_' +
+      new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 200);
+  }
+
   async function renderModal() {
     if (!activeModal) return;
     const st = stateByDataset[activeModal.dataset];
@@ -353,8 +459,55 @@
     const wrap = document.getElementById('mzoTrendBackdrop');
     if (!wrap) return;
 
+    const isDocket = activeModal.dataset === 'docket' || payload.dataset === 'docket';
+    const titleEl = wrap.querySelector('#mzoTpTitle');
+    titleEl.textContent = activeModal.level === 'zone'
+      ? (payload.zoneName || payload.label || 'Trend')
+      : (activeModal.name || payload.label || 'Trend');
+    wrap.querySelector('#mzoTpLvl').textContent = String(activeModal.level || '').toUpperCase();
+    const secWrap = wrap.querySelector('#mzoTpSecWrap');
+    const metricsWrap = wrap.querySelector('#mzoTpDocketMetrics');
+    const emptyEl = wrap.querySelector('#mzoTpEmpty');
+    const chartWrap = wrap.querySelector('#mzoTpChartWrap');
+    const histEl = wrap.querySelector('#mzoTpHist');
+    if (isDocket) {
+      secWrap.style.display = 'none';
+      metricsWrap.style.display = 'inline-flex';
+      wrap.querySelector('#mzoTpTechChk').checked = !!showMetrics.tech;
+      wrap.querySelector('#mzoTpCritChk').checked = !!showMetrics.crit;
+      wrap.querySelector('#mzoTpSlaChk').checked = !!showMetrics.sla48;
+    } else {
+      secWrap.style.display = 'inline-flex';
+      metricsWrap.style.display = 'none';
+    }
+    wrap.querySelector('#mzoTpSecLbl').textContent = 'Show ' + (payload.secondaryLabel || 'Aged');
+
     const allPts = buildPoints(payload, activeModal.level, activeModal.name, activeModal.liveCount);
-    if (!allPts.length) return;
+    const adminEl = wrap.querySelector('#mzoTpAdmin');
+    if (payload.canDelete && payload.days && payload.days.length) {
+      adminEl.classList.add('show');
+      wrap.querySelector('#mzoTpDelSel').innerHTML = payload.days.slice().reverse().map((day) =>
+        '<option value="' + esc(day) + '">' + esc(day) + '</option>'
+      ).join('');
+    } else {
+      adminEl.classList.remove('show');
+    }
+
+    if (!allPts.length) {
+      if (chartInst) { chartInst.destroy(); chartInst = null; }
+      wrap.querySelector('#mzoTpCur').textContent = '—';
+      const deltaEl = wrap.querySelector('#mzoTpDelta');
+      deltaEl.className = 'mzo-tp-badge mzo-tp-flat';
+      deltaEl.textContent = 'No snapshots yet';
+      wrap.querySelector('#mzoTpAvg').textContent = '';
+      wrap.querySelector('#mzoTpNote').textContent = '';
+      wrap.querySelector('#mzoTpStats').innerHTML = '';
+      chartWrap.style.display = 'none';
+      histEl.hidden = true;
+      emptyEl.hidden = false;
+      emptyEl.textContent = 'Trend starts after the first daily snapshot upload.';
+      return;
+    }
 
     let pts = allPts;
     if (activeRange !== 'all' && allPts.length > 1) {
@@ -372,8 +525,6 @@
     let hi = pts[0], lo = pts[0];
     pts.forEach((p) => { if (p.total > hi.total) hi = p; if (p.total < lo.total) lo = p; });
 
-    wrap.querySelector('#mzoTpTitle').textContent = activeModal.name || payload.label || 'Trend';
-    wrap.querySelector('#mzoTpLvl').textContent = String(activeModal.level || '').toUpperCase();
     wrap.querySelector('#mzoTpCur').textContent = latest.total.toLocaleString('en-IN');
     const deltaEl = wrap.querySelector('#mzoTpDelta');
     deltaEl.className = 'mzo-tp-badge ' + d.cls;
@@ -384,10 +535,17 @@
       ? ('Avg ' + avg.toLocaleString('en-IN') + ' (' + (vsAvg > 0 ? '+' : '') + vsAvg.toLocaleString('en-IN') + ' vs avg)')
       : (payload.label || '');
 
-    wrap.querySelector('#mzoTpSecLbl').textContent = 'Show ' + (payload.secondaryLabel || 'Aged');
-    wrap.querySelector('#mzoTpNote').textContent = pts.length < 2
-      ? 'Day 1 baseline recorded on ' + fmtDateShort(pts[0].date) + '. Next daily update will automatically draw the trend curve.'
-      : '';
+    if (pts.length < 2) {
+      chartWrap.style.display = 'none';
+      emptyEl.hidden = false;
+      emptyEl.textContent = 'Day 1 recorded — trend starts after next daily upload';
+      wrap.querySelector('#mzoTpNote').textContent = '';
+    } else {
+      chartWrap.style.display = '';
+      emptyEl.hidden = true;
+      emptyEl.textContent = '';
+      wrap.querySelector('#mzoTpNote').textContent = '';
+    }
 
     wrap.querySelector('#mzoTpStats').innerHTML =
       '<div class="mzo-tp-stat"><div class="mzo-tp-stat-k">Period High</div><div class="mzo-tp-stat-v">' + hi.total.toLocaleString('en-IN') + '</div><div class="mzo-tp-stat-s">' + esc(fmtDateShort(hi.date)) + '</div></div>' +
@@ -395,14 +553,29 @@
       '<div class="mzo-tp-stat"><div class="mzo-tp-stat-k">Average</div><div class="mzo-tp-stat-v">' + avg.toLocaleString('en-IN') + '</div><div class="mzo-tp-stat-s">' + activeRange.toUpperCase() + ' window</div></div>' +
       '<div class="mzo-tp-stat"><div class="mzo-tp-stat-k">Snapshots</div><div class="mzo-tp-stat-v">' + pts.length + '</div><div class="mzo-tp-stat-s">' + esc(fmtDateShort(pts[0].date)) + (pts.length > 1 ? ' → ' + esc(fmtDateShort(latest.date)) : '') + '</div></div>';
 
-    const adminEl = wrap.querySelector('#mzoTpAdmin');
-    if (payload.canDelete && payload.days.length) {
-      adminEl.classList.add('show');
-      wrap.querySelector('#mzoTpDelSel').innerHTML = payload.days.slice().reverse().map((day) =>
-        '<option value="' + esc(day) + '">' + esc(day) + '</option>'
-      ).join('');
+    if (isDocket) {
+      histEl.hidden = false;
+      const hist = allPts.filter((p) => !p.isLive);
+      histRows = hist;
+      const rowsHtml = hist.map((p, idx) => {
+        const prev = idx > 0 ? hist[idx - 1] : null;
+        const delta = prev ? (p.total - prev.total) : null;
+        const deltaHtml = delta == null ? '—' : '<span class="' + (delta > 0 ? 'mzo-tp-bad' : (delta < 0 ? 'mzo-tp-good' : 'mzo-tp-flat')) + '">' + (delta > 0 ? '+' : '') + delta + '</span>';
+        return '<tr><td>' + esc(fmtDateShort(p.date)) + '</td><td>' + p.total.toLocaleString('en-IN') + '</td><td>' +
+          (p.tech == null ? '—' : p.tech.toLocaleString('en-IN')) + '</td><td>' +
+          (p.crit == null ? '—' : p.crit.toLocaleString('en-IN')) + '</td><td>' +
+          (p.sla48 == null ? '—' : p.sla48.toLocaleString('en-IN')) + '</td><td>' + deltaHtml + '</td></tr>';
+      }).reverse().join('');
+      wrap.querySelector('#mzoTpTable').innerHTML =
+        '<thead><tr><th>Date</th><th>Open</th><th>Technical</th><th>Critical</th><th>&gt;48h</th><th>Daily Change</th></tr></thead><tbody>' + rowsHtml + '</tbody>';
     } else {
-      adminEl.classList.remove('show');
+      histEl.hidden = true;
+      wrap.querySelector('#mzoTpTable').innerHTML = '';
+    }
+
+    if (pts.length < 2) {
+      if (chartInst) { chartInst.destroy(); chartInst = null; }
+      return;
     }
 
     await ensureChartJs();
@@ -442,7 +615,26 @@
         pointHoverRadius: 0
       });
     }
-    if (showSecondary && pts.some((p) => p.over30 != null)) {
+    if (isDocket) {
+      const extras = [
+        { key: 'tech', label: 'Technical', color: '#f59e0b' },
+        { key: 'crit', label: 'Critical', color: '#ef4444' },
+        { key: 'sla48', label: '>48h Overdue', color: '#f97316' }
+      ];
+      extras.forEach((m) => {
+        if (!showMetrics[m.key] || !pts.some((p) => p[m.key] != null)) return;
+        datasets.push({
+          label: m.label,
+          data: pts.map((p) => p[m.key]),
+          borderColor: m.color,
+          backgroundColor: 'transparent',
+          borderWidth: 1.8,
+          tension: 0.25,
+          spanGaps: true,
+          pointRadius: 2.5
+        });
+      });
+    } else if (showSecondary && pts.some((p) => p.over30 != null)) {
       datasets.push({
         label: payload.secondaryLabel || 'Aged',
         data: pts.map((p) => p.over30),
@@ -492,7 +684,7 @@
     const p = fetch('/api/trend/' + encodeURIComponent(ds), { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data && data.status === 'success' && Array.isArray(data.days) && data.days.length) {
+        if (data && data.status === 'success' && Array.isArray(data.days)) {
           stateByDataset[ds] = { data };
           return data;
         }
@@ -529,6 +721,7 @@
     load,
     isReady,
     pillHtml,
+    inlineHtml,
     open,
     getData: (ds) => (stateByDataset[String(ds || '').toLowerCase()] || {}).data || null
   };

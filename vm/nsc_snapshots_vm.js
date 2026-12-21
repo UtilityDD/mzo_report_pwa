@@ -20,8 +20,28 @@ const DATASET_META = {
   pending_mc: { label: 'Pending Master Card', secondaryLabel: '>3 Months' },
   defective: { label: 'Defective Meter', secondaryLabel: '>10 Years' },
   cmo: { label: 'CMO Grievances', secondaryLabel: '>15 Days' },
-  docket: { label: 'Open Dockets', secondaryLabel: '>24 Hours' }
+  docket: { label: 'Open Dockets', secondaryLabel: '>48h Overdue' }
 };
+
+// Keep these sets aligned with docket.html (Critical / Technical fault classification).
+const DOCKET_CRITICAL_FAULTS = new Set([
+  'Conductor snap',
+  'Breakage or uprooting of pole',
+  'Flashing/Glowing',
+  'Dis. transformer problem'
+]);
+const DOCKET_TECHNICAL_FAULTS = new Set([
+  'Meter defective and No Power', 'Meter (Tampering)',
+  'Service (main) problem', 'Service (main) problem (UG cable)', 'Service(main) problem(OH Line)',
+  'Breakage or uprooting of pole', 'Flashing/Glowing', 'No power',
+  'Dis. transformer problem', 'Voltage fluctuation', 'Insulator break at pole',
+  'Earthing problem', 'Fuse problem', 'Alteration of Services',
+  'Load Shedding Problem', 'Bird fault', 'Conductor snap',
+  'LT wire problem', 'Sagging of wire', 'Single phasing',
+  'Voltage complaint', 'Cable fault', 'Cable fault where RMU exists',
+  'Cable fault where no RMU exists', 'Frequent tripping', 'Short circuit',
+  'Problem in Shifting of Meter', 'Tree fault'
+]);
 
 let cachedZonesConfig = null;
 const trendCache = Object.create(null);
@@ -101,8 +121,17 @@ function buildZoneLookup(zoneId) {
   for (const [regName, regObj] of Object.entries(z.regions)) {
     regionCanonical[regName.toLowerCase()] = regName;
     if (regObj.prefix) {
+      // Regional Office bulk consumer code (<regionPrefix>0000), derived from config/zones.json.
       const code = String(regObj.prefix).padEnd(7, '0');
-      byCode[code] = { code, region: regName, division: '', name: '' };
+      const bulk = {
+        code,
+        region: regName,
+        division: regName + ' Regional Bulk',
+        name: regName + ' Regional Office (Bulk)',
+        bulk: true
+      };
+      byCode[code] = bulk;
+      byName[bulk.name.toLowerCase()] = bulk;
     }
     if (Array.isArray(regObj.aliases)) {
       for (const a of regObj.aliases) regionCanonical[String(a).toLowerCase()] = regName;
@@ -173,6 +202,18 @@ function normalizeDateKey(raw) {
   return new Date().toISOString().slice(0, 10);
 }
 
+// Docket snapshots are keyed by reportDate in IST (one file per calendar day).
+function docketDateKey(raw) {
+  const s = String(raw || '').trim();
+  if (DATE_RE.test(s)) return s;
+  const parsed = parseFlexibleDate(s);
+  if (!parsed) return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) {
+    return new Date(parsed.getTime() + 19800000).toISOString().slice(0, 10);
+  }
+  return toIsoDate(parsed);
+}
+
 function readZoneTrend(zoneId, dataset) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
   const ds = String(dataset || 'nsc').trim().toLowerCase();
@@ -198,11 +239,44 @@ function readZoneTrend(zoneId, dataset) {
   const lookup = buildZoneLookup(z);
   const isCmo = ds === 'cmo';
   const days = [];
-  const zoneTotal = [];
-  const zoneOver30 = [];
   const regionMap = Object.create(null);
   const divisionMap = Object.create(null);
   const cccMap = Object.create(null);
+
+  const isDocket = ds === 'docket';
+  const metricKeys = isDocket ? ['total', 'sla48', 'tech', 'crit', 'over30'] : ['total', 'over30'];
+  const bucketOf = () => ({
+    total: 0, over30: 0, sla48: 0, tech: 0, crit: 0,
+    has: { total: false, over30: false, sla48: false, tech: false, crit: false }
+  });
+  const addRow = (bucket, o) => {
+    bucket.total += Number(o.total) || 0;
+    bucket.has.total = true;
+    const legacyAged = Number(o.over30 != null ? o.over30 : o.aged) || 0;
+    if (isDocket && o.sla48 != null) {
+      bucket.sla48 += Number(o.sla48) || 0;
+      bucket.has.sla48 = true;
+    } else {
+      bucket.over30 += legacyAged;
+      bucket.has.over30 = true;
+    }
+    if (o.tech != null) { bucket.tech += Number(o.tech) || 0; bucket.has.tech = true; }
+    if (o.crit != null) { bucket.crit += Number(o.crit) || 0; bucket.has.crit = true; }
+  };
+  const metricVal = (bucket, key) => {
+    if (!bucket) return null;
+    if (key === 'over30') {
+      if (isDocket) return bucket.has.sla48 ? bucket.sla48 : (bucket.has.over30 ? bucket.over30 : null);
+      return bucket.has.over30 ? bucket.over30 : null;
+    }
+    return bucket.has[key] ? bucket[key] : null;
+  };
+  const initSeries = (code) => {
+    const s = { total: [], over30: [] };
+    if (isDocket) { s.tech = []; s.crit = []; s.sla48 = []; }
+    if (code !== undefined) s.code = code;
+    return s;
+  };
 
   const parsedDays = [];
   for (const file of files) {
@@ -211,11 +285,10 @@ function readZoneTrend(zoneId, dataset) {
     try { doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch (_) { continue; }
     const working = (doc && doc.working) || doc || {};
     const offices = Array.isArray(working.offices) ? working.offices : [];
+    const dayZone = bucketOf();
     const dayReg = Object.create(null);
     const dayDiv = Object.create(null);
     const dayCcc = Object.create(null);
-    let zTot = 0;
-    let zO30 = 0;
 
     for (const o of offices) {
       let mapped;
@@ -231,65 +304,50 @@ function readZoneTrend(zoneId, dataset) {
         mapped = mapOfficeRow(o, lookup);
         if (!mapped) continue;
       }
-      const tot = Number(o.total) || 0;
-      const o30 = Number(o.over30 != null ? o.over30 : o.aged) || 0;
-      zTot += tot;
-      zO30 += o30;
+      addRow(dayZone, o);
 
       if (mapped.region) {
-        if (!dayReg[mapped.region]) dayReg[mapped.region] = { total: 0, over30: 0 };
-        dayReg[mapped.region].total += tot;
-        dayReg[mapped.region].over30 += o30;
+        if (!dayReg[mapped.region]) dayReg[mapped.region] = bucketOf();
+        addRow(dayReg[mapped.region], o);
         regionMap[mapped.region] = true;
       }
       if (mapped.division) {
-        if (!dayDiv[mapped.division]) dayDiv[mapped.division] = { total: 0, over30: 0 };
-        dayDiv[mapped.division].total += tot;
-        dayDiv[mapped.division].over30 += o30;
+        if (!dayDiv[mapped.division]) dayDiv[mapped.division] = bucketOf();
+        addRow(dayDiv[mapped.division], o);
         divisionMap[mapped.division] = true;
       }
       if (mapped.name) {
-        if (!dayCcc[mapped.name]) dayCcc[mapped.name] = { total: 0, over30: 0, code: mapped.code || '' };
-        dayCcc[mapped.name].total += tot;
-        dayCcc[mapped.name].over30 += o30;
+        if (!dayCcc[mapped.name]) dayCcc[mapped.name] = bucketOf();
+        addRow(dayCcc[mapped.name], o);
         cccMap[mapped.name] = mapped.code || cccMap[mapped.name] || '';
       }
     }
 
-    if (zTot <= 0 && offices.length === 0 && Number(working.total) > 0) {
-      zTot = Number(working.total) || 0;
-      zO30 = Number(working.over30 != null ? working.over30 : working.aged) || 0;
-    }
-    if (zTot <= 0) continue;
+    if (dayZone.total <= 0 && offices.length === 0 && Number(working.total) > 0) addRow(dayZone, working);
+    if (dayZone.total <= 0) continue;
 
-    parsedDays.push({ dateKey, zTot, zO30, dayReg, dayDiv, dayCcc });
+    parsedDays.push({ dateKey, dayZone, dayReg, dayDiv, dayCcc });
   }
 
+  const zoneOut = initSeries();
   const regionOut = {};
   const divisionOut = {};
   const cccOut = {};
-  for (const r of Object.keys(regionMap)) regionOut[r] = { total: [], over30: [] };
-  for (const d of Object.keys(divisionMap)) divisionOut[d] = { total: [], over30: [] };
-  for (const c of Object.keys(cccMap)) cccOut[c] = { code: cccMap[c], total: [], over30: [] };
+  for (const r of Object.keys(regionMap)) regionOut[r] = initSeries();
+  for (const d of Object.keys(divisionMap)) divisionOut[d] = initSeries();
+  for (const c of Object.keys(cccMap)) cccOut[c] = initSeries(cccMap[c]);
 
   for (const pd of parsedDays) {
     days.push(pd.dateKey);
-    zoneTotal.push(pd.zTot);
-    zoneOver30.push(pd.zO30);
+    for (const key of metricKeys) zoneOut[key].push(metricVal(pd.dayZone, key));
     for (const r of Object.keys(regionOut)) {
-      const hit = pd.dayReg[r];
-      regionOut[r].total.push(hit ? hit.total : null);
-      regionOut[r].over30.push(hit ? hit.over30 : null);
+      for (const key of metricKeys) regionOut[r][key].push(metricVal(pd.dayReg[r], key));
     }
     for (const d of Object.keys(divisionOut)) {
-      const hit = pd.dayDiv[d];
-      divisionOut[d].total.push(hit ? hit.total : null);
-      divisionOut[d].over30.push(hit ? hit.over30 : null);
+      for (const key of metricKeys) divisionOut[d][key].push(metricVal(pd.dayDiv[d], key));
     }
     for (const c of Object.keys(cccOut)) {
-      const hit = pd.dayCcc[c];
-      cccOut[c].total.push(hit ? hit.total : null);
-      cccOut[c].over30.push(hit ? hit.over30 : null);
+      for (const key of metricKeys) cccOut[c][key].push(metricVal(pd.dayCcc[c], key));
     }
   }
 
@@ -300,8 +358,9 @@ function readZoneTrend(zoneId, dataset) {
     dataset: ds,
     label: meta.label,
     secondaryLabel: meta.secondaryLabel,
+    metrics: isDocket ? ['tech', 'crit', 'sla48'] : [],
     days,
-    zone: { total: zoneTotal, over30: zoneOver30 },
+    zone: zoneOut,
     region: regionOut,
     division: divisionOut,
     ccc: cccOut
@@ -427,14 +486,16 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
       byKey[k].total++; byKey[k].over30 += aged;
     }
   } else if (dataset === 'docket') {
-    const iCcc = idx(['CCC_CODE']);
+    const iCcc = idx(['CCC_CODE', 'CCC']);
     const iSupp = idx(['CCC_NAME', 'SUPP_OFF']);
     const iCrn = idx(['DOC_CRN_DT']);
+    const iProb = idx(['PROB_TYPE', 'PROBLEM_TYPE']);
     // Compare local wall times at the actual IST upload time or end of a past reporting day.
     const nowIst = new Date(Date.now() + 19800000);
-    const dateKey = explicitReportDate || nowIst.toISOString().slice(0, 10);
+    const dateKey = docketDateKey(explicitReportDate);
     const refMs = Math.min(Date.parse(dateKey + 'T23:59:59Z'), nowIst.getTime());
     detectedDate = dateKey;
+    let tech = 0, crit = 0, sla48 = 0;
     for (let i = 1; i < rows.length; i++) {
       const c = rows[i];
       const mapped = mapOfficeRow({
@@ -442,14 +503,37 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
         supp: iSupp >= 0 ? c[iSupp] : ''
       }, lookup);
       if (!mapped) continue;
+      const prob = iProb >= 0 ? String(c[iProb] || '').trim() : '';
+      const isCrit = DOCKET_CRITICAL_FAULTS.has(prob) ? 1 : 0;
+      const isTech = DOCKET_TECHNICAL_FAULTS.has(prob) ? 1 : 0;
       const d = iCrn >= 0 ? parseFlexibleDate(c[iCrn]) : null;
       const created = d && Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
-      const aged = d && (refMs - created) > 86400000 ? 1 : 0;
-      total++; over30 += aged;
+      const aged48 = d && (refMs - created) > 172800000 ? 1 : 0;
+      total++;
+      tech += isTech;
+      crit += isCrit;
+      sla48 += aged48;
       const k = mapped.code || mapped.name;
-      if (!byKey[k]) byKey[k] = { ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name, total: 0, over30: 0 };
-      byKey[k].total++; byKey[k].over30 += aged;
+      if (!byKey[k]) byKey[k] = {
+        ccc: mapped.code, region: mapped.region, division: mapped.division, supp: mapped.name,
+        total: 0, tech: 0, crit: 0, sla48: 0
+      };
+      const row = byKey[k];
+      row.total++; row.tech += isTech; row.crit += isCrit; row.sla48 += aged48;
     }
+    over30 = sla48;
+    return {
+      reportDate: dateKey,
+      working: {
+        kind: dataset,
+        total,
+        over30,
+        tech,
+        crit,
+        sla48,
+        offices: Object.values(byKey)
+      }
+    };
   }
 
   return {
@@ -483,10 +567,12 @@ function recordSnapshot(zoneId, dataset, reportDate, csvText) {
   };
   const tmp = path.join(dir, `.${dateKey}.json.tmp.${process.pid}`);
   const target = path.join(dir, `${dateKey}.json`);
+  const overwritten = fs.existsSync(target);
   fs.writeFileSync(tmp, JSON.stringify(doc), 'utf8');
+  // One file per calendar day: a second publish on the same day replaces that day's snapshot.
   fs.renameSync(tmp, target);
   delete trendCache[z + ':' + ds];
-  return { dataset: ds, reportDate: dateKey, total: sum.working.total, over30: sum.working.over30, offices: sum.working.offices.length };
+  return { dataset: ds, reportDate: dateKey, overwritten, total: sum.working.total, over30: sum.working.over30, offices: sum.working.offices.length };
 }
 
 function recordSnapshotFromGz(zoneId, dataset, reportDate) {
@@ -525,9 +611,10 @@ async function readBody(req) {
 async function handle(req, res, url) {
   try {
     const p = url.pathname;
-    if (req.method === 'GET' && (p === '/api/zones-vm/nsc-snapshots' || p === '/api/zones-vm/trends')) {
+    const trendPathDs = /^\/api\/zones-vm\/trends\/([a-z_]+)$/.exec(p);
+    if (req.method === 'GET' && (p === '/api/zones-vm/nsc-snapshots' || p === '/api/zones-vm/trends' || trendPathDs)) {
       const zoneId = url.searchParams.get('zone') || url.searchParams.get('zoneId') || 'malda';
-      const dataset = p === '/api/zones-vm/nsc-snapshots' ? 'nsc' : (url.searchParams.get('dataset') || 'nsc');
+      const dataset = p === '/api/zones-vm/nsc-snapshots' ? 'nsc' : (trendPathDs ? trendPathDs[1] : (url.searchParams.get('dataset') || 'nsc'));
       return jsonOut(res, 200, readZoneTrend(zoneId, dataset));
     }
     if (req.method === 'POST' && (p === '/api/zones-vm/nsc-snapshots/record' || p === '/api/zones-vm/trends/record')) {

@@ -273,9 +273,65 @@ async function googleFlow(port, admin, fixtureDir) {
   }
 }
 
+function snapshotFlow(fixtureDir) {
+  process.env.MZO_ZONES_DATA_DIR = path.join(fixtureDir, 'zones');
+  delete process.env.MZO_ZONES_CONFIG;
+  const snaps = require('../vm/nsc_snapshots_vm');
+  const docket = require('../lib/mzo_docket_upload');
+  const row = (div, code, name, doc, con, prob, dt) =>
+    [div, code, name, doc, con, '', '', '', prob, '', dt];
+  const day1 = docket.csv([
+    row('6611', '6611108', 'Fulbari', '101', '1', 'Conductor snap', '29/01/2025 08:00:00'),
+    row('6610', '6610000', 'Malda Regional Office', '102', '2', 'No power', '01/02/2025 09:00:00')
+  ]);
+  const day2a = docket.csv([
+    row('6611', '6611108', 'Fulbari', '201', '3', 'Supply', '02/02/2025 09:00:00'),
+    row('6611', '6611108', 'Fulbari', '202', '4', 'Supply', '02/02/2025 09:30:00'),
+    row('6610', '6610000', 'Malda Regional Office', '203', '5', 'Supply', '02/02/2025 10:00:00')
+  ]);
+  const day2b = docket.csv([
+    row('6610', '6610000', 'Malda Regional Office', '204', '6', 'Supply', '02/02/2025 10:00:00')
+  ]);
+  const day3 = docket.csv([
+    row('6611', '6611108', 'Fulbari', '301', '7', 'Flashing/Glowing', '01/02/2025 00:00:00')
+  ]);
+  // Write days out of order; Feb 2 is recorded twice so only its latest upload stays.
+  snaps.recordSnapshot('malda', 'docket', '2025-02-03', day3);
+  const first = snaps.recordSnapshot('malda', 'docket', '2025-02-01', day1);
+  assert.strictEqual(first.overwritten, false);
+  const second = snaps.recordSnapshot('malda', 'docket', '2025-02-02', day2a);
+  assert.strictEqual(second.overwritten, false);
+  const third = snaps.recordSnapshot('malda', 'docket', '2025-02-02', day2b);
+  assert.strictEqual(third.overwritten, true);
+  const dir = path.join(fixtureDir, 'zones', 'malda', 'trends', 'docket');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), [
+    '2025-02-01.json', '2025-02-02.json', '2025-02-03.json'
+  ]);
+  const latest = JSON.parse(fs.readFileSync(path.join(dir, '2025-02-02.json'), 'utf8'));
+  assert.strictEqual(latest.working.total, 1, 'same-day publish overwrites the snapshot');
+  const bulkOffice = latest.working.offices.find((o) => o.ccc === '6610000');
+  assert.ok(bulkOffice, 'Regional Office bulk code is stored in the daily snapshot');
+  assert.deepStrictEqual(Object.keys(bulkOffice).sort(),
+    ['ccc', 'crit', 'division', 'region', 'sla48', 'supp', 'tech', 'total']);
+  const trend = snaps.readZoneTrend('malda', 'docket');
+  assert.deepStrictEqual(trend.days, ['2025-02-01', '2025-02-02', '2025-02-03']);
+  assert.deepStrictEqual(trend.zone.total, [2, 1, 1]);
+  assert.deepStrictEqual(trend.zone.tech, [2, 0, 1]);
+  assert.deepStrictEqual(trend.zone.crit, [1, 0, 1]);
+  assert.deepStrictEqual(trend.zone.sla48, [1, 0, 1]);
+  assert.deepStrictEqual(trend.zone.over30, [1, 0, 1]);
+  assert.deepStrictEqual(trend.region.Malda.total, [2, 1, 1]);
+  assert.deepStrictEqual(trend.division['Malda'].total, [1, null, 1]);
+  assert.deepStrictEqual(trend.division['Malda Regional Bulk'].total, [1, 1, null]);
+  assert.strictEqual(trend.ccc['Malda Regional Office (Bulk)'].code, '6610000');
+  assert.deepStrictEqual(trend.ccc['Malda Regional Office (Bulk)'].total, [1, 1, null]);
+  assert.deepStrictEqual(trend.ccc['Fulbari'].total, [1, null, 1]);
+}
+
 async function main() {
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mzo-fixture-'));
   if (fs.existsSync(USERS_FILE)) fs.unlinkSync(USERS_FILE);
+  snapshotFlow(fixtureDir);
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'vm', 'stock_allotment_vm.js')], {
     env: Object.assign({}, process.env, {
@@ -293,6 +349,14 @@ async function main() {
 
     let res = await request(port, 'GET', '/api/login-vm/users');
     assert.strictEqual(res.status, 401);
+
+    res = await request(port, 'GET', '/api/zones-vm/trends/docket?zone=malda', {
+      headers: { 'X-MZO-VM-SECRET': SECRET }
+    });
+    assert.strictEqual(res.status, 200);
+    const vmDocketTrend = JSON.parse(res.body);
+    assert.deepStrictEqual(vmDocketTrend.days, ['2025-02-01', '2025-02-02', '2025-02-03']);
+    assert.ok(vmDocketTrend.metrics.includes('tech') && vmDocketTrend.metrics.includes('crit') && vmDocketTrend.metrics.includes('sla48'));
 
     res = await request(port, 'POST', '/api/login-vm/import', {
       headers: { 'X-MZO-VM-SECRET': SECRET },
@@ -379,6 +443,12 @@ async function main() {
 
       const admin = { Cookie: 'mzo_session=' + adminPayload + '.' + adminSignature };
       await googleFlow(appPort, admin, fixtureDir);
+      const trendRes = await request(appPort, 'GET', '/api/trend/docket', { headers: admin });
+      assert.strictEqual(trendRes.status, 200);
+      const apiDocketTrend = JSON.parse(trendRes.body);
+      assert.deepStrictEqual(apiDocketTrend.days.slice(-3), ['2025-02-01', '2025-02-02', '2025-02-03']);
+      assert.strictEqual(apiDocketTrend.dataset, 'docket');
+      assert.strictEqual(apiDocketTrend.canDelete, true);
       const oldPayload = Buffer.from(JSON.stringify({
         profile: { Username: 'retired-fixture', role: 'user' }, expiry: Date.now() + 60000
       })).toString('base64');
