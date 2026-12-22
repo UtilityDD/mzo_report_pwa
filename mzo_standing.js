@@ -381,6 +381,8 @@
   };
   var REGION_LOSS = {
     Malda: [/^malda\s+region$/i, /^malda$/i],
+    'Uttar Dinajpur': [/^u\/dinajpur\s+region$/i, /^uttar\s+dinajpur/i, /^raiganj\s+region$/i],
+    'Dakshin Dinajpur': [/^d\/dinajpur\s+region$/i, /^dakshin\s+dinajpur/i, /^balurghat\s+region$/i],
     Raiganj: [/^u\/dinajpur\s+region$/i, /^uttar\s+dinajpur/i],
     Balurghat: [/^d\/dinajpur\s+region$/i, /^dakshin\s+dinajpur/i]
   };

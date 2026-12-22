@@ -35,16 +35,16 @@
         Gazole: { prefix: '6613', cccs: ['Gazole', 'Aiho', 'Pandua', 'Bamongola', 'Old Malda'] }
       }
     },
-    Raiganj: {
-      aliases: ['raiganj', 'uttar dinajpur', 'u/dinajpur', 'ud', 'u/d', 'uttar dinajpur region', 'u/dinajpur region', 'u_dinajpur'],
+    'Uttar Dinajpur': {
+      aliases: ['uttar dinajpur', 'raiganj', 'u/dinajpur', 'ud', 'u/d', 'uttar dinajpur region', 'u/dinajpur region', 'u_dinajpur'],
       prefix: '662',
       divisions: {
         Raiganj: { prefix: '6621', cccs: ['Itahar', 'Hemtabad', 'Kaliyaganj', 'Raiganj', 'Birnagar', 'Karandighi'] },
         Islampur: { prefix: '6622', cccs: ['Islampur', 'Chopra', 'Dalkhola', 'Goalpokher', 'Kanki'] }
       }
     },
-    Balurghat: {
-      aliases: ['balurghat', 'dakshin dinajpur', 'd/dinajpur', 'dd', 'd/d', 'dakshin dinajpur region', 'd/dinajpur region', 'd_dinajpur'],
+    'Dakshin Dinajpur': {
+      aliases: ['dakshin dinajpur', 'balurghat', 'd/dinajpur', 'dd', 'd/d', 'dakshin dinajpur region', 'd/dinajpur region', 'd_dinajpur'],
       prefix: '663',
       divisions: {
         Balurghat: { prefix: '6631', cccs: ['Balurghat', 'Tapan', 'Kumarganj', 'Hili', 'Patiram'] },

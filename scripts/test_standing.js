@@ -101,8 +101,8 @@ assert.strictEqual(card(cards, 'capex').value, 150000, 'division includes substa
 assert.strictEqual(card(cards, 'atc').value, 25);
 assert.strictEqual(card(cards, 'atc').rankText, '2nd of 2');
 
-// Region login (Raiganj = U/Dinajpur in the loss sheet).
-const regScope = { level: 'region', cccs: new Set(), divisions: new Set(), regions: new Set(['Raiganj']) };
+// Region login (Uttar Dinajpur = U/Dinajpur in the loss sheet).
+const regScope = { level: 'region', cccs: new Set(), divisions: new Set(), regions: new Set(['Uttar Dinajpur']) };
 cards = S.compute(Scope, regScope, sources, {});
 assert.strictEqual(card(cards, 'atc').value, 19);
 assert.strictEqual(card(cards, 'atc').rankText, '1st of 2');
@@ -147,7 +147,7 @@ const cm = T.cmoFigures(Scope, [
 ]);
 assert.strictEqual(cm.zone, 2);
 assert.strictEqual(cm.region.Malda, 1);
-assert.strictEqual(cm.region.Raiganj, 1);
+assert.strictEqual(cm.region['Uttar Dinajpur'], 1);
 const homeSrc = { nsc: [{ APPL_NO: 'A1', CCC_CODE: '6611108', DelaySerial: '6' }], mc: [], defective: [], cmo: [{ District: 'Malda', 'Pending With': 'SE' }], docket: [], dd: [] };
 const homeCcc = S.compute(Scope, cccScope, homeSrc, {}, S.HOME_KEYS);
 assert.deepStrictEqual(homeCcc.map((c) => c.key), S.HOME_KEYS);
@@ -185,8 +185,8 @@ assert.strictEqual(dd7.amount.zone, 350000);
 assert.strictEqual(dd7.ccc.Fulbari, 2);
 assert.strictEqual(dd7.amount.ccc.Fulbari, 150000);
 assert.strictEqual(dd7.division.Malda, 2);
-assert.strictEqual(dd7.region.Raiganj, 1);
-assert.strictEqual(dd7.amount.region.Raiganj, 200000);
+assert.strictEqual(dd7.region['Uttar Dinajpur'], 1);
+assert.strictEqual(dd7.amount.region['Uttar Dinajpur'], 200000);
 const ddHomeCcc = S.compute(Scope, cccScope, { dd: ddRows, _now: ddNow }, {}, ['dd7']);
 assert.strictEqual(ddHomeCcc[0].value, 2);
 assert.strictEqual(ddHomeCcc[0].amount, 150000);
