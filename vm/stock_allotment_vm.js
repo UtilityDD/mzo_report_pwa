@@ -12,6 +12,7 @@ const logsVm = require('./activity_logs_vm');
 const nscSnapshotsVm = require('./nsc_snapshots_vm');
 const docketVm = require('./docket_vm');
 const disconVm = require('./disconnection_vm');
+const unbilledMruVm = require('./unbilled_mru_vm');
 
 const PORT = Number(process.env.PORT || 3817);
 const PB_URL = String(process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
@@ -287,6 +288,9 @@ async function handleApi(req, res) {
   }
   if (url.pathname.startsWith('/api/discon-vm/')) {
     return disconVm.handle(req, res, url);
+  }
+  if (url.pathname.startsWith('/api/unbilled-vm/')) {
+    return unbilledMruVm.handle(req, res, url);
   }
   if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots') || url.pathname.startsWith('/api/zones-vm/trends')) {
     return nscSnapshotsVm.handle(req, res, url);

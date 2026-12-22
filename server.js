@@ -3877,8 +3877,102 @@ app.get('/api/unbilled/meta', (req, res) => {
     return res.json({
         status: 'success',
         canUpload: canUploadUnbilled_(req.user),
-        configured: Boolean(unbilledScriptUrl_() && UNBILLED_SHEET_SECRET)
+        vmConfigured: stockAllotmentVmConfigured_(),
+        configured: Boolean(stockAllotmentVmConfigured_() || (unbilledScriptUrl_() && UNBILLED_SHEET_SECRET))
     });
+});
+
+app.get('/api/unbilled/vm/meta', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
+    try {
+        const zoneId = userZoneId_(req.user) || 'malda';
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/unbilled-vm/meta?zone=' + encodeURIComponent(zoneId), {
+            headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            signal: AbortSignal.timeout(10000)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok) return res.status(502).json({ status: 'error', message: data.message || 'VM meta failed' });
+        return res.json({ status: 'success', canUpload: canUploadUnbilled_(req.user), meta: data.meta || {} });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message });
+    }
+});
+
+app.get('/api/unbilled/vm/trends', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
+    try {
+        const zoneId = userZoneId_(req.user) || 'malda';
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/unbilled-vm/trends?zone=' + encodeURIComponent(zoneId), {
+            headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            signal: AbortSignal.timeout(10000)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok) return res.status(502).json({ status: 'error', message: data.message || 'VM trends failed' });
+        return res.json({ status: 'success', zoneId, days: data.days || [] });
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message });
+    }
+});
+
+app.post('/api/unbilled/publish-mru-vm', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!canUploadUnbilled_(req.user)) {
+        return res.status(403).json({ status: 'error', message: 'Forbidden: Billing Progress upload access required.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM bridge is not configured.' });
+    }
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const rows = Array.isArray(body.rows) ? body.rows : [];
+        if (!rows.length) return res.status(400).json({ status: 'error', message: 'No MRU rows provided.' });
+
+        // Enforce uploader office scope so CCC/Division uploaders can only update their own offices
+        const zoneId = userZoneId_(req.user) || 'malda';
+        const config = require('./config/zones.json');
+        const scope = require('./mzo_scope')({ ...req.user, zone_id: zoneId }, config);
+        const admin = isPortalAdmin_(req.user);
+        if (!admin && !scope.isUnscoped()) {
+            const outOfScope = [...new Set(rows.map((r) => String(r.CCC_CODE || '').trim()).filter((c) => c && !scope.matchRow({ CCC_CODE: c })))];
+            if (outOfScope.length) {
+                return res.status(403).json({
+                    status: 'error',
+                    message: 'Out-of-scope office code(s): ' + outOfScope.join(', ')
+                });
+            }
+        }
+
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/unbilled-vm/publish?zone=' + encodeURIComponent(zoneId), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET
+            },
+            body: JSON.stringify({
+                zoneId,
+                uploadedBy: req.user.Username || req.user.username || 'user',
+                rows
+            })
+        });
+        const vmData = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || vmData.status !== 'success') {
+            return res.status(502).json({ status: 'error', message: vmData.message || ('VM publish failed (HTTP ' + vmRes.status + ')') });
+        }
+        try {
+            await logAdminAction(req, 'publish_unbilled_mru_vm', {
+                target: `zones/${zoneId}/unbilled`,
+                details: `Published Billing Progress MRU: ${(vmData.updatedCccs || []).length} CCC(s), ${vmData.rowsIncoming || 0} MRUs (total ${vmData.rowsTotal || 0})`
+            });
+        } catch (_) {}
+        return res.json(vmData);
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
 });
 
 app.post('/api/unbilled/publish', async (req, res) => {

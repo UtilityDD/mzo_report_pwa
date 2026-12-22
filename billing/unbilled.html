@@ -2,1070 +2,869 @@
 <html lang="en" data-mzo-ui>
 
 <head>
-  <meta charset="UTF-8" />
-  <script src="/mzo_errors.js"></script>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Unbilled Consumers - MZO Reports</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-  <script src="/mzo_data_hub.js?v=92"></script>
-  <script src="/mzo_scope.js?v=2"></script>
-  <script src="/mzo_present.js" defer></script>
-  <script src="/home-button.js" defer></script>
-  <script src="/auth.js" defer></script>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background: var(--mzo-bg, #0f172a);
-      color: var(--mzo-text, #f1f5f9);
-      line-height: 1.45;
-    }
-    .topbar {
-      position: sticky; top: 0; z-index: 40;
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      min-height: 52px; padding: 8px 16px;
-      background: var(--mzo-surface, #1e293b);
-      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-    }
-    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .topbar-title { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .topbar-sub { font-size: 11.5px; color: var(--mzo-text-2, #94a3b8); white-space: nowrap; }
-    .topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      min-height: 38px; padding: 0 12px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
-      background: var(--mzo-surface-2, rgba(255, 255, 255, 0.04));
-      color: var(--mzo-text, #f1f5f9);
-      font: 600 12.5px/1 'Inter', sans-serif; cursor: pointer; white-space: nowrap;
-    }
-    .btn:hover { border-color: var(--mzo-brand, #6366f1); color: var(--mzo-brand, #818cf8); }
-    .btn-primary {
-      background: var(--mzo-brand-solid, #4f46e5); color: #ffffff; border-color: transparent;
-    }
-    .btn-primary:hover { opacity: 0.92; color: #ffffff; }
-    .filter-toggle { display: none; }
+    <meta charset="UTF-8">
+    <script src="/mzo_errors.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Billing Progress</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script src="/auth.js?v=429"></script>
+    <script src="/mzo_data_hub.js"></script>
+    <script src="/mzo_scope.js?v=3"></script>
+    <script src="/lib/mzo_unbilled_mru.js?v=1"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; width: 100%; overflow-x: hidden;
+            font-family: var(--mzo-font, 'Inter', system-ui, -apple-system, sans-serif);
+            background: var(--mzo-bg, #0f172a);
+            color: var(--mzo-text, #f1f5f9);
+            font-size: 13.5px;
+            line-height: 1.4;
+        }
+        .bp-shell { max-width: 1360px; margin: 0 auto; padding: 10px 14px 32px; }
 
-    .wrap { max-width: 1320px; margin: 0 auto; padding: 14px 16px 64px; }
+        /* Sticky Compact Header (NSC-inspired) */
+        .bp-top {
+            position: sticky; top: 0; z-index: 40;
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 7px 12px; margin-bottom: 8px;
+            box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.22));
+        }
+        .bp-top-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        }
+        .bp-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+        .bp-brand h1 { margin: 0; font-size: 1rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+        .bp-pill {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+            background: var(--mzo-brand-soft, rgba(59,130,246,0.14));
+            color: var(--mzo-brand, #60a5fa); font-variant-numeric: tabular-nums; white-space: nowrap;
+        }
+        .bp-pill--muted { background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8); border: 1px solid var(--mzo-line, #334155); }
+        .bp-actions { display: flex; align-items: center; gap: 6px; }
+        .bp-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            height: 31px; padding: 0 10px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }
+        .bp-btn:hover { border-color: var(--mzo-brand, #3b82f6); color: var(--mzo-brand, #60a5fa); }
+        .bp-btn-primary { background: var(--mzo-brand-solid, #2563eb); border-color: transparent; color: var(--mzo-on-brand, #fff); }
+        .bp-btn-primary:hover { opacity: 0.92; color: var(--mzo-on-brand, #fff); }
+        .bp-filter-toggle { display: none; }
 
-    .date-strip {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
-      margin-bottom: 12px; padding: 8px 12px; border-radius: 10px;
-      background: var(--mzo-surface, #1e293b);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-      font-size: 12.5px; color: var(--mzo-text-2, #94a3b8);
-    }
-    .date-strip strong { color: var(--mzo-text, #f1f5f9); font-weight: 700; }
-    .date-pill { display: inline-flex; align-items: center; gap: 6px; }
-    .offline-bar {
-      display: none; align-items: center; gap: 8px; margin-bottom: 12px;
-      padding: 8px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
-      background: var(--mzo-warn-soft, rgba(245, 158, 11, 0.16));
-      color: var(--mzo-warn, #fbbf24);
-      border: 1px solid var(--mzo-warn, rgba(245, 158, 11, 0.35));
-    }
-    .offline-bar.show { display: flex; }
+        /* Compact Filter Strip */
+        .bp-filters {
+            display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+            margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .bp-select, .bp-search {
+            height: 30px; padding: 0 8px; border-radius: 6px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.76rem; outline: none;
+        }
+        .bp-select { max-width: 165px; cursor: pointer; }
+        .bp-select:disabled { opacity: 0.5; cursor: not-allowed; }
+        .bp-search { width: 170px; }
+        .bp-seg {
+            display: inline-flex; align-items: center; padding: 2px; gap: 2px;
+            background: var(--mzo-surface-2, #0f172a); border: 1px solid var(--mzo-line, #334155); border-radius: 7px;
+        }
+        .bp-seg button {
+            border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+            padding: 3px 8px; border-radius: 5px; font: inherit; font-size: 0.73rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }
+        .bp-seg button.active { background: var(--mzo-brand-solid, #2563eb); color: var(--mzo-on-brand, #fff); }
+        .bp-clear {
+            height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--mzo-bad, #ef4444);
+            background: transparent; color: var(--mzo-bad, #ef4444);
+            font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; margin-left: auto;
+        }
+        .bp-clear[hidden] { display: none; }
 
-    .filters {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
-      padding: 12px; margin-bottom: 14px; border-radius: 12px;
-      background: var(--mzo-surface, #1e293b);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-    }
-    .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 11px; font-weight: 600; color: var(--mzo-text-2, #94a3b8); text-transform: uppercase; letter-spacing: 0.03em; }
-    .field select, .field input {
-      min-height: 38px; padding: 6px 10px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
-      background: var(--mzo-bg, #0f172a); color: var(--mzo-text, #f1f5f9);
-      font: 500 13px 'Inter', sans-serif;
-    }
+        /* Inline Upload Drawer */
+        .bp-upload-bar {
+            display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+            padding: 8px 12px; margin-bottom: 8px; border-radius: 9px;
+            background: var(--mzo-surface, #1e293b); border: 1px dashed var(--mzo-brand, #3b82f6);
+            font-size: 0.78rem;
+        }
+        .bp-upload-bar.open { display: flex; }
 
-    .kpi-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px;
-      margin-bottom: 14px;
-    }
-    .kpi {
-      text-align: left; padding: 12px 14px; border-radius: 12px; cursor: pointer;
-      background: var(--mzo-surface, #1e293b);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-      border-left: 4px solid var(--kpi-accent, var(--mzo-brand, #6366f1));
-      color: inherit; font: inherit; transition: border-color 0.15s, transform 0.12s;
-    }
-    .kpi:hover { border-color: var(--mzo-brand, #6366f1); }
-    .kpi.is-active { background: var(--mzo-brand-soft, rgba(99, 102, 241, 0.15)); border-color: var(--mzo-brand, #6366f1); }
-    .kpi.warn { --kpi-accent: var(--mzo-warn, #f59e0b); }
-    .kpi.bad { --kpi-accent: var(--mzo-bad, #ef4444); }
-    .kpi.ok { --kpi-accent: var(--mzo-ok, #10b981); }
-    .kpi-label { font-size: 11.5px; font-weight: 600; color: var(--mzo-text-2, #94a3b8); }
-    .kpi-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .kpi-val { font-size: 24px; font-weight: 700; line-height: 1.15; }
-    .kpi-pct { font-size: 12px; font-weight: 700; color: var(--mzo-text-2, #94a3b8); }
+        /* 5-Card Compact KPI Strip */
+        .bp-kpis {
+            display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px; margin-bottom: 10px;
+        }
+        .bp-kpi {
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-left: 3px solid var(--mzo-brand, #3b82f6);
+            border-radius: 9px; padding: 7px 10px;
+        }
+        .bp-kpi--ok   { border-left-color: var(--mzo-ok, #10b981); }
+        .bp-kpi--bad  { border-left-color: var(--mzo-bad, #ef4444); }
+        .bp-kpi--warn { border-left-color: var(--mzo-warn, #f59e0b); }
+        .bp-kpi--info { border-left-color: #a855f7; }
+        .bp-kpi-lbl { font-size: 0.67rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mzo-text-2, #94a3b8); }
+        .bp-kpi-val { font-size: 1.18rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; margin: 2px 0; display: flex; align-items: baseline; gap: 6px; }
+        .bp-kpi-pct { font-size: 0.75rem; font-weight: 700; }
+        .bp-kpi-sub { font-size: 0.7rem; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
 
-    .grid-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); gap: 14px; margin-bottom: 14px; }
-    .card {
-      background: var(--mzo-surface, #1e293b);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-      border-radius: 12px; padding: 14px;
-    }
-    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-    .card-head h2 { margin: 0; font-size: 14.5px; font-weight: 700; }
-    .card-head-right { display: inline-flex; align-items: center; gap: 8px; }
-    .btn-mini-dl {
-      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-      height: 28px; padding: 0 8px; border-radius: 6px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
-      background: transparent; color: var(--mzo-text-2, #94a3b8);
-      font: 600 11.5px/1 'Inter', sans-serif; cursor: pointer;
-    }
-    .btn-mini-dl:hover { color: var(--mzo-brand, #818cf8); border-color: var(--mzo-brand, #6366f1); }
-    .tab-bar {
-      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
-      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2)); padding-bottom: 10px;
-    }
-    .tab-btn {
-      min-height: 36px; padding: 0 12px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
-      background: transparent; color: var(--mzo-text-2, #94a3b8);
-      font: 600 12.5px/1 'Inter', sans-serif; cursor: pointer; white-space: nowrap;
-    }
-    .tab-btn:hover { color: var(--mzo-text, #f1f5f9); border-color: var(--mzo-brand, #6366f1); }
-    .tab-btn.is-active {
-      background: var(--mzo-brand-solid, #4f46e5); color: #ffffff; border-color: transparent;
-    }
-    .chart-box { position: relative; height: 240px; }
+        /* Tabs Bar */
+        .bp-ws-head {
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+        }
+        .bp-tabs {
+            display: inline-flex; gap: 3px; padding: 3px;
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155); border-radius: 9px;
+            overflow-x: auto; max-width: 100%;
+        }
+        .bp-tab {
+            border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+            padding: 5px 11px; border-radius: 6px; font: inherit; font-size: 0.77rem; font-weight: 700;
+            cursor: pointer; white-space: nowrap;
+        }
+        .bp-tab.active { background: var(--mzo-brand-solid, #2563eb); color: var(--mzo-on-brand, #fff); }
+        .bp-meta-txt { font-size: 0.75rem; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
 
-    .table-wrap { overflow-x: auto; max-height: 540px; border-radius: 10px; border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.16)); }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    thead th {
-      position: sticky; top: 0; z-index: 2;
-      padding: 10px 10px; text-align: left; font-size: 11px; font-weight: 700;
-      text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap;
-      background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #cbd5e1);
-      border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25));
-      cursor: pointer; user-select: none;
-    }
-    tbody td, tfoot td {
-      padding: 9px 10px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.12));
-      white-space: nowrap;
-    }
-    tbody tr:hover td { background: var(--mzo-surface-2, rgba(148, 163, 184, 0.08)); }
-    tfoot td { font-weight: 700; background: var(--mzo-surface-2, rgba(148, 163, 184, 0.1)); border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28)); }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .strong { font-weight: 700; }
-    tr.is-clickable { cursor: pointer; }
-    tr.is-clickable:hover td { background: var(--mzo-brand-soft, rgba(99, 102, 241, 0.14)); }
+        /* Table Card */
+        .bp-card {
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
+        }
+        .bp-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 70vh; }
+        .bp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.78rem; min-width: 720px; }
+        .bp-table th {
+            position: sticky; top: 0; z-index: 4;
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
+            font-size: 0.67rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+            padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--mzo-line, #334155); white-space: nowrap;
+        }
+        .bp-table th.num, .bp-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .bp-table td { padding: 6px 9px; border-bottom: 1px solid var(--mzo-line, #334155); vertical-align: middle; }
+        .bp-table tbody tr { transition: background 0.12s; }
+        .bp-table tbody tr.clickable { cursor: pointer; }
+        .bp-table tbody tr.clickable:hover td { background: var(--mzo-brand-soft, rgba(59,130,246,0.08)); }
+        .bp-table tfoot td {
+            position: sticky; bottom: 0; z-index: 3;
+            background: var(--mzo-surface-2, #0f172a); font-weight: 800;
+            border-top: 2px solid var(--mzo-line, #334155);
+        }
 
-    .drill-overlay {
-      position: fixed; inset: 0; z-index: 10050; display: none;
-      align-items: center; justify-content: center; padding: 12px;
-      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
-    }
-    .drill-overlay.open { display: flex; }
-    .drill-modal {
-      width: 100%; max-width: 1020px; max-height: 88vh;
-      display: flex; flex-direction: column; overflow: hidden;
-      background: var(--mzo-surface, #0f172a); color: var(--mzo-text, #f1f5f9);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.25)); border-radius: 14px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
-    }
-    .drill-head {
-      flex-shrink: 0;
-      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
-      padding: 14px 16px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-    }
-    .drill-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
-    .drill-tools {
-      flex-shrink: 0;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 10px 16px; border-bottom: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.14));
-    }
-    .drill-tools input[type="search"] {
-      flex: 1 1 220px; min-height: 36px; padding: 6px 10px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
-      background: var(--mzo-bg, #0f172a); color: inherit; font: 400 13px 'Inter', sans-serif;
-    }
-    .drill-tools select {
-      min-height: 36px; padding: 4px 10px; border-radius: 8px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
-      background: var(--mzo-bg, #0f172a); color: inherit; font: 500 12.5px 'Inter', sans-serif;
-    }
-    .drill-body { flex: 1 1 auto; overflow: auto; min-height: 160px; }
-    .drill-foot {
-      flex-shrink: 0;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 16px; border-top: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-      font-size: 12px; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums;
-    }
-    .drill-pager { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-    .drill-pager .pg-btn {
-      min-width: 30px; min-height: 30px; padding: 0 8px; border-radius: 7px;
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.28));
-      background: transparent; color: var(--mzo-text, #f1f5f9);
-      font: 600 12px 'Inter', sans-serif; cursor: pointer;
-    }
-    .drill-pager .pg-btn:hover:not(:disabled) { border-color: var(--mzo-brand, #6366f1); color: var(--mzo-brand, #818cf8); }
-    .drill-pager .pg-btn.is-active {
-      background: var(--mzo-brand, #6366f1); border-color: var(--mzo-brand, #6366f1); color: #fff;
-    }
-    .drill-pager .pg-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .drill-pager .pg-gap { padding: 0 4px; color: var(--mzo-text-2, #94a3b8); }
-    .drill-empty { padding: 28px 16px; text-align: center; color: var(--mzo-text-2, #94a3b8); font-size: 13px; }
+        .bp-cycle-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 4px;
+            font-size: 0.67rem; font-weight: 800; letter-spacing: 0.03em;
+        }
+        .cyc-mpr { background: rgba(59,130,246,0.16); color: #60a5fa; }
+        .cyc-qpr { background: rgba(168,85,247,0.18); color: #c084fc; }
+        .bp-date-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 999px;
+            font-size: 0.69rem; font-weight: 600; font-variant-numeric: tabular-nums;
+            background: rgba(148,163,184,0.14); color: var(--mzo-text-2, #94a3b8);
+        }
+        .bp-prog-wrap { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+        .bp-prog-track { width: 46px; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; }
+        .bp-prog-fill { height: 100%; border-radius: 999px; }
+        .bp-sub { font-size: 0.7rem; color: var(--mzo-text-2, #94a3b8); }
+        .txt-ok { color: var(--mzo-ok, #10b981); }
+        .txt-warn { color: var(--mzo-warn, #f59e0b); }
+        .txt-bad { color: var(--mzo-bad, #ef4444); }
 
-    .empty-state {
-      display: none; padding: 28px 18px; text-align: center; border-radius: 12px;
-      background: var(--mzo-surface, #1e293b);
-      border: 1px dashed var(--mzo-line, rgba(148, 163, 184, 0.35));
-    }
-    .empty-state.show { display: block; }
-    .empty-state h3 { margin: 0 0 8px; font-size: 16px; }
-    .empty-state p { margin: 0 auto 14px; max-width: 560px; font-size: 13px; color: var(--mzo-text-2, #94a3b8); }
-    .sql-preview {
-      max-width: 720px; margin: 12px auto 0; padding: 12px; border-radius: 10px;
-      text-align: left; font: 12px/1.45 ui-monospace, Consolas, monospace;
-      background: var(--mzo-bg, #0f172a); color: var(--mzo-text, #e2e8f0);
-      border: 1px solid var(--mzo-line, rgba(148, 163, 184, 0.2));
-      overflow-x: auto; white-space: pre;
-    }
+        .bp-pager {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 7px 12px; font-size: 0.75rem; color: var(--mzo-text-2, #94a3b8);
+            border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .bp-pager button {
+            height: 28px; padding: 0 9px; border-radius: 6px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.73rem; font-weight: 600; cursor: pointer;
+        }
+        .bp-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+        .bp-status { text-align: center; padding: 28px 14px; color: var(--mzo-text-2, #94a3b8); }
+        .bp-status.err { color: var(--mzo-bad, #ef4444); }
 
-    @media (max-width: 900px) {
-      .grid-2 { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 680px) {
-      .topbar { min-height: 46px; padding: 6px 12px; }
-      .topbar-sub { display: none; }
-      .btn { min-height: 44px; padding: 0 10px; }
-      .btn .btn-lbl { display: none; }
-      .filter-toggle { display: inline-flex; }
-      .filters { display: none; }
-      .filters.is-open { display: grid; grid-template-columns: 1fr 1fr; }
-    }
-  </style>
+        @media (max-width: 767px) {
+            .bp-shell { padding: 6px 8px 24px; }
+            .bp-top { padding: 6px 8px; }
+            .bp-brand h1 { font-size: 0.92rem; }
+            .bp-filter-toggle { display: inline-flex; min-width: 34px; padding: 0 8px; }
+            .bp-btn-lbl { display: none; }
+            .bp-filters { display: none; }
+            .bp-top.filters-open .bp-filters { display: flex; }
+            .bp-select, .bp-search { max-width: none; flex: 1 1 46%; min-height: 36px; }
+            .bp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+            .bp-kpi:first-child { grid-column: 1 / -1; }
+            .bp-kpi { padding: 6px 8px; }
+            .bp-kpi-val { font-size: 1.04rem; }
+        }
+    </style>
 </head>
 
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <i class="fas fa-receipt" aria-hidden="true" style="color: var(--mzo-brand, #818cf8);"></i>
-      <div>
-        <h1 class="topbar-title">Unbilled Consumers</h1>
-        <div class="topbar-sub" id="asOnLabel">Loading saved summary…</div>
-      </div>
-    </div>
-    <div class="topbar-actions">
-      <button type="button" class="btn filter-toggle" id="filterToggleBtn" aria-expanded="false">
-        <i class="fas fa-sliders-h" aria-hidden="true"></i><span class="btn-lbl">Filters</span>
-      </button>
-      <button type="button" class="btn" id="copySummaryBtn" title="Copy summary for WhatsApp">
-        <i class="fas fa-copy" aria-hidden="true"></i><span class="btn-lbl">Copy</span>
-      </button>
-      <button type="button" class="btn" id="exportCsvBtn" title="Download CSV">
-        <i class="fas fa-download" aria-hidden="true"></i><span class="btn-lbl">CSV</span>
-      </button>
-      <button type="button" class="btn btn-primary" id="refreshBtn" title="Refresh from Google Sheet">
-        <i class="fas fa-sync-alt" aria-hidden="true"></i><span class="btn-lbl">Refresh</span>
-      </button>
-    </div>
-  </header>
+    <div class="bp-shell">
+        <header class="bp-top" id="bpTop">
+            <div class="bp-top-row">
+                <div class="bp-brand">
+                    <h1>Billing Progress</h1>
+                    <span class="bp-pill" id="bpDatePill">Loading…</span>
+                    <span class="bp-pill bp-pill--muted" id="bpSchedulePill" hidden></span>
+                    <span class="bp-pill bp-pill--muted" id="bpFreshPill" hidden></span>
+                </div>
+                <div class="bp-actions">
+                    <button type="button" class="bp-btn bp-btn-primary" id="bpUploadToggleBtn" hidden title="Upload SAP WP*.TXT files">
+                        <i class="fas fa-cloud-upload-alt"></i><span class="bp-btn-lbl">Upload TXT</span>
+                    </button>
+                    <button type="button" class="bp-btn bp-filter-toggle" id="bpFilterToggle" aria-expanded="false" title="Filters">
+                        <i class="fas fa-sliders-h"></i>
+                    </button>
+                    <button type="button" class="bp-btn" id="bpExportBtn" title="Download active table as CSV">
+                        <i class="fas fa-download"></i><span class="bp-btn-lbl">CSV</span>
+                    </button>
+                </div>
+            </div>
 
-  <main class="wrap">
-    <div class="offline-bar" id="offlineBar" role="status">
-      <i class="fas fa-wifi-slash" aria-hidden="true"></i>
-      <span>Offline — showing last saved Unbilled Consumers snapshot.</span>
-    </div>
-    <div class="offline-bar" id="alertBar" role="status" style="display:none;">
-      <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
-      <span id="alertBarText"></span>
-    </div>
+            <div class="bp-filters" id="bpFilters">
+                <select id="regionFilter" class="bp-select" aria-label="Region"><option value="">All Regions</option></select>
+                <select id="divisionFilter" class="bp-select" aria-label="Division" disabled><option value="">All Divisions</option></select>
+                <select id="cccFilter" class="bp-select" aria-label="CCC" disabled><option value="">All CCCs</option></select>
 
-    <section class="filters" id="filterBar" aria-label="Filters">
-      <div class="field">
-        <label for="regionFilter">Region</label>
-        <select id="regionFilter"><option value="all">All Regions</option></select>
-      </div>
-      <div class="field">
-        <label for="divisionFilter">Division</label>
-        <select id="divisionFilter"><option value="all">All Divisions</option></select>
-      </div>
-      <div class="field">
-        <label for="cccFilter">CCC</label>
-        <select id="cccFilter"><option value="all">All CCCs</option></select>
-      </div>
-      <div class="field">
-        <label for="cycleFilter">Billing Cycle</label>
-        <select id="cycleFilter">
-          <option value="all">All Cycles</option>
-          <option value="Monthly">Monthly</option>
-          <option value="Quarterly">Quarterly (3-Mon)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="classFilter">Class</label>
-        <select id="classFilter"><option value="all">All Classes</option></select>
-      </div>
-      <div class="field">
-        <label for="searchInput">Search Office</label>
-        <input type="search" id="searchInput" placeholder="Type CCC or division…" />
-      </div>
-    </section>
+                <div class="bp-seg" id="bpCycleSeg" role="group" aria-label="Billing Cycle">
+                    <button type="button" data-cycle="ALL" class="active">All</button>
+                    <button type="button" data-cycle="MPR">Monthly (MPR)</button>
+                    <button type="button" data-cycle="QPR">Quarterly (QPR)</button>
+                </div>
 
-    <section class="empty-state" id="emptyState">
-      <h3>No Unbilled Consumers Data Yet</h3>
-      <p>Authorized users can export from DbVisualizer and publish via the unified <strong>Upload Data</strong> page, then tap <strong>Refresh</strong> here.</p>
-      <a href="/upload.html" class="btn btn-primary" style="text-decoration:none;"><i class="fas fa-cloud-upload-alt" aria-hidden="true"></i> Open Upload Data</a>
-    </section>
+                <select id="classFilter" class="bp-select" aria-label="Class"><option value="">All Classes</option></select>
+                <input type="search" id="bpSearch" class="bp-search" placeholder="Search MRU or CCC…" aria-label="Search MRU or CCC">
+                <button type="button" class="bp-clear" id="bpClearBtn" hidden>Reset</button>
+            </div>
+        </header>
 
-    <div id="reportContent" style="display:none;">
-      <div class="date-strip" id="dateStrip">
-        <span class="date-pill"><i class="far fa-calendar-alt" aria-hidden="true" style="color:var(--mzo-brand,#818cf8);"></i> Report Date: <strong id="reportDateVal">—</strong></span>
-        <span class="date-pill" id="mrPeriodPill" style="display:none;"><i class="far fa-clock" aria-hidden="true" style="color:var(--mzo-warn,#fbbf24);"></i> MR Schedule: <strong id="mrPeriodVal"></strong></span>
-      </div>
-      <section class="kpi-grid" id="kpiGrid" aria-label="Unbilled KPIs"></section>
+        <!-- Compact Multi-file WP*.TXT Upload Bar (authorized uploaders only) -->
+        <section class="bp-upload-bar" id="bpUploadBar" aria-label="Upload SAP Order/Bill Status TXT">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong>Upload SAP <code>WP*.TXT</code> (multi-file):</strong>
+                <input type="file" id="bpTxtInput" accept=".txt,.TXT" multiple style="font-size:0.75rem;">
+                <button type="button" class="bp-btn bp-btn-primary" id="bpTxtPublishBtn" disabled>Publish to VM</button>
+            </div>
+            <span id="bpTxtStatus" class="bp-sub">Drop or select one or more CCC Portion TXT files (existing CCCs replaced, others kept).</span>
+        </section>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>Detail Analysis</h2>
-          <div class="card-head-right">
-            <span class="topbar-sub" id="summaryCountNote"></span>
-            <button type="button" class="btn-mini-dl" id="dlTabCsvBtn" title="Download current tab CSV" aria-label="Download current tab CSV">
-              <i class="fas fa-download" aria-hidden="true"></i><span>CSV</span>
-            </button>
-          </div>
+        <!-- 5-Card Compact KPI Strip -->
+        <section class="bp-kpis" aria-label="Billing Progress Summary">
+            <div class="bp-kpi">
+                <div class="bp-kpi-lbl">Billable Consumers</div>
+                <div class="bp-kpi-val"><span id="kpiBillable">—</span></div>
+                <div class="bp-kpi-sub" id="kpiBillableSub">Live + New</div>
+            </div>
+            <div class="bp-kpi bp-kpi--ok">
+                <div class="bp-kpi-lbl">Billed</div>
+                <div class="bp-kpi-val"><span id="kpiBilled">—</span><span class="bp-kpi-pct txt-ok" id="kpiBilledPct"></span></div>
+                <div class="bp-kpi-sub" id="kpiBilledSub">Billing progress</div>
+            </div>
+            <div class="bp-kpi bp-kpi--bad">
+                <div class="bp-kpi-lbl">Unbilled</div>
+                <div class="bp-kpi-val"><span id="kpiUnbilled">—</span><span class="bp-kpi-pct txt-bad" id="kpiUnbilledPct"></span></div>
+                <div class="bp-kpi-sub">Open + Billable + Outsort</div>
+            </div>
+            <div class="bp-kpi bp-kpi--warn">
+                <div class="bp-kpi-lbl">Open Orders</div>
+                <div class="bp-kpi-val"><span id="kpiOpen">—</span></div>
+                <div class="bp-kpi-sub" id="kpiBillableOrdSub">MR pending</div>
+            </div>
+            <div class="bp-kpi bp-kpi--info">
+                <div class="bp-kpi-lbl">Outsorting</div>
+                <div class="bp-kpi-val"><span id="kpiOutsort">—</span></div>
+                <div class="bp-kpi-sub" id="kpiAmtSub">Validation hold</div>
+            </div>
+        </section>
+
+        <!-- Tabbed Table Bar -->
+        <div class="bp-ws-head">
+            <div class="bp-tabs" id="bpTabs" role="tablist">
+                <button type="button" class="bp-tab" data-tab="region" role="tab">Region-wise</button>
+                <button type="button" class="bp-tab" data-tab="division" role="tab">Division-wise</button>
+                <button type="button" class="bp-tab active" data-tab="ccc" role="tab">CCC-wise</button>
+                <button type="button" class="bp-tab" data-tab="class" role="tab">Class-wise</button>
+                <button type="button" class="bp-tab" data-tab="mru" role="tab">MRU-wise</button>
+            </div>
+            <span class="bp-meta-txt" id="bpTableMeta">Loading…</span>
         </div>
-        <div class="tab-bar" id="summaryTabBar" role="tablist" aria-label="Detail analysis view">
-          <button type="button" class="tab-btn" data-tab="region" role="tab" aria-selected="false">Region-wise</button>
-          <button type="button" class="tab-btn" data-tab="division" role="tab" aria-selected="false">Division-wise</button>
-          <button type="button" class="tab-btn is-active" data-tab="ccc" role="tab" aria-selected="true">CCC-wise</button>
-          <button type="button" class="tab-btn" data-tab="class" role="tab" aria-selected="false">Class-wise</button>
-          <button type="button" class="tab-btn" data-tab="parent" role="tab" aria-selected="false">Parent-wise</button>
-        </div>
-        <div class="table-wrap">
-          <table id="summaryTable">
-            <thead id="summaryTableHead"></thead>
-            <tbody id="summaryTableBody"></tbody>
-            <tfoot id="summaryTableFoot"></tfoot>
-          </table>
-        </div>
-      </section>
+
+        <!-- Main Table Card -->
+        <main class="bp-card">
+            <div id="bpStatus" class="bp-status">Loading Billing Progress…</div>
+            <div class="bp-table-wrap" id="bpTableWrap" hidden>
+                <table class="bp-table" id="bpTable">
+                    <thead id="bpThead"></thead>
+                    <tbody id="bpTbody"></tbody>
+                    <tfoot id="bpTfoot"></tfoot>
+                </table>
+            </div>
+            <div class="bp-pager" id="bpPager" hidden>
+                <span id="bpPagerInfo"></span>
+                <div style="display:flex;gap:4px;">
+                    <button type="button" id="bpPrevBtn">&lsaquo; Prev</button>
+                    <button type="button" id="bpNextBtn">Next &rsaquo;</button>
+                </div>
+            </div>
+        </main>
     </div>
-  </main>
 
-  <!-- Consumer-wise Drill-down Modal (for CCCs < 1,000 unbilled & Class breakdown) -->
-  <div class="drill-overlay" id="drillOverlay" role="dialog" aria-modal="true" aria-labelledby="drillTitle">
-    <div class="drill-modal">
-      <div class="drill-head">
-        <div>
-          <h3 id="drillTitle">Consumer Drill-down</h3>
-          <div class="topbar-sub" id="drillSub"></div>
-        </div>
-        <div class="card-head-right">
-          <button type="button" class="btn-mini-dl" id="drillCsvBtn" title="Download filtered consumer list"><i class="fas fa-download" aria-hidden="true"></i><span>CSV</span></button>
-          <button type="button" class="btn" id="drillCloseBtn" aria-label="Close" style="min-height:36px;padding:0 12px;">×</button>
-        </div>
-      </div>
-      <div class="drill-tools" id="drillTools">
-        <input type="search" id="drillSearch" placeholder="Search Con ID, Name, Meter No, Portion, Parent…" />
-        <select id="drillPageSize" aria-label="Rows per page">
-          <option value="25" selected>25 / page</option>
-          <option value="50">50 / page</option>
-          <option value="100">100 / page</option>
-        </select>
-      </div>
-      <div class="drill-body" id="drillBody"></div>
-      <div class="drill-foot" id="drillFoot" style="display:none;">
-        <span id="drillRange"></span>
-        <div class="drill-pager" id="drillPager"></div>
-      </div>
-    </div>
-  </div>
+    <script>
+        (function () {
+            'use strict';
 
-  <script>
-    (function () {
-      'use strict';
+            let allRows = [];
+            let trendDays = [];
+            let activeTab = 'ccc';      // region | division | ccc | class | mru
+            let cycleFilter = 'ALL';    // ALL | MPR | QPR
+            let searchQuery = '';
+            let mruPage = 1;
+            const MRU_PAGE_SIZE = 40;
+            let lastExportTable = { headers: [], rows: [] };
 
-      const DATASET_KEY = 'CACHE_UNBILLED';
+            const topEl = document.getElementById('bpTop');
+            const regionSel = document.getElementById('regionFilter');
+            const divSel = document.getElementById('divisionFilter');
+            const cccSel = document.getElementById('cccFilter');
+            const classSel = document.getElementById('classFilter');
+            const searchEl = document.getElementById('bpSearch');
+            const clearBtn = document.getElementById('bpClearBtn');
+            const statusEl = document.getElementById('bpStatus');
+            const tableWrap = document.getElementById('bpTableWrap');
+            const theadEl = document.getElementById('bpThead');
+            const tbodyEl = document.getElementById('bpTbody');
+            const tfootEl = document.getElementById('bpTfoot');
+            const pagerEl = document.getElementById('bpPager');
+            const pagerInfo = document.getElementById('bpPagerInfo');
+            const prevBtn = document.getElementById('bpPrevBtn');
+            const nextBtn = document.getElementById('bpNextBtn');
+            const tableMeta = document.getElementById('bpTableMeta');
 
-      let allRows = [];
-      let activeKpi = 'all';
-      let activeTab = 'ccc';
-      let sortCol = 'cccCode';
-      let sortDir = 'asc';
-      let reportDateStr = '';
-      let mrPeriodStr = '';
+            const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+            const fmtPct = (num, den) => den > 0 ? ((num / den) * 100).toFixed(1) + '%' : '0.0%';
 
-      const el = (id) => document.getElementById(id);
-      const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
-
-      function normClass(raw) {
-        const s = String(raw || '').trim();
-        const u = s.toUpperCase();
-        if (!u) return 'Misc';
-        if (u === 'D' || u === 'DOM' || u.startsWith('DOMESTIC')) return 'Dom';
-        if (u === 'C' || u === 'COM' || u.startsWith('COMMERCIAL')) return 'Com';
-        if (u === 'I' || u === 'IND' || u.startsWith('INDUSTRIAL')) return 'Ind';
-        if (u === 'A' || u === 'AGRI' || u.startsWith('AGRI')) return 'Agri';
-        return 'Misc';
-      }
-
-      function normCycle(raw) {
-        const u = String(raw || '').trim().toUpperCase();
-        if (u.includes('3MON') || u.includes('QUART') || u.includes('QTR')) return 'Quarterly';
-        return 'Monthly';
-      }
-
-      function pick(row, keys) {
-        for (let i = 0; i < keys.length; i++) {
-          const v = row[keys[i]];
-          if (v != null && String(v).trim() !== '') return String(v).trim();
-        }
-        return '';
-      }
-
-      function parseRows(csvText) {
-        if (typeof csvText !== 'string' || !csvText.trim()) return [];
-        const parsed = Papa.parse(csvText.trim(), { header: true, skipEmptyLines: true });
-        const raw = parsed.data || [];
-        const out = [];
-        reportDateStr = '';
-        mrPeriodStr = '';
-        for (let i = 0; i < raw.length; i++) {
-          const r = raw[i] || {};
-          const upper = {};
-          Object.keys(r).forEach((k) => { upper[String(k).trim().toUpperCase()] = r[k]; });
-          const cccCode = pick(upper, ['CCC_CODE', 'OFFICE_CODE', 'SUPP_OFF_CODE', 'CCC']);
-          if (!cccCode) continue;
-          const cntRaw = pick(upper, ['UNBILLED_COUNT', 'COUNT', 'CNT', 'TOTAL']);
-          const attnRaw = pick(upper, ['NEEDS_ATTENTION_COUNT', 'NEEDS_ATTENTION']);
-          const unbilledOnly = cntRaw !== '' ? (parseInt(cntRaw.replace(/,/g, ''), 10) || 0) : 1;
-          const needsAttn = attnRaw !== '' ? (parseInt(attnRaw.replace(/,/g, ''), 10) || 0) : 0;
-          const count = unbilledOnly + needsAttn;
-          if (count <= 0) continue;
-          const rd = pick(upper, ['REPORT_DATE', 'AS_ON', 'DATE']);
-          if (rd && !reportDateStr) reportDateStr = rd;
-          const mr = pick(upper, ['MR_PERIOD']);
-          if (mr && !mrPeriodStr) mrPeriodStr = mr;
-          const smartRaw = pick(upper, ['SMART_FLAG', 'METER_TYPE']).toUpperCase();
-          const isSmart = smartRaw === 'SMART' || smartRaw === 'Y' || smartRaw === 'YES' || smartRaw === '1';
-
-          const p = (window.MzoScope && MzoScope.parentOfCcc) ? MzoScope.parentOfCcc(cccCode) : null;
-          out.push({
-            CCC_CODE: cccCode,
-            CCC: (p && p.ccc) || cccCode,
-            Division: (p && p.division) || 'Unknown',
-            Region: (p && p.region) || 'Unknown',
-            parent: pick(upper, ['PARENT', 'PARENT_TYPE', 'NAT_OF_CONN']),
-            cycle: normCycle(pick(upper, ['BILL_CYCLE', 'CYCLE', 'BILL_TYPE'])),
-            cls: normClass(pick(upper, ['BASE_CLASS', 'CLASS', 'CONN_CLASS', 'TARIFF_CLASS', 'CATEGORY'])),
-            isSmart,
-            unbilledOnly,
-            needsAttn,
-            count
-          });
-        }
-        return window.MzoScope && MzoScope.filterRows ? MzoScope.filterRows(out) : out;
-      }
-
-      function populateDropdowns() {
-        const regSel = el('regionFilter');
-        const divSel = el('divisionFilter');
-        const cccSel = el('cccFilter');
-        const clsSel = el('classFilter');
-
-        const fill = (sel, values, allLabel) => {
-          const prev = sel.value;
-          sel.innerHTML = `<option value="all">${allLabel}</option>`;
-          Array.from(new Set(values)).filter(Boolean).sort().forEach((v) => {
-            const opt = document.createElement('option');
-            opt.value = v; opt.textContent = v;
-            sel.appendChild(opt);
-          });
-          if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
-        };
-
-        fill(regSel, allRows.map((r) => r.Region), 'All Regions');
-        const divRows = regSel.value === 'all' ? allRows : allRows.filter((r) => r.Region === regSel.value);
-        fill(divSel, divRows.map((r) => r.Division), 'All Divisions');
-        const cccRows = divSel.value === 'all' ? divRows : divRows.filter((r) => r.Division === divSel.value);
-        fill(cccSel, cccRows.map((r) => r.CCC), 'All CCCs');
-        fill(clsSel, allRows.map((r) => r.cls), 'All Classes');
-      }
-
-      function officeFilteredRows() {
-        const reg = el('regionFilter').value;
-        const div = el('divisionFilter').value;
-        const ccc = el('cccFilter').value;
-        const q = el('searchInput').value.trim().toLowerCase();
-        return allRows.filter((r) => {
-          if (reg !== 'all' && r.Region !== reg) return false;
-          if (div !== 'all' && r.Division !== div) return false;
-          if (ccc !== 'all' && r.CCC !== ccc) return false;
-          if (q && !(r.CCC.toLowerCase().includes(q) || r.Division.toLowerCase().includes(q) || r.CCC_CODE.includes(q))) return false;
-          return true;
-        });
-      }
-
-      function fullyFilteredRows(base) {
-        const cyc = el('cycleFilter').value;
-        const cls = el('classFilter').value;
-        return base.filter((r) => {
-          if (cyc !== 'all' && r.cycle !== cyc) return false;
-          if (cls !== 'all' && r.cls !== cls) return false;
-          if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
-          if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
-          if (activeKpi === 'Smart' && !r.isSmart) return false;
-          if (activeKpi === 'NeedsAttn' && !(r.needsAttn > 0)) return false;
-          if (['Dom', 'Com', 'Ind', 'Agri', 'Misc'].includes(activeKpi) && r.cls !== activeKpi) return false;
-          return true;
-        });
-      }
-
-      function renderKpis(base) {
-        let total = 0, monthly = 0, quarterly = 0, smart = 0, needsAttn = 0;
-        const byCls = { Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0 };
-        base.forEach((r) => {
-          total += r.count;
-          needsAttn += r.needsAttn || 0;
-          if (r.isSmart) smart += r.count;
-          if (r.cycle === 'Quarterly') quarterly += r.count;
-          else monthly += r.count;
-          byCls[r.cls] = (byCls[r.cls] || 0) + r.count;
-        });
-        const pct = (v) => total ? ((v / total) * 100).toFixed(1) + '%' : '0%';
-        const cards = [
-          { key: 'all', label: 'Total Unbilled', val: total, pct: '100%', tone: '' },
-          { key: 'NeedsAttn', label: 'Needs Attention (Doc ✓)', val: needsAttn, pct: pct(needsAttn), tone: 'bad' },
-          { key: 'Smart', label: 'Smart Meter (IJ/IL/IT/PP)', val: smart, pct: pct(smart), tone: 'warn' },
-          { key: 'Monthly', label: 'Monthly (MPR)', val: monthly, pct: pct(monthly), tone: 'bad' },
-          { key: 'Quarterly', label: 'Quarterly (QPR)', val: quarterly, pct: pct(quarterly), tone: 'warn' },
-          { key: 'Dom', label: 'Domestic (Dom)', val: byCls.Dom, pct: pct(byCls.Dom), tone: 'ok' },
-          { key: 'Com', label: 'Commercial (Com)', val: byCls.Com, pct: pct(byCls.Com), tone: '' },
-          { key: 'Ind', label: 'Industrial (Ind)', val: byCls.Ind, pct: pct(byCls.Ind), tone: 'warn' }
-        ];
-        const host = el('kpiGrid');
-        host.innerHTML = '';
-        cards.forEach((c) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'kpi' + (c.tone ? ' ' + c.tone : '') + (activeKpi === c.key ? ' is-active' : '');
-          btn.innerHTML = `<div class="kpi-label">${c.label}</div><div class="kpi-row"><span class="kpi-val">${fmtInt(c.val)}</span><span class="kpi-pct">${c.pct}</span></div>`;
-          btn.addEventListener('click', () => {
-            activeKpi = activeKpi === c.key ? 'all' : c.key;
-            renderAll();
-          });
-          host.appendChild(btn);
-        });
-      }
-
-      function renderChartsAndTables(rows) {
-        const regionMap = new Map();
-        const divMap = new Map();
-        const cccMap = new Map();
-        const clsMap = new Map();
-        const parentMap = new Map();
-        let grandTotal = 0;
-
-        const addMetrics = (bucket, r) => {
-          if (r.cycle === 'Quarterly') bucket.quarterly += r.count; else bucket.monthly += r.count;
-          if (r.isSmart) bucket.smart += r.count;
-          bucket.needsAttn += r.needsAttn || 0;
-          bucket[r.cls] = (bucket[r.cls] || 0) + r.count;
-          bucket.total += r.count;
-        };
-
-        rows.forEach((r) => {
-          grandTotal += r.count;
-
-          if (!regionMap.has(r.Region)) regionMap.set(r.Region, { name: r.Region, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-          addMetrics(regionMap.get(r.Region), r);
-
-          if (!divMap.has(r.Division)) divMap.set(r.Division, { name: r.Division, sub: r.Region, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-          addMetrics(divMap.get(r.Division), r);
-
-          const ck = r.CCC_CODE + '|' + r.CCC;
-          if (!cccMap.has(ck)) cccMap.set(ck, { cccCode: r.CCC_CODE, codeNum: parseInt(r.CCC_CODE, 10) || 0, name: r.CCC, sub: r.Division, monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-          addMetrics(cccMap.get(ck), r);
-
-          if (!clsMap.has(r.cls)) clsMap.set(r.cls, { name: r.cls, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-          addMetrics(clsMap.get(r.cls), r);
-
-          if (r.parent) {
-            if (!parentMap.has(r.parent)) parentMap.set(r.parent, { name: r.parent, sub: '', monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 });
-            addMetrics(parentMap.get(r.parent), r);
-          }
-        });
-
-        // Active Tabbed Summary Table
-        const TAB_META = {
-          region:   { col1: 'Region', col2: '', map: regionMap, filename: 'unbilled_region_wise.csv', hint: '' },
-          division: { col1: 'Division', col2: 'Region', map: divMap, filename: 'unbilled_division_wise.csv', hint: '' },
-          ccc:      { col1: 'CCC', col2: 'Division', map: cccMap, filename: 'unbilled_ccc_wise.csv', hint: ' · click CCC (<1,000) to drill down' },
-          class:    { col1: 'Class', col2: '', map: clsMap, filename: 'unbilled_class_wise.csv', hint: ' · click class to drill down' },
-          parent:   { col1: 'Parent', col2: '', map: parentMap, filename: 'unbilled_parent_wise.csv', hint: ' · click parent to drill down' }
-        };
-        const meta = TAB_META[activeTab] || TAB_META.ccc;
-
-        const list = Array.from(meta.map.values()).sort((a, b) => {
-          if (sortCol === 'cccCode') {
-            return sortDir === 'asc'
-              ? ((a.codeNum || 0) - (b.codeNum || 0)) || String(a.cccCode || '').localeCompare(String(b.cccCode || ''))
-              : ((b.codeNum || 0) - (a.codeNum || 0)) || String(b.cccCode || '').localeCompare(String(a.cccCode || ''));
-          }
-          const av = a[sortCol], bv = b[sortCol];
-          if (typeof av === 'string') return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
-          return sortDir === 'asc' ? ((av || 0) - (bv || 0)) : ((bv || 0) - (av || 0));
-        });
-        el('summaryCountNote').textContent = list.length + ' row(s)' + meta.hint;
-
-        const isClassTab = activeTab === 'class';
-        const isCccTab = activeTab === 'ccc';
-        const isParentTab = activeTab === 'parent';
-        const parentTotal = isParentTab ? list.reduce((s, o) => s + (o.total || 0), 0) : grandTotal;
-        const headCols = isClassTab
-          ? [
-              { k: 'name', lbl: meta.col1 },
-              { k: 'monthly', lbl: 'Monthly', num: true },
-              { k: 'quarterly', lbl: 'Quarterly', num: true },
-              { k: 'smart', lbl: 'Smart', num: true },
-              { k: 'needsAttn', lbl: 'Needs Attn', num: true },
-              { k: 'total', lbl: 'Total', num: true },
-              { k: 'pct', lbl: '%', num: true }
-            ]
-          : [
-              ...(isCccTab ? [{ k: 'cccCode', lbl: 'Code' }] : []),
-              { k: 'name', lbl: meta.col1 },
-              ...(meta.col2 ? [{ k: 'sub', lbl: meta.col2 }] : []),
-              { k: 'monthly', lbl: 'Monthly', num: true },
-              { k: 'quarterly', lbl: 'Quarterly', num: true },
-              { k: 'smart', lbl: 'Smart', num: true },
-              { k: 'needsAttn', lbl: 'Needs Attn', num: true },
-              { k: 'Dom', lbl: 'Dom', num: true },
-              { k: 'Com', lbl: 'Com', num: true },
-              { k: 'Ind', lbl: 'Ind', num: true },
-              { k: 'Agri', lbl: 'Agri', num: true },
-              { k: 'Misc', lbl: 'Misc', num: true },
-              { k: 'total', lbl: 'Total', num: true },
-              ...(isParentTab ? [{ k: 'pct', lbl: '%', num: true }] : [])
-            ];
-
-        el('summaryTableHead').innerHTML = '<tr>' + headCols.map((c) =>
-          `<th class="${c.num ? 'num' : ''}" data-sort="${c.k}">${c.lbl}</th>`
-        ).join('') + '</tr>';
-
-        const totals = { monthly: 0, quarterly: 0, smart: 0, needsAttn: 0, Dom: 0, Com: 0, Ind: 0, Agri: 0, Misc: 0, total: 0 };
-        const emptyMsg = isParentTab
-          ? 'No Parent data in current snapshot — re-run MZO_Unbilled_Processor.exe and upload Unbilled_Summary_Upload.csv.'
-          : 'No matching rows';
-
-        el('summaryTableBody').innerHTML = list.map((o) => {
-          Object.keys(totals).forEach((k) => { totals[k] += o[k] || 0; });
-          const drillAttr = isCccTab
-            ? `class="is-clickable" data-drill-ccc="${o.name}" data-drill-total="${o.total}"`
-            : isClassTab
-              ? `class="is-clickable" data-drill-class="${o.name}"`
-              : isParentTab
-                ? `class="is-clickable" data-drill-parent="${o.name}"`
-                : '';
-          if (isClassTab) {
-            return `<tr ${drillAttr}>
-              <td class="strong">${o.name}</td>
-              <td class="num">${fmtInt(o.monthly)}</td>
-              <td class="num">${fmtInt(o.quarterly)}</td>
-              <td class="num">${fmtInt(o.smart)}</td>
-              <td class="num">${fmtInt(o.needsAttn)}</td>
-              <td class="num strong">${fmtInt(o.total)}</td>
-              <td class="num">${grandTotal ? ((o.total / grandTotal) * 100).toFixed(1) + '%' : '—'}</td>
-            </tr>`;
-          }
-          return `<tr ${drillAttr}>
-            ${isCccTab ? `<td style="font-variant-numeric:tabular-nums;color:var(--mzo-text-2);">${o.cccCode}</td>` : ''}
-            <td class="strong">${o.name}</td>
-            ${meta.col2 ? `<td>${o.sub}</td>` : ''}
-            <td class="num">${fmtInt(o.monthly)}</td>
-            <td class="num">${fmtInt(o.quarterly)}</td>
-            <td class="num">${fmtInt(o.smart)}</td>
-            <td class="num">${fmtInt(o.needsAttn)}</td>
-            <td class="num">${fmtInt(o.Dom)}</td>
-            <td class="num">${fmtInt(o.Com)}</td>
-            <td class="num">${fmtInt(o.Ind)}</td>
-            <td class="num">${fmtInt(o.Agri)}</td>
-            <td class="num">${fmtInt(o.Misc)}</td>
-            <td class="num strong">${fmtInt(o.total)}</td>
-            ${isParentTab ? `<td class="num">${parentTotal ? ((o.total / parentTotal) * 100).toFixed(1) + '%' : '—'}</td>` : ''}
-          </tr>`;
-        }).join('') || `<tr><td colspan="${headCols.length}" style="text-align:center;color:var(--mzo-text-2);padding:18px;">${emptyMsg}</td></tr>`;
-
-        el('summaryTableFoot').innerHTML = list.length ? (isClassTab
-          ? `<tr><td>Total (${list.length})</td><td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.total)}</td><td class="num">100%</td></tr>`
-          : `<tr>${isCccTab ? '<td></td>' : ''}<td>Total (${list.length})</td>${meta.col2 ? '<td></td>' : ''}<td class="num">${fmtInt(totals.monthly)}</td><td class="num">${fmtInt(totals.quarterly)}</td><td class="num">${fmtInt(totals.smart)}</td><td class="num">${fmtInt(totals.needsAttn)}</td><td class="num">${fmtInt(totals.Dom)}</td><td class="num">${fmtInt(totals.Com)}</td><td class="num">${fmtInt(totals.Ind)}</td><td class="num">${fmtInt(totals.Agri)}</td><td class="num">${fmtInt(totals.Misc)}</td><td class="num">${fmtInt(totals.total)}</td>${isParentTab ? '<td class="num">100%</td>' : ''}</tr>`
-        ) : '';
-
-        const pctDenom = isParentTab ? parentTotal : grandTotal;
-        window.__lastTabExport = {
-          filename: meta.filename,
-          headers: headCols.map((c) => c.lbl),
-          rows: list.map((o) => headCols.map((c) => c.k === 'pct' ? (pctDenom ? ((o.total / pctDenom) * 100).toFixed(1) : '0.0') : (o[c.k] != null ? o[c.k] : '')))
-        };
-        window.__lastUnbilledCccs = Array.from(cccMap.values()).sort((a, b) => b.total - a.total);
-        window.__lastUnbilledTotals = totals;
-      }
-
-      function renderAll() {
-        if (!allRows.length) {
-          el('reportContent').style.display = 'none';
-          el('emptyState').classList.add('show');
-          el('asOnLabel').textContent = 'Waiting for first upload';
-          return;
-        }
-        el('emptyState').classList.remove('show');
-        el('reportContent').style.display = 'block';
-        const subParts = [];
-        if (reportDateStr) subParts.push('As on ' + reportDateStr);
-        if (mrPeriodStr) subParts.push('MR ' + mrPeriodStr);
-        subParts.push(allRows.length + ' summary rows');
-        el('asOnLabel').textContent = subParts.join(' · ');
-        el('reportDateVal').textContent = reportDateStr || 'Not specified';
-        if (mrPeriodStr) {
-          el('mrPeriodVal').textContent = mrPeriodStr;
-          el('mrPeriodPill').style.display = 'inline-flex';
-        } else {
-          el('mrPeriodPill').style.display = 'none';
-        }
-
-        // Show data-completeness alert banner (Zone view) if divisions or cycles are missing
-        const alerts = [];
-        const scope = window.MzoScope && MzoScope.getScope ? MzoScope.getScope() : { unscoped: true };
-        if (scope.unscoped || scope.level === 'zone') {
-          const allDivs = ['Malda', 'Chanchal', 'Gazole', 'Raiganj', 'Islampur', 'Balurghat', 'Buniadpur'];
-          const seenDivs = new Set(allRows.map((r) => r.Division));
-          const missDivs = allDivs.filter((d) => !seenDivs.has(d));
-          if (missDivs.length) alerts.push('Missing Divisions: ' + missDivs.join(', '));
-        }
-        const seenCycles = new Set(allRows.map((r) => r.cycle));
-        if (!seenCycles.has('Monthly')) alerts.push('Missing Monthly (MPR)');
-        if (!seenCycles.has('Quarterly')) alerts.push('Missing Quarterly (QPR)');
-        const alertBar = el('alertBar');
-        if (alerts.length) {
-          el('alertBarText').textContent = 'Data completeness alert: ' + alerts.join(' · ');
-          alertBar.style.display = 'flex';
-        } else {
-          alertBar.style.display = 'none';
-        }
-
-        const base = officeFilteredRows();
-        renderKpis(base);
-        renderChartsAndTables(fullyFilteredRows(base));
-      }
-
-      function hydrate(csvText, isRefresh) {
-        allRows = parseRows(csvText);
-        populateDropdowns();
-        if (!isRefresh && window.MzoScope && MzoScope.lockFilters) MzoScope.lockFilters();
-        renderAll();
-      }
-
-      async function loadData(forceRefresh) {
-        el('offlineBar').classList.toggle('show', navigator.onLine === false);
-        if (!window.mzoDataHub) { renderAll(); return; }
-
-        if (!forceRefresh && typeof mzoDataHub._peek === 'function') {
-          try {
-            const cached = await mzoDataHub._peek(DATASET_KEY);
-            if (typeof cached === 'string' && cached.trim()) {
-              hydrate(cached, false);
-              if (navigator.onLine !== false) {
-                mzoDataHub.waitForDataset(DATASET_KEY).then(() => mzoDataHub.get(DATASET_KEY)).then((fresh) => {
-                  if (typeof fresh === 'string' && fresh.trim() && fresh !== cached) hydrate(fresh, true);
-                }).catch(() => {});
-              }
-              return;
+            function parseCsv(text) {
+                const lines = String(text || '').trim().split(/\r?\n/);
+                if (lines.length < 2) return { headers: [], rows: [] };
+                const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+                const out = [];
+                for (let i = 1; i < lines.length; i++) {
+                    const ln = lines[i];
+                    if (!ln) continue;
+                    const vals = ln.indexOf('"') === -1 ? ln.split(',') : (() => {
+                        const a = []; let q = false, cur = '';
+                        for (let j = 0; j < ln.length; j++) {
+                            const ch = ln[j];
+                            if (ch === '"') { if (q && ln[j + 1] === '"') { cur += '"'; j++; } else q = !q; }
+                            else if (ch === ',' && !q) { a.push(cur); cur = ''; }
+                            else cur += ch;
+                        }
+                        a.push(cur); return a;
+                    })();
+                    if (vals.length !== headers.length) continue;
+                    const o = {};
+                    for (let k = 0; k < headers.length; k++) o[headers[k]] = vals[k].trim();
+                    out.push(o);
+                }
+                return { headers, rows: out };
             }
-          } catch (_) {}
-        }
 
-        try {
-          if (forceRefresh && typeof mzoDataHub.refresh === 'function') {
-            await mzoDataHub.refresh(DATASET_KEY);
-          } else {
-            await mzoDataHub.waitForDataset(DATASET_KEY);
-          }
-          const csvText = await mzoDataHub.get(DATASET_KEY);
-          hydrate(csvText || '', !!forceRefresh);
-        } catch (err) {
-          console.warn('[Unbilled]', err && err.message);
-          renderAll();
-        }
-      }
-
-      // Wire controls
-      ['regionFilter', 'divisionFilter', 'cccFilter', 'cycleFilter', 'classFilter'].forEach((id) => {
-        el(id).addEventListener('change', () => {
-          if (id === 'regionFilter' || id === 'divisionFilter') populateDropdowns();
-          renderAll();
-        });
-      });
-      el('searchInput').addEventListener('input', renderAll);
-      el('filterToggleBtn').addEventListener('click', () => {
-        const open = el('filterBar').classList.toggle('is-open');
-        el('filterToggleBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
-      });
-      el('refreshBtn').addEventListener('click', () => loadData(true));
-      el('copySummaryBtn').addEventListener('click', () => {
-        const t = window.__lastUnbilledTotals;
-        const cccs = window.__lastUnbilledCccs || [];
-        if (!t || !cccs.length) return;
-        const top = cccs.slice(0, 5).map((o, i) => `${i + 1}. ${o.name} (${o.sub}): ${fmtInt(o.total)}`).join('\n');
-        const txt = `*Unbilled Consumers*${reportDateStr ? ' (As on ' + reportDateStr + ')' : ''}\nTotal: ${fmtInt(t.total)} | Monthly: ${fmtInt(t.monthly)} | Quarterly: ${fmtInt(t.quarterly)}\nDom: ${fmtInt(t.Dom)} | Com: ${fmtInt(t.Com)} | Ind: ${fmtInt(t.Ind)} | Agri: ${fmtInt(t.Agri)}\n\nTop CCCs:\n${top}`;
-        navigator.clipboard.writeText(txt).then(() => {
-          el('copySummaryBtn').innerHTML = '<i class="fas fa-check" aria-hidden="true"></i><span class="btn-lbl">Copied</span>';
-          setTimeout(() => { el('copySummaryBtn').innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i><span class="btn-lbl">Copy</span>'; }, 1800);
-        }).catch(() => {});
-      });
-      function downloadCsv(filename, headers, rowArrays) {
-        if (!rowArrays || !rowArrays.length) return;
-        const esc = (v) => {
-          const s = String(v == null ? '' : v);
-          return /[,"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-        };
-        const lines = [headers.map(esc).join(',')];
-        rowArrays.forEach((r) => lines.push(r.map(esc).join(',')));
-        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      }
-
-      function exportActiveTabCsv() {
-        const exp = window.__lastTabExport;
-        if (!exp || !exp.rows || !exp.rows.length) return;
-        downloadCsv(exp.filename, exp.headers, exp.rows);
-      }
-
-      el('exportCsvBtn').addEventListener('click', exportActiveTabCsv);
-      el('dlTabCsvBtn').addEventListener('click', exportActiveTabCsv);
-      el('summaryTabBar').addEventListener('click', (e) => {
-        const btn = e.target.closest('.tab-btn[data-tab]');
-        if (!btn) return;
-        activeTab = btn.getAttribute('data-tab');
-        if (activeTab === 'ccc') { sortCol = 'cccCode'; sortDir = 'asc'; }
-        else { sortCol = 'total'; sortDir = 'desc'; }
-        document.querySelectorAll('#summaryTabBar .tab-btn').forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle('is-active', on);
-          b.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-        renderAll();
-      });
-      el('summaryTableHead').addEventListener('click', (e) => {
-        const th = e.target.closest('th[data-sort]');
-        if (!th) return;
-        const col = th.getAttribute('data-sort');
-        if (col === 'pct') return;
-        if (sortCol === col) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-        else { sortCol = col; sortDir = (col === 'name' || col === 'sub' || col === 'cccCode') ? 'asc' : 'desc'; }
-        renderAll();
-      });
-      // ---------- Consumer-wise Drill-down (<1,000 CCCs) ----------
-      const DETAIL_PUB_BASE = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQw4ZHZXq2QUdLR4U0Khh7JEa99IeRzFBbrHWu-EhImdNM3nCtJZo6uwqItxqtwjeegXRC7IOV3a_dF/pub?single=true&output=csv&gid=';
-      let detailRowsCache = null;
-      let drillState = { title: '', rows: [], filtered: [], page: 1, pageSize: 25, filterCcc: '', filterCls: '' };
-
-      function parseDetailCsv(csvText) {
-        if (!csvText || !csvText.trim()) return [];
-        const parsed = Papa.parse(csvText.replace(/^\uFEFF/, '').trim(), { header: true, skipEmptyLines: true });
-        const raw = parsed.data || [];
-        const out = raw.map((r) => {
-          const u = {};
-          Object.keys(r || {}).forEach((k) => { u[String(k).trim().toUpperCase()] = String(r[k] == null ? '' : r[k]).trim(); });
-          const cccCode = u.CCC_CODE || '';
-          const p = (window.MzoScope && MzoScope.parentOfCcc) ? MzoScope.parentOfCcc(cccCode) : null;
-          return {
-            CCC_CODE: cccCode,
-            CCC: (p && p.ccc) || u.CCC_NAME || cccCode,
-            Division: (p && p.division) || u.DIVISION || '',
-            Region: (p && p.region) || '',
-            portion: u.PORTION || '',
-            cycle: normCycle(u.BILL_CYCLE),
-            cls: normClass(u.BASE_CLASS || u.TARIFF_TYPE),
-            conId: u.CON_ID || '',
-            name: u.NAME || '',
-            meterNo: u.METER_NO || '',
-            meterType: u.METER_TYPE || 'Non-Smart',
-            status: u.STATUS || 'Unbilled',
-            billDoc: u.BILLING_DOC_NO || '',
-            plannedMr: u.PLANNED_MR_DATE || '',
-            mrNote: u.MR_NOTE || '',
-            parent: u.PARENT || ''
-          };
-        }).filter((r) => r.CCC_CODE || r.conId);
-        return window.MzoScope && MzoScope.filterRows ? MzoScope.filterRows(out) : out;
-      }
-
-      async function ensureDetailRows() {
-        if (Array.isArray(detailRowsCache)) return detailRowsCache;
-        const gid = localStorage.getItem('mzo_unbilled_detail_gid') || '';
-        if (gid && navigator.onLine !== false) {
-          try {
-            const res = await fetch(DETAIL_PUB_BASE + encodeURIComponent(gid));
-            if (res.ok) {
-              const txt = await res.text();
-              if (txt && txt.includes('CON_ID')) {
-                detailRowsCache = parseDetailCsv(txt);
-                return detailRowsCache;
-              }
+            function enrichRows(raw) {
+                const scope = window.MzoScope;
+                return raw.map((r) => {
+                    const code = String(r.CCC_CODE || '').trim();
+                    const reg = (scope && typeof scope.regionNameOf === 'function' && scope.regionNameOf(code)) || 'Other Region';
+                    const div = (scope && typeof scope.divisionNameOf === 'function' && scope.divisionNameOf(code)) || (code.slice(0, 4) || 'Other Division');
+                    const ccc = (scope && typeof scope.cccNameOf === 'function' && scope.cccNameOf(code)) || (/0000$/.test(code) ? reg + ' Regional' : code);
+                    return {
+                        cccCode: code,
+                        portion: String(r.PORTION || '').trim(),
+                        mru: String(r.MRU || '').trim(),
+                        cycle: String(r.CYCLE || 'OTHER').trim().toUpperCase(),
+                        cls: String(r.CLASS || 'Other').trim(),
+                        reportDate: String(r.REPORT_DATE || '').trim(),
+                        mrSchedule: String(r.MR_SCHEDULE || '').trim(),
+                        region: reg,
+                        division: div,
+                        cccName: ccc,
+                        liveCon: Number(r.LIVE_CON) || 0,
+                        newCon: Number(r.NEW_CON) || 0,
+                        billableCon: Number(r.BILLABLE_CON) || 0,
+                        openOrder: Number(r.OPEN_ORDER) || 0,
+                        billableOrder: Number(r.BILLABLE_ORDER) || 0,
+                        outsorting: Number(r.OUTSORTING) || 0,
+                        billedTotal: Number(r.BILLED_TOTAL) || 0,
+                        unbilledTotal: Number(r.UNBILLED_TOTAL) || 0,
+                        billedAmount: Number(r.BILLED_AMOUNT) || 0
+                    };
+                });
             }
-          } catch (_) {}
-        }
-        return null;
-      }
 
-      function renderDrillPage() {
-        const body = el('drillBody');
-        const foot = el('drillFoot');
-        const list = drillState.filtered;
-        if (!list.length) {
-          body.innerHTML = '<div class="drill-empty">No matching consumers in this filter.</div>';
-          foot.style.display = 'none';
-          return;
-        }
-        const pageSize = drillState.pageSize || 25;
-        const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
-        if (drillState.page < 1) drillState.page = 1;
-        if (drillState.page > totalPages) drillState.page = totalPages;
-        const start = (drillState.page - 1) * pageSize;
-        const slice = list.slice(start, start + pageSize);
-        const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-        body.innerHTML = `<table><thead><tr>
-          <th>Con ID</th><th>Name</th><th>CCC</th><th>Portion</th><th>Cycle</th><th>Class</th><th>Meter</th><th>Type</th><th>Status</th><th>Bill Doc</th><th>Planned MR</th>
-        </tr></thead><tbody>${slice.map((r) => `<tr>
-          <td class="strong">${esc(r.conId)}</td><td>${esc(r.name)}</td><td>${esc(r.CCC)}</td><td>${esc(r.portion)}</td>
-          <td>${esc(r.cycle)}</td><td>${esc(r.cls)}</td><td>${esc(r.meterNo)}</td><td>${esc(r.meterType)}</td>
-          <td>${esc(r.status)}</td><td>${esc(r.billDoc || '—')}</td><td>${esc(r.plannedMr || '—')}</td>
-        </tr>`).join('')}</tbody></table>`;
-        body.scrollTop = 0;
-        foot.style.display = 'flex';
-        el('drillRange').textContent = `Showing ${fmtInt(start + 1)}–${fmtInt(Math.min(start + slice.length, list.length))} of ${fmtInt(list.length)} (Page ${drillState.page} of ${totalPages})`;
-        const pages = [];
-        const p = drillState.page;
-        if (totalPages <= 7) {
-          for (let i = 1; i <= totalPages; i++) pages.push(i);
-        } else {
-          pages.push(1);
-          if (p > 3) pages.push('…');
-          for (let i = Math.max(2, p - 1); i <= Math.min(totalPages - 1, p + 1); i++) pages.push(i);
-          if (p < totalPages - 2) pages.push('…');
-          pages.push(totalPages);
-        }
-        el('drillPager').innerHTML =
-          `<button type="button" class="pg-btn" data-pg="1" ${p <= 1 ? 'disabled' : ''} title="First page">«</button>` +
-          `<button type="button" class="pg-btn" data-pg="${p - 1}" ${p <= 1 ? 'disabled' : ''}>Prev</button>` +
-          pages.map((x) => x === '…'
-            ? '<span class="pg-gap">…</span>'
-            : `<button type="button" class="pg-btn${x === p ? ' is-active' : ''}" data-pg="${x}">${x}</button>`
-          ).join('') +
-          `<button type="button" class="pg-btn" data-pg="${p + 1}" ${p >= totalPages ? 'disabled' : ''}>Next</button>` +
-          `<button type="button" class="pg-btn" data-pg="${totalPages}" ${p >= totalPages ? 'disabled' : ''} title="Last page">»</button>`;
-      }
+            function populateFilters() {
+                const rVal = regionSel.value, dVal = divSel.value, cVal = cccSel.value, clVal = classSel.value;
+                const regs = [...new Set(allRows.map((r) => r.region))].sort();
+                regionSel.innerHTML = '<option value="">All Regions</option>' + regs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (regs.includes(rVal)) regionSel.value = rVal;
 
-      async function openDrillModal(opts) {
-        el('drillOverlay').classList.add('open');
-        el('drillSearch').value = '';
-        drillState.filterCcc = opts.ccc || '';
-        drillState.filterCls = opts.cls || '';
-        drillState.title = opts.parent
-          ? ('Parent: ' + opts.parent + ' — Unbilled Consumers (<1,000 CCCs)')
-          : (opts.ccc ? (opts.ccc + ' — Unbilled Consumers') : (opts.cls + ' — Unbilled Consumers (<1,000 CCCs)'));
-        el('drillTitle').textContent = drillState.title;
+                const rSel = regionSel.value;
+                const divs = [...new Set(allRows.filter((r) => !rSel || r.region === rSel).map((r) => r.division))].sort();
+                divSel.disabled = !divs.length;
+                divSel.innerHTML = '<option value="">All Divisions</option>' + divs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (divs.includes(dVal)) divSel.value = dVal;
 
-        if (opts.ccc && Number(opts.total) >= 1000) {
-          el('drillSub').textContent = fmtInt(opts.total) + ' unbilled consumers (≥1,000 limit)';
-          el('drillBody').innerHTML = '<div class="drill-empty">This CCC has <strong>≥ 1,000</strong> unbilled consumers. To keep the app fast, use the Division-wise CSV in <code>Output\\Division_Wise\\</code> (or <code>Output\\Needs_Attention\\</code>).</div>';
-          el('drillFoot').style.display = 'none';
-          return;
-        }
+                const dSel = divSel.value;
+                const cccs = [...new Set(allRows.filter((r) => (!rSel || r.region === rSel) && (!dSel || r.division === dSel)).map((r) => r.cccName))].sort();
+                cccSel.disabled = !cccs.length;
+                cccSel.innerHTML = '<option value="">All CCCs</option>' + cccs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (cccs.includes(cVal)) cccSel.value = cVal;
 
-        el('drillSub').textContent = 'Loading consumer details…';
-        el('drillBody').innerHTML = '<div class="drill-empty">Loading…</div>';
-        el('drillFoot').style.display = 'none';
+                const classes = [...new Set(allRows.map((r) => r.cls))].sort();
+                classSel.innerHTML = '<option value="">All Classes</option>' + classes.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (classes.includes(clVal)) classSel.value = clVal;
 
-        const rows = await ensureDetailRows();
-        if (!rows || !rows.length) {
-          el('drillSub').textContent = 'Detail dataset not published yet';
-          el('drillBody').innerHTML = '<div class="drill-empty">Consumer detail rows are not published yet. Authorized users can publish <code>Unbilled_Detail_Under1000.csv</code> via <strong>Upload Data</strong>.</div>';
-          return;
-        }
+                if (window.MzoScope && typeof window.MzoScope.lockFilters === 'function') window.MzoScope.lockFilters();
+            }
 
-        const reg = el('regionFilter').value;
-        const div = el('divisionFilter').value;
-        const cyc = el('cycleFilter').value;
-        const matched = rows.filter((r) => {
-          if (reg !== 'all' && r.Region !== reg) return false;
-          if (div !== 'all' && r.Division !== div) return false;
-          if (cyc !== 'all' && r.cycle !== cyc) return false;
-          if (opts.ccc && r.CCC !== opts.ccc) return false;
-          if (opts.cls && r.cls !== opts.cls) return false;
-          if (opts.parent && r.parent !== opts.parent) return false;
-          if (activeKpi === 'Monthly' && r.cycle !== 'Monthly') return false;
-          if (activeKpi === 'Quarterly' && r.cycle !== 'Quarterly') return false;
-          if (activeKpi === 'Smart' && r.meterType !== 'Smart') return false;
-          if (activeKpi === 'NeedsAttn' && r.status !== 'Needs Attention') return false;
-          return true;
-        });
-        drillState.rows = matched;
-        drillState.filtered = matched;
-        drillState.page = 1;
-        el('drillSub').textContent = fmtInt(matched.length) + ' consumer(s)';
-        renderDrillPage();
-      }
+            function getFilteredRows() {
+                const rSel = regionSel.value, dSel = divSel.value, cSel = cccSel.value, clSel = classSel.value;
+                const q = searchQuery.trim().toLowerCase();
+                return allRows.filter((r) => {
+                    if (rSel && r.region !== rSel) return false;
+                    if (dSel && r.division !== dSel) return false;
+                    if (cSel && r.cccName !== cSel) return false;
+                    if (cycleFilter !== 'ALL' && r.cycle !== cycleFilter) return false;
+                    if (clSel && r.cls !== clSel) return false;
+                    if (q && !(r.mru.toLowerCase().includes(q) || r.cccName.toLowerCase().includes(q) || r.cccCode.includes(q))) return false;
+                    return true;
+                });
+            }
 
-      el('summaryTableBody').addEventListener('click', (e) => {
-        const trCcc = e.target.closest('tr[data-drill-ccc]');
-        if (trCcc) return openDrillModal({ ccc: trCcc.getAttribute('data-drill-ccc'), total: Number(trCcc.getAttribute('data-drill-total') || 0) });
-        const trCls = e.target.closest('tr[data-drill-class]');
-        if (trCls) return openDrillModal({ cls: trCls.getAttribute('data-drill-class') });
-        const trPar = e.target.closest('tr[data-drill-parent]');
-        if (trPar) return openDrillModal({ parent: trPar.getAttribute('data-drill-parent') });
-      });
-      el('drillCloseBtn').addEventListener('click', () => el('drillOverlay').classList.remove('open'));
-      el('drillOverlay').addEventListener('click', (e) => { if (e.target === el('drillOverlay')) el('drillOverlay').classList.remove('open'); });
-      el('drillPager').addEventListener('click', (e) => {
-        const btn = e.target.closest('button[data-pg]');
-        if (!btn || btn.disabled) return;
-        const next = parseInt(btn.getAttribute('data-pg'), 10);
-        if (!Number.isFinite(next)) return;
-        drillState.page = next;
-        renderDrillPage();
-      });
-      el('drillPageSize').addEventListener('change', () => {
-        drillState.pageSize = parseInt(el('drillPageSize').value, 10) || 25;
-        drillState.page = 1;
-        renderDrillPage();
-      });
-      el('drillSearch').addEventListener('input', () => {
-        const q = el('drillSearch').value.trim().toLowerCase();
-        drillState.filtered = q ? drillState.rows.filter((r) =>
-          (r.conId + ' ' + r.name + ' ' + r.meterNo + ' ' + r.portion + ' ' + r.CCC + ' ' + r.status + ' ' + (r.parent || '')).toLowerCase().includes(q)
-        ) : drillState.rows;
-        drillState.page = 1;
-        renderDrillPage();
-      });
-      el('drillCsvBtn').addEventListener('click', () => {
-        downloadCsv(
-          'unbilled_consumers_detail.csv',
-          ['CON_ID', 'NAME', 'CCC', 'DIVISION', 'PORTION', 'BILL_CYCLE', 'BASE_CLASS', 'METER_NO', 'METER_TYPE', 'STATUS', 'BILLING_DOC_NO', 'PLANNED_MR_DATE', 'MR_NOTE', 'PARENT'],
-          drillState.filtered.map((r) => [r.conId, r.name, r.CCC, r.Division, r.portion, r.cycle, r.cls, r.meterNo, r.meterType, r.status, r.billDoc, r.plannedMr, r.mrNote, r.parent || ''])
-        );
-      });
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') el('drillOverlay').classList.remove('open'); });
+            function summarizeDates(rows) {
+                const dates = [...new Set(rows.map((r) => r.reportDate).filter(Boolean))];
+                if (!dates.length) return '—';
+                if (dates.length === 1) return dates[0];
+                const sorted = dates.slice().sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
+                return `${sorted[0].slice(0, 5)}–${sorted[sorted.length - 1]}`;
+            }
 
-      window.addEventListener('online', () => el('offlineBar').classList.remove('show'));
-      window.addEventListener('offline', () => el('offlineBar').classList.add('show'));
-      document.addEventListener('DOMContentLoaded', () => loadData(false));
-    })();
-  </script>
+            function sparkSvg(level, key) {
+                if (!trendDays || trendDays.length < 2) return '';
+                const vals = trendDays.map((d) => {
+                    const obj = level === 'region' ? (d.regions && d.regions[key])
+                        : (level === 'division' ? (d.divisions && d.divisions[key]) : (d.cccs && d.cccs[key]));
+                    return obj && obj.b > 0 ? (obj.bd / obj.b) * 100 : null;
+                }).filter((v) => v != null);
+                if (vals.length < 2) return '';
+                const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+                const pts = vals.map((v, i) => (2 + (i / (vals.length - 1)) * 38).toFixed(1) + ',' + (12 - ((v - min) / span) * 10).toFixed(1)).join(' ');
+                const col = vals[vals.length - 1] >= vals[vals.length - 2] ? '#10b981' : '#f59e0b';
+                return `<svg width="42" height="14" viewBox="0 0 42 14" style="vertical-align:middle;margin-left:5px;" title="Billing % trend (${vals.length}d)"><polyline fill="none" stroke="${col}" stroke-width="1.6" points="${pts}"/></svg>`;
+            }
+
+            function renderHeaderPills() {
+                const datePill = document.getElementById('bpDatePill');
+                const schedPill = document.getElementById('bpSchedulePill');
+                const freshPill = document.getElementById('bpFreshPill');
+                const latestDate = summarizeDates(allRows);
+                datePill.textContent = 'As on: ' + latestDate;
+
+                const scheds = [...new Set(allRows.map((r) => r.mrSchedule).filter(Boolean))];
+                if (scheds.length) {
+                    schedPill.textContent = 'MR: ' + scheds[0];
+                    schedPill.hidden = false;
+                }
+                const cccCount = new Set(allRows.map((r) => r.cccCode)).size;
+                freshPill.textContent = `${cccCount} CCC${cccCount === 1 ? '' : 's'} loaded`;
+                freshPill.hidden = !cccCount;
+            }
+
+            function renderKpis(rows) {
+                let billable = 0, billed = 0, unbilled = 0, open = 0, billOrd = 0, outsort = 0, amt = 0;
+                for (const r of rows) {
+                    billable += r.billableCon;
+                    billed += r.billedTotal;
+                    unbilled += r.unbilledTotal;
+                    open += r.openOrder;
+                    billOrd += r.billableOrder;
+                    outsort += r.outsorting;
+                    amt += r.billedAmount;
+                }
+                document.getElementById('kpiBillable').textContent = fmtInt(billable);
+                document.getElementById('kpiBillableSub').textContent = `${fmtInt(rows.length)} active MRUs`;
+                document.getElementById('kpiBilled').textContent = fmtInt(billed);
+                document.getElementById('kpiBilledPct').textContent = fmtPct(billed, billable);
+                document.getElementById('kpiBilledSub').textContent = amt > 0 ? `₹${(amt / 100000).toFixed(1)} Lac billed` : 'Billing progress';
+                document.getElementById('kpiUnbilled').textContent = fmtInt(unbilled);
+                document.getElementById('kpiUnbilledPct').textContent = fmtPct(unbilled, billable);
+                document.getElementById('kpiOpen').textContent = fmtInt(open);
+                document.getElementById('kpiBillableOrdSub').textContent = billOrd ? `${fmtInt(billOrd)} billable orders` : 'MR pending';
+                document.getElementById('kpiOutsort').textContent = fmtInt(outsort);
+                document.getElementById('kpiAmtSub').textContent = 'SAP validation hold';
+            }
+
+            function renderGroupedTable(rows, mode) {
+                pagerEl.hidden = true;
+                const map = new Map();
+                for (const r of rows) {
+                    const key = mode === 'region' ? r.region
+                        : (mode === 'division' ? r.division
+                        : (mode === 'ccc' ? r.cccCode : r.cls));
+                    const label = mode === 'ccc' ? r.cccName : key;
+                    const sub = mode === 'ccc' ? `${r.cccCode} · ${r.division}` : (mode === 'division' ? r.region : '');
+                    const trendKey = mode === 'region' ? r.cccCode.slice(0, 3) : (mode === 'division' ? r.cccCode.slice(0, 4) : r.cccCode);
+                    if (!map.has(key)) {
+                        map.set(key, { key, label, sub, trendKey, dates: new Set(), billable: 0, billed: 0, unbilled: 0, open: 0, billOrd: 0, outsort: 0, mrus: 0 });
+                    }
+                    const g = map.get(key);
+                    if (r.reportDate) g.dates.add(r.reportDate);
+                    g.billable += r.billableCon;
+                    g.billed += r.billedTotal;
+                    g.unbilled += r.unbilledTotal;
+                    g.open += r.openOrder;
+                    g.billOrd += r.billableOrder;
+                    g.outsort += r.outsorting;
+                    g.mrus++;
+                }
+
+                const list = [...map.values()];
+                if (mode === 'ccc') list.sort((a, b) => (parseInt(a.key, 10) || 99999999) - (parseInt(b.key, 10) || 99999999));
+                else list.sort((a, b) => b.billable - a.billable);
+
+                const showDate = mode !== 'class';
+                const colTitle = mode === 'region' ? 'Region' : (mode === 'division' ? 'Division' : (mode === 'ccc' ? 'CCC / Office' : 'Consumer Class'));
+                theadEl.innerHTML = `<tr>
+                    <th>${colTitle}</th>
+                    ${showDate ? '<th>Data Date</th>' : ''}
+                    <th class="num">Billable</th>
+                    <th class="num">Billed</th>
+                    <th class="num">Unbilled</th>
+                    <th class="num">Open Order</th>
+                    <th class="num">Outsort</th>
+                    <th class="num">Billing %</th>
+                    <th class="num">Unbilled %</th>
+                </tr>`;
+
+                const tot = { billable: 0, billed: 0, unbilled: 0, open: 0, outsort: 0 };
+                tbodyEl.innerHTML = list.map((g) => {
+                    tot.billable += g.billable; tot.billed += g.billed; tot.unbilled += g.unbilled;
+                    tot.open += g.open; tot.outsort += g.outsort;
+                    const bPct = g.billable > 0 ? (g.billed / g.billable) * 100 : 0;
+                    const uPct = g.billable > 0 ? (g.unbilled / g.billable) * 100 : 0;
+                    const barCol = bPct >= 80 ? '#10b981' : (bPct >= 50 ? '#f59e0b' : '#ef4444');
+                    const dtList = [...g.dates].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
+                    const dtText = !dtList.length ? '—' : (dtList.length === 1 ? dtList[0] : `${dtList[0].slice(0, 5)}–${dtList[dtList.length - 1]}`);
+                    const spark = mode !== 'class' ? sparkSvg(mode, g.trendKey) : '';
+                    return `<tr class="clickable" data-gkey="${esc(g.label)}">
+                        <td>
+                            <strong>${esc(g.label)}</strong>${spark}
+                            ${g.sub ? `<div class="bp-sub">${esc(g.sub)}</div>` : ''}
+                        </td>
+                        ${showDate ? `<td><span class="bp-date-badge">${esc(dtText)}</span></td>` : ''}
+                        <td class="num"><strong>${fmtInt(g.billable)}</strong></td>
+                        <td class="num txt-ok">${fmtInt(g.billed)}</td>
+                        <td class="num txt-bad">${fmtInt(g.unbilled)}</td>
+                        <td class="num">${fmtInt(g.open)}</td>
+                        <td class="num">${fmtInt(g.outsort)}</td>
+                        <td class="num">
+                            <span class="bp-prog-wrap">
+                                <span class="bp-prog-track"><span class="bp-prog-fill" style="width:${Math.min(100, bPct).toFixed(1)}%;background:${barCol};"></span></span>
+                                <strong>${bPct.toFixed(1)}%</strong>
+                            </span>
+                        </td>
+                        <td class="num ${uPct > 40 ? 'txt-bad' : (uPct > 15 ? 'txt-warn' : 'txt-ok')}"><strong>${uPct.toFixed(1)}%</strong></td>
+                    </tr>`;
+                }).join('');
+
+                tfootEl.innerHTML = `<tr>
+                    <td>Total (${list.length})</td>
+                    ${showDate ? '<td></td>' : ''}
+                    <td class="num">${fmtInt(tot.billable)}</td>
+                    <td class="num txt-ok">${fmtInt(tot.billed)}</td>
+                    <td class="num txt-bad">${fmtInt(tot.unbilled)}</td>
+                    <td class="num">${fmtInt(tot.open)}</td>
+                    <td class="num">${fmtInt(tot.outsort)}</td>
+                    <td class="num">${fmtPct(tot.billed, tot.billable)}</td>
+                    <td class="num">${fmtPct(tot.unbilled, tot.billable)}</td>
+                </tr>`;
+
+                tbodyEl.querySelectorAll('tr[data-gkey]').forEach((tr) => {
+                    tr.onclick = () => {
+                        const k = tr.getAttribute('data-gkey');
+                        if (mode === 'region' && !regionSel.disabled) { regionSel.value = k; populateFilters(); activeTab = 'division'; }
+                        else if (mode === 'division' && !divSel.disabled) { divSel.value = k; populateFilters(); activeTab = 'ccc'; }
+                        else if (mode === 'ccc' && !cccSel.disabled) { cccSel.value = k; activeTab = 'mru'; }
+                        else if (mode === 'class') { classSel.value = k; activeTab = 'mru'; }
+                        mruPage = 1; renderAll();
+                    };
+                });
+
+                lastExportTable = {
+                    headers: [colTitle, ...(showDate ? ['Data Date'] : []), 'Billable', 'Billed', 'Unbilled', 'Open Order', 'Outsorting', 'Billing %', 'Unbilled %'],
+                    rows: list.map((g) => {
+                        const dt = [...g.dates][0] || '';
+                        return [g.label, ...(showDate ? [dt] : []), g.billable, g.billed, g.unbilled, g.open, g.outsort, fmtPct(g.billed, g.billable), fmtPct(g.unbilled, g.billable)];
+                    })
+                };
+            }
+
+            function renderMruTable(rows) {
+                const sorted = rows.slice().sort((a, b) => b.unbilledTotal - a.unbilledTotal);
+                const total = sorted.length;
+                const totalPages = Math.max(1, Math.ceil(total / MRU_PAGE_SIZE));
+                if (mruPage > totalPages) mruPage = totalPages;
+                const start = (mruPage - 1) * MRU_PAGE_SIZE;
+                const slice = sorted.slice(start, start + MRU_PAGE_SIZE);
+
+                theadEl.innerHTML = `<tr>
+                    <th>MRU</th>
+                    <th>Office / CCC</th>
+                    <th>Cycle</th>
+                    <th>Class</th>
+                    <th class="num">Billable</th>
+                    <th class="num">Billed</th>
+                    <th class="num">Unbilled</th>
+                    <th class="num">Open Ord</th>
+                    <th class="num">Outsort</th>
+                    <th class="num">Billing %</th>
+                    <th class="num">Unbilled %</th>
+                </tr>`;
+
+                tbodyEl.innerHTML = slice.map((r) => {
+                    const bPct = r.billableCon > 0 ? (r.billedTotal / r.billableCon) * 100 : 0;
+                    const uPct = r.billableCon > 0 ? (r.unbilledTotal / r.billableCon) * 100 : 0;
+                    const cycCls = r.cycle === 'QPR' ? 'cyc-qpr' : 'cyc-mpr';
+                    return `<tr>
+                        <td><strong style="font-family:monospace;">${esc(r.mru)}</strong></td>
+                        <td>${esc(r.cccName)} <span class="bp-sub">(${esc(r.reportDate || '—')})</span></td>
+                        <td><span class="bp-cycle-badge ${cycCls}">${esc(r.cycle)}</span></td>
+                        <td>${esc(r.cls)}</td>
+                        <td class="num"><strong>${fmtInt(r.billableCon)}</strong></td>
+                        <td class="num txt-ok">${fmtInt(r.billedTotal)}</td>
+                        <td class="num txt-bad">${fmtInt(r.unbilledTotal)}</td>
+                        <td class="num">${fmtInt(r.openOrder)}</td>
+                        <td class="num">${fmtInt(r.outsorting)}</td>
+                        <td class="num"><strong>${bPct.toFixed(1)}%</strong></td>
+                        <td class="num ${uPct > 40 ? 'txt-bad' : (uPct > 15 ? 'txt-warn' : 'txt-ok')}"><strong>${uPct.toFixed(1)}%</strong></td>
+                    </tr>`;
+                }).join('');
+                tfootEl.innerHTML = '';
+
+                pagerEl.hidden = total <= MRU_PAGE_SIZE;
+                pagerInfo.textContent = `Showing ${start + 1}–${Math.min(total, start + MRU_PAGE_SIZE)} of ${fmtInt(total)} MRUs`;
+                prevBtn.disabled = mruPage <= 1;
+                nextBtn.disabled = mruPage >= totalPages;
+
+                lastExportTable = {
+                    headers: ['MRU', 'CCC_CODE', 'CCC', 'Data Date', 'Cycle', 'Class', 'Billable', 'Billed', 'Unbilled', 'Open Order', 'Billable Order', 'Outsorting', 'Billing %', 'Unbilled %'],
+                    rows: sorted.map((r) => [r.mru, r.cccCode, r.cccName, r.reportDate, r.cycle, r.cls, r.billableCon, r.billedTotal, r.unbilledTotal, r.openOrder, r.billableOrder, r.outsorting, fmtPct(r.billedTotal, r.billableCon), fmtPct(r.unbilledTotal, r.billableCon)])
+                };
+            }
+
+            function renderAll() {
+                document.querySelectorAll('#bpTabs .bp-tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === activeTab));
+                const filtered = getFilteredRows();
+                renderKpis(filtered);
+
+                const hasCustom = !!(
+                    (!regionSel.disabled && regionSel.value) || (!divSel.disabled && divSel.value) ||
+                    (!cccSel.disabled && cccSel.value) || cycleFilter !== 'ALL' || classSel.value || searchQuery.trim()
+                );
+                clearBtn.hidden = !hasCustom;
+                tableMeta.textContent = `${fmtInt(filtered.length)} MRU${filtered.length === 1 ? '' : 's'} · ${cycleFilter === 'ALL' ? 'Monthly + Quarterly' : (cycleFilter === 'MPR' ? 'Monthly (MPR)' : 'Quarterly (QPR)')}`;
+
+                if (!filtered.length) {
+                    tableWrap.hidden = true;
+                    pagerEl.hidden = true;
+                    statusEl.hidden = false;
+                    statusEl.className = 'bp-status';
+                    statusEl.textContent = allRows.length
+                        ? 'No MRUs match the selected filters.'
+                        : 'No MRU Billing Progress data uploaded yet. Authorized uploaders can upload SAP WP*.TXT files.';
+                    return;
+                }
+                statusEl.hidden = true;
+                tableWrap.hidden = false;
+                if (activeTab === 'mru') renderMruTable(filtered);
+                else renderGroupedTable(filtered, activeTab);
+            }
+
+            function applyCsvText(csvText) {
+                const { headers, rows } = parseCsv(csvText);
+                if (!headers.includes('MRU') || !headers.includes('BILLABLE_CON')) {
+                    allRows = [];
+                    renderHeaderPills();
+                    renderAll();
+                    return;
+                }
+                let scoped = rows;
+                if (window.MzoScope && typeof window.MzoScope.filterRows === 'function') {
+                    scoped = window.MzoScope.filterRows(rows);
+                }
+                allRows = enrichRows(scoped);
+                renderHeaderPills();
+                populateFilters();
+                renderAll();
+            }
+
+            // Events
+            regionSel.addEventListener('change', () => { populateFilters(); mruPage = 1; renderAll(); });
+            divSel.addEventListener('change', () => { populateFilters(); mruPage = 1; renderAll(); });
+            cccSel.addEventListener('change', () => { mruPage = 1; renderAll(); });
+            classSel.addEventListener('change', () => { mruPage = 1; renderAll(); });
+            searchEl.addEventListener('input', () => { searchQuery = searchEl.value; mruPage = 1; renderAll(); });
+
+            document.getElementById('bpFilterToggle').addEventListener('click', () => {
+                const open = topEl.classList.toggle('filters-open');
+                document.getElementById('bpFilterToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+            document.getElementById('bpCycleSeg').addEventListener('click', (e) => {
+                const btn = e.target.closest('button[data-cycle]');
+                if (!btn) return;
+                cycleFilter = btn.getAttribute('data-cycle');
+                document.querySelectorAll('#bpCycleSeg button').forEach((b) => b.classList.toggle('active', b === btn));
+                mruPage = 1; renderAll();
+            });
+            document.getElementById('bpTabs').addEventListener('click', (e) => {
+                const btn = e.target.closest('button[data-tab]');
+                if (!btn) return;
+                activeTab = btn.getAttribute('data-tab');
+                mruPage = 1; renderAll();
+            });
+            clearBtn.addEventListener('click', () => {
+                if (!regionSel.disabled) regionSel.value = '';
+                if (!divSel.disabled) divSel.value = '';
+                if (!cccSel.disabled) cccSel.value = '';
+                classSel.value = ''; cycleFilter = 'ALL'; searchQuery = ''; searchEl.value = '';
+                document.querySelectorAll('#bpCycleSeg button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-cycle') === 'ALL'));
+                populateFilters(); mruPage = 1; renderAll();
+            });
+            prevBtn.addEventListener('click', () => { if (mruPage > 1) { mruPage--; renderAll(); } });
+            nextBtn.addEventListener('click', () => { mruPage++; renderAll(); });
+
+            document.getElementById('bpExportBtn').addEventListener('click', () => {
+                if (!lastExportTable.rows.length) return;
+                const cell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+                const csv = [lastExportTable.headers.map(cell).join(',')].concat(lastExportTable.rows.map((r) => r.map(cell).join(','))).join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = `Billing_Progress_${activeTab}.csv`;
+                document.body.appendChild(a); a.click();
+                setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 200);
+            });
+
+            // Inline Multi-file WP*.TXT Uploader (authorized uploaders only)
+            const upToggle = document.getElementById('bpUploadToggleBtn');
+            const upBar = document.getElementById('bpUploadBar');
+            const txtInput = document.getElementById('bpTxtInput');
+            const txtPubBtn = document.getElementById('bpTxtPublishBtn');
+            const txtStatus = document.getElementById('bpTxtStatus');
+            let parsedBatchRows = [];
+            let parsedSummary = '';
+
+            upToggle.addEventListener('click', () => upBar.classList.toggle('open'));
+            txtInput.addEventListener('change', async () => {
+                parsedBatchRows = [];
+                txtPubBtn.disabled = true;
+                const files = Array.from(txtInput.files || []);
+                if (!files.length) return;
+                try {
+                    const cccs = new Set();
+                    for (const f of files) {
+                        const text = await f.text();
+                        const res = window.MzoUnbilledMru.parseSapOrderStatusTxt(text, f.name);
+                        parsedBatchRows.push(...res.rows);
+                        cccs.add(`${res.portion} (${res.cccCode})`);
+                    }
+                    parsedSummary = `${files.length} file(s) · ${cccs.size} CCC(s) [${[...cccs].slice(0, 4).join(', ')}${cccs.size > 4 ? '…' : ''}] · ${fmtInt(parsedBatchRows.length)} MRUs ready`;
+                    txtStatus.textContent = parsedSummary;
+                    txtPubBtn.disabled = !parsedBatchRows.length;
+                } catch (err) {
+                    txtStatus.textContent = 'Error: ' + (err.message || String(err));
+                }
+            });
+
+            txtPubBtn.addEventListener('click', async () => {
+                if (!parsedBatchRows.length) return;
+                txtPubBtn.disabled = true;
+                txtStatus.textContent = 'Publishing to Oracle VM…';
+                try {
+                    const res = await fetch('/api/unbilled/publish-mru-vm', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                        body: JSON.stringify({ rows: parsedBatchRows })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.status !== 'success') throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
+                    txtStatus.textContent = `Published: ${(data.updatedCccs || []).length} CCC(s), ${fmtInt(data.rowsIncoming)} MRUs updated (${fmtInt(data.rowsTotal)} total across ${data.totalCccs} CCCs) · ver ${data.version}`;
+                    parsedBatchRows = [];
+                    txtInput.value = '';
+                    if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+                        await window.mzoDataHub.refresh('CACHE_UNBILLED');
+                        const fresh = await window.mzoDataHub.get('CACHE_UNBILLED');
+                        if (fresh) applyCsvText(fresh);
+                    }
+                } catch (err) {
+                    txtStatus.textContent = 'Publish failed: ' + (err.message || String(err));
+                    txtPubBtn.disabled = false;
+                }
+            });
+
+            // Boot
+            document.addEventListener('DOMContentLoaded', async () => {
+                if (!await window.mzoSessionReady || !window.MzoScope?.getProfile()?.Username) {
+                    statusEl.className = 'bp-status err';
+                    statusEl.textContent = 'Sign in to view Billing Progress.';
+                    return;
+                }
+
+                // Check upload permission & load daily trends in background
+                fetch('/api/unbilled/meta', { credentials: 'same-origin' })
+                    .then((r) => r.ok ? r.json() : null)
+                    .then((d) => { if (d && d.canUpload) upToggle.hidden = false; })
+                    .catch(() => {});
+
+                fetch('/api/unbilled/vm/trends', { credentials: 'same-origin' })
+                    .then((r) => r.ok ? r.json() : null)
+                    .then((d) => { if (d && Array.isArray(d.days)) { trendDays = d.days; if (allRows.length) renderAll(); } })
+                    .catch(() => {});
+
+                let cached = null;
+                if (typeof mzoDataHub !== 'undefined' && typeof mzoDataHub._peek === 'function') {
+                    try { cached = await mzoDataHub._peek('CACHE_UNBILLED'); } catch (_) {}
+                }
+                if (cached) {
+                    applyCsvText(cached);
+                    if (navigator.onLine !== false && typeof mzoDataHub !== 'undefined') {
+                        mzoDataHub.waitForDataset('CACHE_UNBILLED')
+                            .then(() => mzoDataHub.get('CACHE_UNBILLED'))
+                            .then((fresh) => { if (fresh && fresh !== cached) applyCsvText(fresh); })
+                            .catch(() => {});
+                    }
+                    return;
+                }
+                try {
+                    await mzoDataHub.waitForDataset('CACHE_UNBILLED');
+                    const live = await mzoDataHub.get('CACHE_UNBILLED');
+                    applyCsvText(live || '');
+                } catch (err) {
+                    statusEl.className = 'bp-status err';
+                    statusEl.textContent = 'Could not load Billing Progress. Check your connection and try again.';
+                }
+            });
+        })();
+    </script>
 </body>
 
 </html>

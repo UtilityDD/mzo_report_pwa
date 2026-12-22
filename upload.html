@@ -188,6 +188,7 @@
   <script src="/mzo_scope.js?v=3"></script>
   <script src="/lib/mzo_capex_upload.js?v=1"></script>
   <script src="/lib/mzo_upload_detect.js?v=9"></script>
+  <script src="/lib/mzo_unbilled_mru.js?v=1"></script>
   <script src="/lib/mzo_pending_mc_upload.js?v=1"></script>
   <script src="/lib/mzo_docket_upload.js"></script>
   <script src="/mzo_upload_handoff.js?v=1"></script>
@@ -404,6 +405,21 @@
             render();
             await new Promise((r) => setTimeout(r, 30)); // let the "Checking" state paint
             try {
+              const isTxt = /\.txt$/i.test(it.file.name);
+              if (isTxt && window.MzoUnbilledMru) {
+                const txt = await it.file.text();
+                if (window.MzoUnbilledMru.isSapOrderStatusTxt(txt)) {
+                  const parsed = window.MzoUnbilledMru.parseSapOrderStatusTxt(txt, it.file.name);
+                  it.mruParsed = parsed;
+                  it.det = { status: 'ready', source: 'unbilled', sheetName: 'SAP Order/Bill Status', headerRow: 0, rows: parsed.rowsAccepted };
+                  it.date = parsed.reportDateIso || todayIso();
+                  const cccLabel = (window.MzoScope && typeof window.MzoScope.cccNameOf === 'function' && window.MzoScope.cccNameOf(parsed.cccCode)) || parsed.cccCode;
+                  it.scopePreview = `Portion ${parsed.portion} → ${cccLabel} (${parsed.cccCode}) · Date ${parsed.reportDate || 'n/a'}`;
+                  it.status = 'ready';
+                  render();
+                  continue;
+                }
+              }
               if (typeof XLSX === 'undefined') throw new Error('The Excel reader did not load. Check the connection and reload.');
               const buf = await it.file.arrayBuffer();
               it.det = D.detectBuffer(XLSX, buf, it.file.name);
@@ -682,6 +698,27 @@
         it.publishMsg = '';
         it.publishOk = false;
         try {
+          if (it.mruParsed && it.mruParsed.rows) {
+            const res = await fetch('/api/unbilled/publish-mru-vm', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ rows: it.mruParsed.rows })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status !== 'success') {
+              throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
+            }
+            markSeen(it.file, 'unbilled');
+            it.seen = { at: Date.now() };
+            it.publishOk = true;
+            it.publishMsg = `Published to VM: Portion ${it.mruParsed.portion} (${it.mruParsed.cccCode}) · ${fmtInt(data.rowsIncoming)} MRUs updated · ${fmtInt(data.rowsTotal)} total MRUs across ${fmtInt(data.totalCccs)} CCC(s) · version ${data.version}`;
+            if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+              window.mzoDataHub.refresh('CACHE_UNBILLED').catch(() => {});
+            }
+            render();
+            return;
+          }
           const buf = await it.file.arrayBuffer();
           const wb = XLSX.read(buf, { type: 'array', cellDates: false });
           const ws = wb.Sheets[it.det.sheetName];
