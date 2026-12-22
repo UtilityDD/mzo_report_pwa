@@ -3983,7 +3983,8 @@ app.post('/api/unbilled/publish', async (req, res) => {
     if (!req.user) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     }
-    if (!canUploadUnbilled_(req.user)) {
+    const user = await resolveDisconnectionUser_(req);
+    if (!canUploadUnbilled_(user)) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Unbilled upload access required.' });
     }
     const scriptUrl = unbilledScriptUrl_();
@@ -4046,14 +4047,19 @@ app.post('/api/unbilled/publish', async (req, res) => {
     }
 });
 
-function requireCmoUpload(req, res, next) {
-    if (!canUploadCmo_(req.user)) {
-        if (req.xhr || req.headers.accept?.includes('application/json')) {
-            return res.status(403).json({ status: 'error', message: 'Forbidden: CMO upload access required.' });
+async function requireCmoUpload(req, res, next) {
+    try {
+        const user = await resolveDisconnectionUser_(req);
+        if (!canUploadCmo_(user)) {
+            if (req.xhr || req.headers.accept?.includes('application/json')) {
+                return res.status(403).json({ status: 'error', message: 'Forbidden: CMO upload access required.' });
+            }
+            return res.redirect('/index.html');
         }
-        return res.redirect('/index.html');
+        return next();
+    } catch (err) {
+        return next(err);
     }
-    return next();
 }
 
 app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
