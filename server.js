@@ -3978,6 +3978,97 @@ app.post('/api/unbilled/publish-mru-vm', async (req, res) => {
     }
 });
 
+// AT&C / T&D Loss VM Monthly Publish & FY Targets
+app.get('/api/loss/meta', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const admin = isPortalAdmin_(user);
+    return res.json({
+        status: 'success',
+        canUpload: admin,
+        canEditTargets: admin,
+        vmConfigured: stockAllotmentVmConfigured_()
+    });
+});
+
+app.get('/api/loss/targets', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=30');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
+    try {
+        const user = await resolveDisconnectionUser_(req);
+        const zoneId = userZoneId_(user) || 'malda';
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/loss-vm/targets?zone=' + encodeURIComponent(zoneId), {
+            headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            signal: AbortSignal.timeout(10000)
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok) return res.status(502).json({ status: 'error', message: data.message || 'VM targets failed' });
+        return res.json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message });
+    }
+});
+
+app.post('/api/loss/targets', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!isPortalAdmin_(user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
+    try {
+        const zoneId = userZoneId_(user) || 'malda';
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/loss-vm/targets?zone=' + encodeURIComponent(zoneId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({
+                fy: body.fy,
+                targetRows: body.targetRows,
+                updatedBy: user.Username || user.username || 'admin'
+            })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') return res.status(502).json({ status: 'error', message: data.message || 'Save failed' });
+        return res.json(data);
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
+app.post('/api/loss/publish-vm', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!isPortalAdmin_(user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
+    try {
+        const zoneId = userZoneId_(user) || 'malda';
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/loss-vm/publish?zone=' + encodeURIComponent(zoneId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+            body: JSON.stringify({
+                ...body,
+                zoneId,
+                uploadedBy: user.Username || user.username || 'admin'
+            })
+        });
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') return res.status(502).json({ status: 'error', message: data.message || 'Publish failed' });
+        try {
+            await logAdminAction(req, 'publish_loss_vm', {
+                target: `zones/${zoneId}/loss`,
+                details: `Published Loss ${data.month}/${data.year}: ${data.rowsIncoming} offices (targets: ${data.targetsUpdated || 0})`
+            });
+        } catch (_) {}
+        return res.json(data);
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
 app.post('/api/unbilled/publish', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) {
