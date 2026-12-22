@@ -85,7 +85,7 @@
     '6632101': 'Buniadpur', '6632102': 'Buniadpur', '6632103': 'Buniadpur', '6632104': 'Buniadpur'
   };
 
-  const ZONES_CACHE_KEY = 'mzo_zones_config_v1';
+  const ZONES_CACHE_KEY = 'mzo_zones_config_v2';
   let _defaultZone = 'malda';
   let _activeZoneId = 'malda';
   let _zonesConfig = {
