@@ -379,13 +379,42 @@
                 return { headers, rows: out };
             }
 
-            function enrichRows(raw) {
+            function resolveHierarchy(code) {
                 const scope = window.MzoScope;
+                let region = '', division = '', ccc = '';
+                if (scope && typeof scope.parentOfCcc === 'function') {
+                    const p = scope.parentOfCcc(code);
+                    if (p) {
+                        region = p.region || '';
+                        division = p.division || '';
+                        ccc = p.ccc || '';
+                    }
+                }
+                // Fallback via MzoScope.HIERARCHY prefix matching (handles Regional Office 6610000 & Division HQ 6611000)
+                if ((!region || !division) && scope && scope.HIERARCHY) {
+                    const p3 = code.slice(0, 3), p4 = code.slice(0, 4);
+                    for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
+                        if (!region && rObj && String(rObj.prefix || '') === p3) region = rName;
+                        const divs = (rObj && rObj.divisions) || {};
+                        for (const [dName, dObj] of Object.entries(divs)) {
+                            if (!division && dObj && String(dObj.prefix || '') === p4) {
+                                division = dName;
+                                if (!region) region = rName;
+                            }
+                        }
+                    }
+                }
+                if (!ccc && scope && typeof scope.cccNameOf === 'function') ccc = scope.cccNameOf(code) || '';
+                if (!ccc) ccc = /0000$/.test(code) ? (region ? region + ' Regional' : code) : (/000$/.test(code) ? (division ? division + ' Div HQ' : code) : code);
+                if (!division) division = /0000$/.test(code) ? (region ? region + ' Regional' : 'Regional') : (code.slice(0, 4) || 'Other Division');
+                if (!region) region = 'Other Region';
+                return { region, division, ccc };
+            }
+
+            function enrichRows(raw) {
                 return raw.map((r) => {
                     const code = String(r.CCC_CODE || '').trim();
-                    const reg = (scope && typeof scope.regionNameOf === 'function' && scope.regionNameOf(code)) || 'Other Region';
-                    const div = (scope && typeof scope.divisionNameOf === 'function' && scope.divisionNameOf(code)) || (code.slice(0, 4) || 'Other Division');
-                    const ccc = (scope && typeof scope.cccNameOf === 'function' && scope.cccNameOf(code)) || (/0000$/.test(code) ? reg + ' Regional' : code);
+                    const h = resolveHierarchy(code);
                     return {
                         cccCode: code,
                         portion: String(r.PORTION || '').trim(),
@@ -394,9 +423,9 @@
                         cls: String(r.CLASS || 'Other').trim(),
                         reportDate: String(r.REPORT_DATE || '').trim(),
                         mrSchedule: String(r.MR_SCHEDULE || '').trim(),
-                        region: reg,
-                        division: div,
-                        cccName: ccc,
+                        region: h.region,
+                        division: h.division,
+                        cccName: h.ccc,
                         liveCon: Number(r.LIVE_CON) || 0,
                         newCon: Number(r.NEW_CON) || 0,
                         billableCon: Number(r.BILLABLE_CON) || 0,
