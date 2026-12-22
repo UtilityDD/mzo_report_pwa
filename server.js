@@ -1555,20 +1555,26 @@ async function docketRequest(req, res) {
         if (!user) return res.sendStatus(403);
         const config = require('./config/zones.json');
         const zoneCode = String(user.zone_code || '').trim().toLowerCase();
-        const zone = user.zone_id || (zoneCode ? Object.keys(config.zones).find(id =>
-            [id, config.zones[id].shortName, config.zones[id].name].some(v => v?.toLowerCase() === zoneCode)
-        ) : config.defaultZone);
+        const zone = user.zone_id || (zoneCode ? Object.keys(config.zones).find(id => {
+            const z = config.zones[id];
+            const zPrefix = String(z.codePrefix || '').toLowerCase();
+            return [id, z.shortName, z.name, zPrefix, zPrefix ? zPrefix + '00000' : '']
+                .some(v => v && v.toLowerCase() === zoneCode);
+        }) : config.defaultZone);
         if (!Object.hasOwn(config.zones, zone)) return res.sendStatus(403);
         const scope = require('./mzo_scope')({ ...user, zone_id: zone }, config).getScope();
         const admin = isPortalAdmin_(user);
         const codes = [];
-        const matches = (value, names) => !value || names.some(n => String(n).toLowerCase() === value.trim().toLowerCase());
+        const matches = (value, names) => !value || names.some(n => n && String(n).toLowerCase() === String(value).trim().toLowerCase());
         for (const [region, r] of Object.entries(config.zones[zone].regions)) {
-            if (!admin && !matches(user.region_code, [region, ...(r.aliases || [])])) continue;
+            const regNames = [region, region + ' region', r.prefix, r.prefix ? r.prefix + '0000' : '', ...(r.aliases || [])];
+            if (!admin && !matches(user.region_code, regNames)) continue;
             for (const [division, d] of Object.entries(r.divisions)) {
-                if (!admin && !matches(user.division_code, [division])) continue;
+                const divNames = [division, division + ' division', d.prefix, d.prefix ? d.prefix + '000' : ''];
+                if (!admin && !matches(user.division_code, divNames)) continue;
                 for (const c of d.cccs) {
-                    if (!admin && !matches(user.ccc_code, [c.name, ...c.codes])) continue;
+                    const cccNames = [c.name, c.name + ' ccc', ...c.codes];
+                    if (!admin && !matches(user.ccc_code, cccNames)) continue;
                     for (const code of c.codes) {
                         if (scope.unscoped || scope.codes.has(code) || scope.prefixes.some(prefix => code.startsWith(prefix))) codes.push(code);
                     }
