@@ -323,7 +323,8 @@
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="bp-btn" id="bpOffCollapseBtn" title="Toggle CCC rows">Divisions Only</button>
-                <button type="button" class="bp-btn bp-btn-primary" id="bpOffXlsxBtn" title="Download styled Official Excel (.xlsx)"><i class="fas fa-file-excel"></i><span>Official Excel</span></button>
+                <button type="button" class="bp-btn bp-btn-primary" id="bpOffXlsxBtn" title="Download styled Official Excel (.xlsx)"><i class="fas fa-file-excel"></i><span>Excel</span></button>
+                <button type="button" class="bp-btn" id="bpOffPdfBtn" style="border-color:#ef4444;color:#ef4444;" title="Download decorated Official PDF"><i class="fas fa-file-pdf"></i><span>PDF</span></button>
                 <span class="bp-meta-txt" id="bpTableMeta">Loading…</span>
             </div>
         </div>
@@ -358,6 +359,7 @@
             let collapseOffCccs = false;
             let lastOfficialModel = null;
             let excelJsPromise = null;
+            let jsPdfPromise = null;
             let cycleFilter = 'ALL';    // ALL | MPR | QPR
             let searchQuery = '';
             let mruPage = 1;
@@ -914,11 +916,166 @@
                 setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 250);
             }
 
+            async function loadJsPdfLibs() {
+                if (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable) return window.jspdf.jsPDF;
+                if (jsPdfPromise) return jsPdfPromise;
+                const loadScript = (src) => new Promise((res, rej) => {
+                    const s = document.createElement('script');
+                    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));
+                    document.head.appendChild(s);
+                });
+                jsPdfPromise = loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js')
+                    .then(() => loadScript('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js'))
+                    .then(() => window.jspdf.jsPDF);
+                return jsPdfPromise;
+            }
+
+            async function downloadOfficialPdf() {
+                if (!lastOfficialModel || !lastOfficialModel.flat.length) return;
+                const btn = document.getElementById('bpOffPdfBtn');
+                const orig = btn.innerHTML;
+                btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>PDF…</span>';
+                try {
+                    const jsPDF = await loadJsPdfLibs();
+                    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                    const pageW = doc.internal.pageSize.getWidth();
+                    const zLbl = (window.MzoScope && typeof window.MzoScope.getZoneLabel === 'function')
+                        ? window.MzoScope.getZoneLabel().toUpperCase() : 'MALDA ZONE';
+                    const b = lastOfficialModel.zoneB;
+                    const tB = b.qB + b.mB, tC = b.qC + b.mC;
+                    const pct = (c, tot) => tot > 0 ? (c / tot) * 100 : 0;
+                    const qPct = pct(b.qC, b.qB), mPct = pct(b.mC, b.mB), tPct = pct(tC, tB);
+                    const asOn = document.getElementById('bpDatePill').textContent || '';
+                    const sched = document.getElementById('bpSchedulePill').hidden ? '' : (' · ' + document.getElementById('bpSchedulePill').textContent);
+
+                    // 1. Decorated Executive Banner
+                    doc.setFillColor(30, 58, 138);
+                    doc.rect(0, 0, pageW, 20, 'F');
+                    doc.setTextColor(255, 255, 255);
+                    doc.setFont('helvetica', 'bold'); doc.setFontSize(13.5);
+                    doc.text(`BILLING PROGRESS — OFFICIAL REPORT (${zLbl})`, 10, 9.5);
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+                    doc.text(`${asOn}${sched}`, 10, 15.5);
+                    doc.text(`Generated: ${new Date().toLocaleString('en-GB')}`, pageW - 10, 15.5, { align: 'right' });
+
+                    // 2. 4-Card Clean Summary Strip
+                    const cards = [
+                        { title: 'TOTAL BILLABLE', val: fmtInt(tB), sub: `QPR ${fmtInt(b.qB)} · MPR ${fmtInt(b.mB)}`, rgb: [37, 99, 235] },
+                        { title: 'QUARTERLY (QPR)', val: `${qPct.toFixed(1)}% Done`, sub: `${fmtInt(b.qC)} / ${fmtInt(b.qB)} billed`, rgb: [147, 51, 234] },
+                        { title: 'MONTHLY (MPR)', val: `${mPct.toFixed(1)}% Done`, sub: `${fmtInt(b.mC)} / ${fmtInt(b.mB)} billed`, rgb: [14, 165, 233] },
+                        { title: 'OVERALL PROGRESS', val: `${tPct.toFixed(1)}% Done`, sub: `${Math.max(0, 100 - tPct).toFixed(1)}% Pending (${fmtInt(Math.max(0, tB - tC))})`, rgb: tPct >= 75 ? [16, 185, 129] : [239, 68, 68] }
+                    ];
+                    const cw = (pageW - 20 - 9) / 4;
+                    cards.forEach((c, i) => {
+                        const x = 10 + i * (cw + 3), y = 24;
+                        doc.setFillColor(248, 250, 252); doc.setDrawColor(203, 213, 225);
+                        doc.roundedRect(x, y, cw, 18, 2, 2, 'FD');
+                        doc.setFillColor(...c.rgb); doc.rect(x, y, cw, 2, 'F');
+                        doc.setTextColor(100, 116, 139); doc.setFont('helvetica', 'bold'); doc.setFontSize(7);
+                        doc.text(c.title, x + 3, y + 6.5);
+                        doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+                        doc.text(c.val, x + 3, y + 12);
+                        doc.setTextColor(71, 85, 105); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.2);
+                        doc.text(c.sub, x + 3, y + 16);
+                    });
+
+                    // 3. Division-wise Progress Bar Section
+                    const divs = lastOfficialModel.flat.filter((r) => r.type === 'division');
+                    let curY = 46;
+                    if (divs.length) {
+                        doc.setTextColor(30, 41, 59); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+                        doc.text('DIVISION-WISE BILLING COMPLETION (%)', 10, curY);
+                        curY += 3;
+                        const cols = divs.length > 4 ? 2 : 1;
+                        const halfW = cols === 2 ? (pageW - 24) / 2 : (pageW - 20);
+                        const perCol = Math.ceil(divs.length / cols);
+                        divs.forEach((d, idx) => {
+                            const colIdx = Math.floor(idx / perCol);
+                            const rowIdx = idx % perCol;
+                            const bx = 10 + colIdx * (halfW + 4);
+                            const by = curY + rowIdx * 6.5;
+                            const dtB = d.b.qB + d.b.mB, dtC = d.b.qC + d.b.mC;
+                            const dp = pct(dtC, dtB);
+                            const lbl = d.label.replace(/\s*DIVISION$/i, '');
+                            doc.setFont('helvetica', 'bold'); doc.setFontSize(7.3); doc.setTextColor(30, 41, 59);
+                            doc.text(lbl, bx, by + 3.6);
+                            const trackX = bx + 28, trackW = halfW - 44;
+                            doc.setFillColor(226, 232, 240); doc.roundedRect(trackX, by + 1, trackW, 3.4, 1, 1, 'F');
+                            const barRgb = dp >= 80 ? [16, 185, 129] : (dp >= 50 ? [245, 158, 11] : [239, 68, 68]);
+                            doc.setFillColor(...barRgb); doc.roundedRect(trackX, by + 1, Math.max(1, (trackW * Math.min(100, dp)) / 100), 3.4, 1, 1, 'F');
+                            doc.setTextColor(...barRgb); doc.text(dp.toFixed(1) + '%', bx + halfW - 1, by + 3.6, { align: 'right' });
+                        });
+                        curY += perCol * 6.5 + 3;
+                    }
+
+                    // 4. Full Color-Formatted Official Pivot Table
+                    const head = [
+                        [
+                            { content: 'CCC CODE', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+                            { content: 'OFFICE / CCC', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } },
+                            { content: 'DATA DATE', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+                            { content: 'QUARTERLY (QPR)', colSpan: 4, styles: { halign: 'center', fillColor: [237, 233, 254], textColor: [88, 28, 135] } },
+                            { content: 'MONTHLY (MPR)', colSpan: 4, styles: { halign: 'center', fillColor: [219, 234, 254], textColor: [30, 64, 175] } },
+                            { content: 'TOTAL (QPR + MPR)', colSpan: 4, styles: { halign: 'center', fillColor: [209, 250, 229], textColor: [6, 95, 70] } }
+                        ],
+                        ['Billable', 'Done', '% Done', '% Pend', 'Billable', 'Done', '% Done', '% Pend', 'Billable', 'Done', '% Done', '% Pend']
+                    ];
+
+                    const rowsToPrint = lastOfficialModel.flat.filter((r) => !(collapseOffCccs && r.type === 'ccc'));
+                    const body = rowsToPrint.map((r) => {
+                        const rb = r.b, rtB = rb.qB + rb.mB, rtC = rb.qC + rb.mC;
+                        const fD = (c, tot) => tot > 0 ? ((c / tot) * 100).toFixed(1) + '%' : '0.0%';
+                        const fP = (c, tot) => tot > 0 ? Math.max(0, 100 - (c / tot) * 100).toFixed(1) + '%' : '0.0%';
+                        const dt = [...rb.dates][0] || '—';
+                        const rowStyle = r.type === 'division' ? { fillColor: [220, 252, 231], fontStyle: 'bold', textColor: [6, 78, 59] }
+                            : (r.type === 'region' ? { fillColor: [254, 249, 195], fontStyle: 'bold', textColor: [113, 63, 18] }
+                            : (r.type === 'zone' ? { fillColor: [255, 237, 213], fontStyle: 'bold', textColor: [154, 52, 18] } : {}));
+                        const c0 = r.type === 'ccc'
+                            ? [{ content: r.code, styles: { halign: 'center', ...rowStyle } }, { content: r.label, styles: { halign: 'left', ...rowStyle } }]
+                            : [{ content: r.label, colSpan: 2, styles: { halign: 'center', ...rowStyle } }];
+                        return [
+                            ...c0,
+                            { content: dt, styles: { halign: 'center', ...rowStyle } },
+                            { content: fmtInt(rb.qB), styles: rowStyle }, { content: fmtInt(rb.qC), styles: rowStyle },
+                            { content: fD(rb.qC, rb.qB), styles: rowStyle }, { content: fP(rb.qC, rb.qB), styles: rowStyle },
+                            { content: fmtInt(rb.mB), styles: rowStyle }, { content: fmtInt(rb.mC), styles: rowStyle },
+                            { content: fD(rb.mC, rb.mB), styles: rowStyle }, { content: fP(rb.mC, rb.mB), styles: rowStyle },
+                            { content: fmtInt(rtB), styles: rowStyle }, { content: fmtInt(rtC), styles: rowStyle },
+                            { content: fD(rtC, rtB), styles: rowStyle }, { content: fP(rtC, rtB), styles: rowStyle }
+                        ];
+                    });
+
+                    doc.autoTable({
+                        startY: curY,
+                        head,
+                        body,
+                        margin: { left: 10, right: 10, bottom: 12 },
+                        theme: 'grid',
+                        styles: { fontSize: 7.2, cellPadding: 1.5, halign: 'right', lineColor: [203, 213, 225], lineWidth: 0.2, textColor: [15, 23, 42] },
+                        headStyles: { fillColor: [241, 245, 249], textColor: [30, 41, 59], fontStyle: 'bold', halign: 'center', fontSize: 6.8 },
+                        alternateRowStyles: { fillColor: [248, 250, 252] },
+                        didDrawPage: (data) => {
+                            const pg = doc.internal.getNumberOfPages();
+                            doc.setFontSize(7); doc.setTextColor(100, 116, 139);
+                            doc.text(`MZO Reports · Billing Progress Official Report`, 10, doc.internal.pageSize.getHeight() - 5);
+                            doc.text(`Page ${data.pageNumber} of ${pg}`, pageW - 10, doc.internal.pageSize.getHeight() - 5, { align: 'right' });
+                        }
+                    });
+
+                    doc.save(`Billing_Progress_Official_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
+                } catch (err) {
+                    alert('PDF export failed: ' + (err.message || String(err)));
+                } finally {
+                    btn.disabled = false; btn.innerHTML = orig;
+                }
+            }
+
             function renderAll() {
                 document.querySelectorAll('#bpTabs .bp-tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === activeTab));
                 const isOff = activeTab === 'official';
                 document.getElementById('bpOffCollapseBtn').hidden = !isOff;
                 document.getElementById('bpOffXlsxBtn').hidden = !isOff;
+                document.getElementById('bpOffPdfBtn').hidden = !isOff;
                 if (!isOff) document.getElementById('bpTable').className = 'bp-table';
                 const filtered = getFilteredRows();
                 renderKpis(filtered);
@@ -1007,6 +1164,7 @@
             document.getElementById('bpOffXlsxBtn').addEventListener('click', () => {
                 downloadOfficialExcel().catch((e) => alert('Excel export failed: ' + e.message));
             });
+            document.getElementById('bpOffPdfBtn').addEventListener('click', downloadOfficialPdf);
 
             document.getElementById('bpExportBtn').addEventListener('click', () => {
                 if (!lastExportTable.rows.length) return;
