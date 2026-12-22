@@ -1592,7 +1592,7 @@ async function docketRequest(req, res) {
                 }
             }
         }
-        if (!codes.length || (!admin && scope.unscoped && !zoneCode)) return res.sendStatus(403);
+        if (!codes.length) return res.sendStatus(403);
         const full = scope.unscoped && (admin || !(user.region_code || user.division_code || user.ccc_code));
         if (scope.unscoped && !full) return res.sendStatus(403);
         const canUpload = admin || flagAuthoYes_(user['docket-upload-autho']);
@@ -3869,14 +3869,15 @@ function canUploadUnbilled_(user) {
     );
 }
 
-app.get('/api/unbilled/meta', (req, res) => {
+app.get('/api/unbilled/meta', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     }
+    const user = await resolveDisconnectionUser_(req);
     return res.json({
         status: 'success',
-        canUpload: canUploadUnbilled_(req.user),
+        canUpload: canUploadUnbilled_(user),
         vmConfigured: stockAllotmentVmConfigured_(),
         configured: Boolean(stockAllotmentVmConfigured_() || (unbilledScriptUrl_() && UNBILLED_SHEET_SECRET))
     });
@@ -3887,14 +3888,15 @@ app.get('/api/unbilled/vm/meta', async (req, res) => {
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
     try {
-        const zoneId = userZoneId_(req.user) || 'malda';
+        const user = await resolveDisconnectionUser_(req);
+        const zoneId = userZoneId_(user) || 'malda';
         const vmRes = await fetch(STOCK_ALLOTMENT_VM_URL + '/api/unbilled-vm/meta?zone=' + encodeURIComponent(zoneId), {
             headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
             signal: AbortSignal.timeout(10000)
         });
         const data = await vmRes.json().catch(() => ({}));
         if (!vmRes.ok) return res.status(502).json({ status: 'error', message: data.message || 'VM meta failed' });
-        return res.json({ status: 'success', canUpload: canUploadUnbilled_(req.user), meta: data.meta || {} });
+        return res.json({ status: 'success', canUpload: canUploadUnbilled_(user), meta: data.meta || {} });
     } catch (err) {
         return res.status(502).json({ status: 'error', message: err.message });
     }
@@ -3921,7 +3923,8 @@ app.get('/api/unbilled/vm/trends', async (req, res) => {
 app.post('/api/unbilled/publish-mru-vm', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
-    if (!canUploadUnbilled_(req.user)) {
+    const user = await resolveDisconnectionUser_(req);
+    if (!canUploadUnbilled_(user)) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Billing Progress upload access required.' });
     }
     if (!stockAllotmentVmConfigured_()) {
@@ -3933,10 +3936,10 @@ app.post('/api/unbilled/publish-mru-vm', async (req, res) => {
         if (!rows.length) return res.status(400).json({ status: 'error', message: 'No MRU rows provided.' });
 
         // Enforce uploader office scope so CCC/Division uploaders can only update their own offices
-        const zoneId = userZoneId_(req.user) || 'malda';
+        const zoneId = userZoneId_(user) || 'malda';
         const config = require('./config/zones.json');
-        const scope = require('./mzo_scope')({ ...req.user, zone_id: zoneId }, config);
-        const admin = isPortalAdmin_(req.user);
+        const scope = require('./mzo_scope')({ ...user, zone_id: zoneId }, config);
+        const admin = isPortalAdmin_(user);
         if (!admin && !scope.isUnscoped()) {
             const outOfScope = [...new Set(rows.map((r) => String(r.CCC_CODE || '').trim()).filter((c) => c && !scope.matchRow({ CCC_CODE: c })))];
             if (outOfScope.length) {
