@@ -190,6 +190,31 @@
         .bp-status { text-align: center; padding: 28px 14px; color: var(--mzo-text-2, #94a3b8); }
         .bp-status.err { color: var(--mzo-bad, #ef4444); }
 
+        /* Official Pivot Sheet View */
+        .bp-off-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.76rem; min-width: 980px; }
+        .bp-off-table th, .bp-off-table td {
+            padding: 5px 8px; border-bottom: 1px solid var(--mzo-line, #334155);
+            border-right: 1px solid rgba(148,163,184,0.16); vertical-align: middle;
+        }
+        .bp-off-table th:last-child, .bp-off-table td:last-child { border-right: 0; }
+        .bp-off-table thead th {
+            position: sticky; z-index: 5; background: var(--mzo-surface-2, #0f172a);
+            color: var(--mzo-text, #f1f5f9); font-size: 0.67rem; font-weight: 700;
+            text-transform: uppercase; letter-spacing: 0.03em; text-align: center;
+        }
+        .bp-off-table thead tr.r1 th { top: 0; height: 30px; }
+        .bp-off-table thead tr.r2 th { top: 30px; color: var(--mzo-text-2, #94a3b8); border-bottom: 2px solid var(--mzo-line, #334155); }
+        .bp-grp-qpr { border-top: 3px solid #a855f7 !important; }
+        .bp-grp-mpr { border-top: 3px solid #3b82f6 !important; }
+        .bp-grp-tot { border-top: 3px solid #10b981 !important; }
+        .bp-grp-sep { border-left: 2px solid rgba(148,163,184,0.34) !important; }
+        .bp-row-div td { background: rgba(16,185,129,0.15); font-weight: 700; border-top: 1px solid rgba(16,185,129,0.4); }
+        .bp-row-div td:first-child { border-left: 4px solid #10b981; }
+        .bp-row-reg td { background: rgba(245,158,11,0.19); font-weight: 800; border-top: 1.5px solid rgba(245,158,11,0.5); }
+        .bp-row-reg td:first-child { border-left: 4px solid #f59e0b; }
+        .bp-row-zone td { background: rgba(249,115,22,0.23); font-weight: 800; font-size: 0.8rem; border-top: 2px solid rgba(249,115,22,0.65); }
+        .bp-row-zone td:first-child { border-left: 4px solid #f97316; }
+
         @media (max-width: 767px) {
             .bp-shell { padding: 6px 8px 24px; }
             .bp-top { padding: 6px 8px; }
@@ -289,13 +314,18 @@
         <!-- Tabbed Table Bar -->
         <div class="bp-ws-head">
             <div class="bp-tabs" id="bpTabs" role="tablist">
+                <button type="button" class="bp-tab active" data-tab="official" role="tab">Official Report</button>
                 <button type="button" class="bp-tab" data-tab="region" role="tab">Region-wise</button>
                 <button type="button" class="bp-tab" data-tab="division" role="tab">Division-wise</button>
-                <button type="button" class="bp-tab active" data-tab="ccc" role="tab">CCC-wise</button>
+                <button type="button" class="bp-tab" data-tab="ccc" role="tab">CCC-wise</button>
                 <button type="button" class="bp-tab" data-tab="class" role="tab">Class-wise</button>
                 <button type="button" class="bp-tab" data-tab="mru" role="tab">MRU-wise</button>
             </div>
-            <span class="bp-meta-txt" id="bpTableMeta">Loading…</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="bp-btn" id="bpOffCollapseBtn" title="Toggle CCC rows">Divisions Only</button>
+                <button type="button" class="bp-btn bp-btn-primary" id="bpOffXlsxBtn" title="Download styled Official Excel (.xlsx)"><i class="fas fa-file-excel"></i><span>Official Excel</span></button>
+                <span class="bp-meta-txt" id="bpTableMeta">Loading…</span>
+            </div>
         </div>
 
         <!-- Main Table Card -->
@@ -324,7 +354,10 @@
 
             let allRows = [];
             let trendDays = [];
-            let activeTab = 'ccc';      // region | division | ccc | class | mru
+            let activeTab = 'official'; // official | region | division | ccc | class | mru
+            let collapseOffCccs = false;
+            let lastOfficialModel = null;
+            let excelJsPromise = null;
             let cycleFilter = 'ALL';    // ALL | MPR | QPR
             let searchQuery = '';
             let mruPage = 1;
@@ -699,8 +732,194 @@
                 };
             }
 
+            function buildOfficialPivotModel(rows) {
+                const empty = () => ({ qB: 0, qC: 0, mB: 0, mC: 0, dates: new Set() });
+                const addRow = (b, r) => {
+                    if (r.reportDate) b.dates.add(r.reportDate);
+                    if (r.cycle === 'QPR') { b.qB += r.billableCon; b.qC += r.billedTotal; }
+                    else { b.mB += r.billableCon; b.mC += r.billedTotal; }
+                };
+                const merge = (a, b) => {
+                    a.qB += b.qB; a.qC += b.qC; a.mB += b.mB; a.mC += b.mC;
+                    b.dates.forEach((d) => a.dates.add(d));
+                };
+                const regMap = new Map();
+                for (const r of rows) {
+                    if (!regMap.has(r.region)) regMap.set(r.region, new Map());
+                    const divMap = regMap.get(r.region);
+                    if (!divMap.has(r.division)) divMap.set(r.division, new Map());
+                    const cccMap = divMap.get(r.division);
+                    if (!cccMap.has(r.cccCode)) cccMap.set(r.cccCode, { code: r.cccCode, name: r.cccName, b: empty() });
+                    addRow(cccMap.get(r.cccCode).b, r);
+                }
+
+                const flat = [];
+                const zoneB = empty();
+                for (const [regName, divMap] of regMap.entries()) {
+                    const regB = empty();
+                    for (const [divName, cccMap] of divMap.entries()) {
+                        const divB = empty();
+                        const cccs = [...cccMap.values()].sort((a, b) => (parseInt(a.code, 10) || 99999999) - (parseInt(b.code, 10) || 99999999));
+                        for (const c of cccs) {
+                            merge(divB, c.b);
+                            flat.push({ type: 'ccc', code: c.code, label: c.name, b: c.b });
+                        }
+                        merge(regB, divB);
+                        flat.push({ type: 'division', code: '', label: divName.toUpperCase() + ' DIVISION', b: divB });
+                    }
+                    merge(zoneB, regB);
+                    if (divMap.size > 1 || regMap.size > 1) {
+                        flat.push({ type: 'region', code: '', label: regName.toUpperCase() + ' REGION', b: regB });
+                    }
+                }
+                if (regMap.size > 1) {
+                    const zLbl = (window.MzoScope && typeof window.MzoScope.getZoneLabel === 'function')
+                        ? window.MzoScope.getZoneLabel().toUpperCase() : 'ZONE TOTAL';
+                    flat.push({ type: 'zone', code: '', label: zLbl, b: zoneB });
+                }
+                return { flat, zoneB };
+            }
+
+            function renderOfficialPivot(rows) {
+                pagerEl.hidden = true;
+                tfootEl.innerHTML = '';
+                document.getElementById('bpTable').className = 'bp-off-table';
+                const model = buildOfficialPivotModel(rows);
+                lastOfficialModel = model;
+
+                theadEl.innerHTML = `
+                    <tr class="r1">
+                        <th rowspan="2" style="width:74px;">CCC Code</th>
+                        <th rowspan="2" style="min-width:145px;text-align:left;">Office / CCC</th>
+                        <th rowspan="2" style="width:82px;">Data Date</th>
+                        <th colspan="4" class="bp-grp-qpr bp-grp-sep">Quarterly (QPR)</th>
+                        <th colspan="4" class="bp-grp-mpr bp-grp-sep">Monthly (MPR)</th>
+                        <th colspan="4" class="bp-grp-tot bp-grp-sep">Total (QPR + MPR)</th>
+                    </tr>
+                    <tr class="r2">
+                        <th class="bp-grp-sep">Billable</th><th>Completed</th><th>% Done</th><th>% Pend</th>
+                        <th class="bp-grp-sep">Billable</th><th>Completed</th><th>% Done</th><th>% Pend</th>
+                        <th class="bp-grp-sep">Billable</th><th>Completed</th><th>% Done</th><th>% Pend</th>
+                    </tr>`;
+
+                const pctPair = (c, b) => {
+                    if (!b) return { done: '0.0%', pend: '0.0%', tone: '' };
+                    const d = (c / b) * 100;
+                    const p = Math.max(0, 100 - d);
+                    const tone = d >= 80 ? 'txt-ok' : (d >= 50 ? 'txt-warn' : 'txt-bad');
+                    return { done: d.toFixed(1) + '%', pend: p.toFixed(1) + '%', tone };
+                };
+
+                const fmtDates = (set) => {
+                    const arr = [...set].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
+                    if (!arr.length) return '—';
+                    return arr.length === 1 ? arr[0] : `${arr[0].slice(0, 5)}–${arr[arr.length - 1]}`;
+                };
+
+                tbodyEl.innerHTML = model.flat.filter((r) => !(collapseOffCccs && r.type === 'ccc')).map((r) => {
+                    const b = r.b;
+                    const tB = b.qB + b.mB, tC = b.qC + b.mC;
+                    const qP = pctPair(b.qC, b.qB), mP = pctPair(b.mC, b.mB), tP = pctPair(tC, tB);
+                    const cls = r.type === 'division' ? 'bp-row-div' : (r.type === 'region' ? 'bp-row-reg' : (r.type === 'zone' ? 'bp-row-zone' : ''));
+                    const nameCells = r.type === 'ccc'
+                        ? `<td style="text-align:center;font-family:monospace;color:var(--mzo-text-2);">${esc(r.code)}</td><td><strong>${esc(r.label)}</strong></td>`
+                        : `<td colspan="2" style="text-align:center;letter-spacing:0.03em;">${esc(r.label)}</td>`;
+                    return `<tr class="${cls}">
+                        ${nameCells}
+                        <td style="text-align:center;"><span class="bp-date-badge">${esc(fmtDates(b.dates))}</span></td>
+                        <td class="num bp-grp-sep">${fmtInt(b.qB)}</td><td class="num">${fmtInt(b.qC)}</td><td class="num ${qP.tone}"><strong>${qP.done}</strong></td><td class="num">${qP.pend}</td>
+                        <td class="num bp-grp-sep">${fmtInt(b.mB)}</td><td class="num">${fmtInt(b.mC)}</td><td class="num ${mP.tone}"><strong>${mP.done}</strong></td><td class="num">${mP.pend}</td>
+                        <td class="num bp-grp-sep"><strong>${fmtInt(tB)}</strong></td><td class="num"><strong>${fmtInt(tC)}</strong></td><td class="num ${tP.tone}"><strong>${tP.done}</strong></td><td class="num"><strong>${tP.pend}</strong></td>
+                    </tr>`;
+                }).join('');
+
+                lastExportTable = {
+                    headers: ['CCC Code', 'Office', 'Data Date', 'QPR Billable', 'QPR Completed', 'QPR % Done', 'QPR % Pend', 'MPR Billable', 'MPR Completed', 'MPR % Done', 'MPR % Pend', 'Total Billable', 'Total Completed', 'Total % Done', 'Total % Pend'],
+                    rows: model.flat.map((r) => {
+                        const b = r.b, tB = b.qB + b.mB, tC = b.qC + b.mC;
+                        const qP = pctPair(b.qC, b.qB), mP = pctPair(b.mC, b.mB), tP = pctPair(tC, tB);
+                        return [r.code, r.label, fmtDates(b.dates), b.qB, b.qC, qP.done, qP.pend, b.mB, b.mC, mP.done, mP.pend, tB, tC, tP.done, tP.pend];
+                    })
+                };
+            }
+
+            async function downloadOfficialExcel() {
+                if (!lastOfficialModel || !lastOfficialModel.flat.length) return;
+                if (!window.ExcelJS) {
+                    excelJsPromise = excelJsPromise || new Promise((res, rej) => {
+                        const s = document.createElement('script');
+                        s.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+                        s.onload = () => res(window.ExcelJS);
+                        s.onerror = () => rej(new Error('Could not load ExcelJS'));
+                        document.head.appendChild(s);
+                    });
+                    await excelJsPromise;
+                }
+                const wb = new window.ExcelJS.Workbook();
+                const ws = wb.addWorksheet('Billing Progress');
+                const border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+                const fill = (hex) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex } });
+                ws.columns = [
+                    { width: 11 }, { width: 20 }, { width: 12 },
+                    { width: 10 }, { width: 10 }, { width: 9 }, { width: 9 },
+                    { width: 10 }, { width: 10 }, { width: 9 }, { width: 9 },
+                    { width: 10 }, { width: 10 }, { width: 9 }, { width: 9 }
+                ];
+                const zLbl = (window.MzoScope && typeof window.MzoScope.getZoneLabel === 'function') ? window.MzoScope.getZoneLabel().toUpperCase() : 'MALDA ZONE';
+                ws.getCell('A1').value = `BILLING PROGRESS OFFICIAL REPORT — ${zLbl}`;
+                ws.mergeCells('A1:O1');
+                ws.getRow(1).height = 24;
+                for (let c = 1; c <= 15; c++) { const cl = ws.getCell(1, c); cl.fill = fill('CCC0DA'); cl.border = border; cl.font = { bold: true, size: 12 }; cl.alignment = { horizontal: 'center', vertical: 'middle' }; }
+
+                ws.getCell('A2').value = 'CCC CODE'; ws.getCell('B2').value = 'OFFICE / CCC'; ws.getCell('C2').value = 'DATA DATE';
+                ws.getCell('D2').value = 'QUARTERLY (QPR)'; ws.getCell('H2').value = 'MONTHLY (MPR)'; ws.getCell('L2').value = 'TOTAL (QPR + MPR)';
+                ['Billable', 'Completed', '% Done', '% Pend', 'Billable', 'Completed', '% Done', '% Pend', 'Billable', 'Completed', '% Done', '% Pend'].forEach((h, i) => ws.getCell(3, 4 + i).value = h);
+                ws.mergeCells('A2:A3'); ws.mergeCells('B2:B3'); ws.mergeCells('C2:C3');
+                ws.mergeCells('D2:G2'); ws.mergeCells('H2:K2'); ws.mergeCells('L2:O2');
+                for (let r = 2; r <= 3; r++) for (let c = 1; c <= 15; c++) {
+                    const cl = ws.getCell(r, c); cl.fill = fill('C4BD97'); cl.border = border; cl.font = { bold: true, size: 10 }; cl.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                }
+
+                let rowIdx = 4;
+                for (const item of lastOfficialModel.flat) {
+                    const b = item.b, tB = b.qB + b.mB, tC = b.qC + b.mC;
+                    const pD = (c, tot) => tot > 0 ? Math.round((c / tot) * 10000) / 100 : 0;
+                    const pP = (c, tot) => tot > 0 ? Math.max(0, Math.round((100 - (c / tot) * 100) * 100) / 100) : 0;
+                    const dt = [...b.dates][0] || '';
+                    const vals = [
+                        item.type === 'ccc' ? (Number(item.code) || item.code) : item.label,
+                        item.type === 'ccc' ? item.label : '',
+                        dt,
+                        b.qB, b.qC, pD(b.qC, b.qB), pP(b.qC, b.qB),
+                        b.mB, b.mC, pD(b.mC, b.mB), pP(b.mC, b.mB),
+                        tB, tC, pD(tC, tB), pP(tC, tB)
+                    ];
+                    const row = ws.getRow(rowIdx);
+                    vals.forEach((v, i) => { row.getCell(i + 1).value = v; });
+                    if (item.type !== 'ccc') ws.mergeCells(`A${rowIdx}:B${rowIdx}`);
+                    const bg = item.type === 'division' ? '92D050' : (item.type === 'region' ? 'FFFF00' : (item.type === 'zone' ? 'FF6D01' : 'FFFFFF'));
+                    for (let c = 1; c <= 15; c++) {
+                        const cl = row.getCell(c);
+                        cl.fill = fill(bg); cl.border = border;
+                        cl.font = { bold: item.type !== 'ccc', size: 10 };
+                        cl.alignment = { horizontal: c <= 3 ? (c === 2 ? 'left' : 'center') : 'right', vertical: 'middle' };
+                        if (c >= 4) cl.numFmt = [6, 7, 10, 11, 14, 15].includes(c) ? '0.00' : '#,##0';
+                    }
+                    rowIdx++;
+                }
+                const buf = await wb.xlsx.writeBuffer();
+                const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                const a = document.createElement('a'); a.href = url; a.download = 'Billing_Progress_Official_Report.xlsx';
+                document.body.appendChild(a); a.click();
+                setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 250);
+            }
+
             function renderAll() {
                 document.querySelectorAll('#bpTabs .bp-tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === activeTab));
+                const isOff = activeTab === 'official';
+                document.getElementById('bpOffCollapseBtn').hidden = !isOff;
+                document.getElementById('bpOffXlsxBtn').hidden = !isOff;
+                if (!isOff) document.getElementById('bpTable').className = 'bp-table';
                 const filtered = getFilteredRows();
                 renderKpis(filtered);
 
@@ -723,7 +942,8 @@
                 }
                 statusEl.hidden = true;
                 tableWrap.hidden = false;
-                if (activeTab === 'mru') renderMruTable(filtered);
+                if (activeTab === 'official') renderOfficialPivot(filtered);
+                else if (activeTab === 'mru') renderMruTable(filtered);
                 else renderGroupedTable(filtered, activeTab);
             }
 
@@ -779,6 +999,14 @@
             });
             prevBtn.addEventListener('click', () => { if (mruPage > 1) { mruPage--; renderAll(); } });
             nextBtn.addEventListener('click', () => { mruPage++; renderAll(); });
+            document.getElementById('bpOffCollapseBtn').addEventListener('click', () => {
+                collapseOffCccs = !collapseOffCccs;
+                document.getElementById('bpOffCollapseBtn').textContent = collapseOffCccs ? 'Show All CCCs' : 'Divisions Only';
+                renderAll();
+            });
+            document.getElementById('bpOffXlsxBtn').addEventListener('click', () => {
+                downloadOfficialExcel().catch((e) => alert('Excel export failed: ' + e.message));
+            });
 
             document.getElementById('bpExportBtn').addEventListener('click', () => {
                 if (!lastExportTable.rows.length) return;
