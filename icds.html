@@ -429,7 +429,7 @@
                     const awcKey = [cccCode || ccc, project, awc, sl].map((x) => String(x || '').trim().toUpperCase()).filter(Boolean).join('|');
 
                     const base = {
-                        wiringStatus: blankish(pick(row, ['INTERNAL WIRING STATUS', 'WIRING STATUS', 'ERECTION STATUS'])) ? '' : pick(row, ['INTERNAL WIRING STATUS', 'WIRING STATUS', 'ERECTION STATUS']),
+                        wiringStatus: blankish(pick(row, ['INTERNAL WIRING STATUS', 'WIRING STATUS', 'WIRING DONE (Y/N)', 'WIRING DONE', 'ERECTION STATUS'])) ? '' : pick(row, ['INTERNAL WIRING STATUS', 'WIRING STATUS', 'WIRING DONE (Y/N)', 'WIRING DONE', 'ERECTION STATUS']),
                         wiringPo: blankish(pick(row, ['PO NO FOR INTERNAL WIRING', 'WIRING PO'])) ? '' : pick(row, ['PO NO FOR INTERNAL WIRING', 'WIRING PO']),
                         wiringPoDate: blankish(pick(row, ['PO DATE'])) ? '' : pick(row, ['PO DATE']),
                         application: blankish(pick(row, ['APPL_NO', 'APPLICATION NUMBER', 'APPLICATION NO'])) ? '' : pick(row, ['APPL_NO', 'APPLICATION NUMBER', 'APPLICATION NO']),
@@ -828,26 +828,116 @@
                 }
             };
 
+            function mapDistrictToRegion(rawDistrict, fallbackRegion) {
+                const s = String(rawDistrict || '').trim();
+                const u = s.toUpperCase();
+                if (u.includes('DAKSHIN') || u.includes('SOUTH') || u === 'DD' || u.includes('BALURGHAT')) return 'Dakshin Dinajpur';
+                if (u.includes('MALDA') || u.includes('MALDAH')) return 'Malda';
+                if (u.includes('UTTAR') || u.includes('NORTH') || u === 'UD' || u.includes('RAIGANJ')) return 'Uttar Dinajpur';
+                if (fallbackRegion) {
+                    const fb = String(fallbackRegion).trim().toUpperCase();
+                    if (fb.includes('BALURGHAT') || fb.includes('DAKSHIN') || fb === 'DD') return 'Dakshin Dinajpur';
+                    if (fb.includes('MALDA') || fb.includes('MALDAH')) return 'Malda';
+                    if (fb.includes('RAIGANJ') || fb.includes('UTTAR') || fb === 'UD') return 'Uttar Dinajpur';
+                }
+                return s || fallbackRegion || '';
+            }
+
+            function normalizeCccCode(raw) {
+                if (!raw) return '';
+                let s = String(raw).trim().replace(/\.0+$/, '');
+                if (s === '66111609') return '6611109';
+                if (s === '66131101') return '6613101';
+                const m = s.match(/\b(66[123]\d{4})\b/);
+                if (m) return m[1];
+                const digits = s.replace(/\D/g, '');
+                if (digits.length >= 7 && /^66[123]\d{4}$/.test(digits.slice(0, 7))) return digits.slice(0, 7);
+                return s;
+            }
+
+            function enrichIcdsRow(row, priority) {
+                const out = Object.assign({}, row);
+                out.priority = priority;
+                const code = normalizeCccCode(pick(out, ['CCC CODE', 'CCC_CODE', 'CCC Code']));
+                let cccName = pick(out, ['CCC NAME', 'CCC', 'CCC_NAME', 'SUPP_OFF']);
+                let division = pick(out, ['DIVISION', 'DIV']);
+                let region = mapDistrictToRegion(pick(out, ['REGION', 'DISTRICT']));
+                if (code && window.MzoScope && typeof window.MzoScope.cccNameOf === 'function') {
+                    const named = window.MzoScope.cccNameOf(code);
+                    const parent = named && typeof window.MzoScope.parentOfCcc === 'function'
+                        ? window.MzoScope.parentOfCcc(named) : null;
+                    if (parent) {
+                        cccName = parent.ccc || cccName;
+                        division = parent.division || division;
+                        region = parent.region || region;
+                    } else if (named) {
+                        cccName = named;
+                    }
+                }
+                if (code) out['CCC CODE'] = code;
+                if (cccName) {
+                    out['CCC NAME'] = cccName;
+                    out.CCC = cccName;
+                    out.CCC_NORM = cccName;
+                }
+                if (division) {
+                    out.DIVISION = division;
+                    out.DIVISION_NORM = division;
+                }
+                if (region) {
+                    out.REGION = region;
+                    out.REGION_NORM = region;
+                }
+                return out;
+            }
+
+            function joinIcdsTabs(aplusCsv, aCsv) {
+                const aplus = parseCsv(aplusCsv).map((row) => enrichIcdsRow(row, 'A+'));
+                const a = parseCsv(aCsv).map((row) => enrichIcdsRow(row, 'A'));
+                return aplus.concat(a);
+            }
+
+            async function readIcdsTabs(forceRefresh) {
+                if (!window.mzoDataHub) return [];
+                const keys = ['CACHE_ICDS_APLUS', 'CACHE_ICDS_A'];
+                if (forceRefresh && typeof window.mzoDataHub.refresh === 'function') {
+                    await Promise.all(keys.map((k) => window.mzoDataHub.refresh(k)));
+                } else if (typeof window.mzoDataHub.waitForDataset === 'function') {
+                    await Promise.all(keys.map((k) => window.mzoDataHub.waitForDataset(k, { forceCheck: true })));
+                }
+                const bodies = await Promise.all(keys.map((k) => (
+                    typeof window.mzoDataHub.get === 'function' ? window.mzoDataHub.get(k) : ''
+                )));
+                return joinIcdsTabs(bodies[0] || '', bodies[1] || '');
+            }
+
+            async function peekIcdsTabs() {
+                if (!window.mzoDataHub || typeof window.mzoDataHub.get !== 'function') return [];
+                const bodies = await Promise.all([
+                    window.mzoDataHub.get('CACHE_ICDS_APLUS'),
+                    window.mzoDataHub.get('CACHE_ICDS_A')
+                ]);
+                if (!bodies[0] && !bodies[1]) return [];
+                return joinIcdsTabs(bodies[0] || '', bodies[1] || '');
+            }
+
             async function loadData(forceRefresh) {
                 try {
                     const updatesPromise = fetch('/api/icds/updates', { credentials: 'same-origin', cache: 'no-store' })
                         .then((r) => r.ok ? r.json() : null).catch(() => null);
 
-                    // Cache-first instant paint
-                    if (!forceRefresh && window.mzoDataHub && typeof window.mzoDataHub.get === 'function') {
-                        const cached = await window.mzoDataHub.get('CACHE_ICDS');
-                        if (cached) {
-                            rawBaseRows = Array.isArray(cached) ? cached : parseCsv(cached);
+                    if (!forceRefresh) {
+                        const cached = await peekIcdsTabs();
+                        if (cached.length) {
+                            rawBaseRows = cached;
                             buildRows(); populateFilters(); renderAll();
                             document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
                         }
                     }
 
-                    const [uRes] = await Promise.all([
+                    const [uRes, liveRows] = await Promise.all([
                         updatesPromise,
-                        (forceRefresh && window.mzoDataHub && window.mzoDataHub.refresh)
-                            ? window.mzoDataHub.refresh('CACHE_ICDS')
-                            : (window.mzoDataHub && window.mzoDataHub.waitForDataset ? window.mzoDataHub.waitForDataset('CACHE_ICDS') : Promise.resolve())
+                        readIcdsTabs(!!forceRefresh)
                     ]);
 
                     if (uRes && uRes.status === 'success') {
@@ -859,9 +949,7 @@
                         rp.hidden = false;
                     }
 
-                    const live = (window.mzoDataHub && typeof window.mzoDataHub.get === 'function')
-                        ? (await window.mzoDataHub.get('CACHE_ICDS') || '') : '';
-                    rawBaseRows = Array.isArray(live) ? live : parseCsv(live);
+                    rawBaseRows = liveRows;
                     buildRows();
                     document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
                     populateFilters();
