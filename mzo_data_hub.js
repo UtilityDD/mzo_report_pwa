@@ -27,7 +27,10 @@ const DATASETS = [
     { key: 'CACHE_POWER_MAP', label: 'Power Map', url: '/api/power-map/data', type: 'csv', originHeavy: true, versionUrl: '/api/power-map/meta', csvUrlField: 'csvUrl' },
     { key: 'CACHE_STOCK_METADATA', label: 'Stock Metadata', url: 'https://docs.google.com/spreadsheets/d/1wDvPuAxNfdO9QzUaIUubg2JnkFM5ZleFNXQdi8s5uh0/export?format=csv&gid=696716331', type: 'csv' },
     { key: 'CACHE_CAPEX', label: 'CAPEX Details', url: '', type: 'csv' },
+    { key: 'CACHE_EOFFICE', label: 'eOffice Files', url: '', type: 'csv' },
     { key: 'CACHE_VENDORS', label: 'Vendor Map', url: '', type: 'csv' },
+    { key: 'CACHE_HISTORICAL_NSC_v1', label: 'Historical NSC', url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT1VYUaMC92oZPb3f452Q2b5WJf3Zhm02JdVq2Hsykt-_ipAcIIYaFdgYm4qZdZ8heGcrDon5eQA7nk/pub?gid=2021450441&single=true&output=csv", type: 'csv', lazySync: true },
+    { key: 'CACHE_ADVANCE_ONM_v1', label: 'Advance O&M', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQPBYq0ZQpaAnu0Mp_qN5oGvklgIpjolyRPf3LfSojRaN-GBBBXKHslR9ue1DOv1432oP2PzYznUUmn/pub?gid=512034300&single=true&output=csv', type: 'csv', lazySync: true },
     { key: 'CACHE_COSTCENTER', label: 'Cost Center Map', url: '/costcenter.json', type: 'json', vmCsvToJson: costCenterCsvToJson },
     { key: 'CACHE_REM_v2', label: 'REM Data', url: 'https://docs.google.com/spreadsheets/d/18y_nHZngDDO13nlluN9qba7AfgDe5dKGGHnXRYUU-b8/gviz/tq?tqx=out:csv', type: 'csv' },
     { key: 'CACHE_DEFECTIVE', label: 'Defective Meter', url: 'https://docs.google.com/spreadsheets/d/1dMLSX2bZBqZMPooh7_CrniCjqgy4MijaFW62GKJJldA/export?format=csv&gid=0', type: 'csv', originHeavy: true, versionUrl: '/api/defective/meta', csvUrlField: 'summaryCsvUrl', versionField: 'version', lazySync: true },
@@ -94,6 +97,7 @@ const VM_DATASET_SLUGS = {
     CACHE_UPCOMING_DD: 'upcoming_dd',
     CACHE_DD_VISIT: 'dd_visit',
     CACHE_CAPEX: 'capex',
+    CACHE_EOFFICE: 'eoffice',
     CACHE_VENDORS: 'vendors',
     CACHE_COSTCENTER: 'costcenter'
 };
@@ -768,6 +772,32 @@ class DataHub {
         return this.syncStatus[key] || 'idle';
     }
 
+    // Admin-configured months share a sheet but each badge addresses a distinct cell.
+    async importantSheetCell(sheetId, range) {
+        if (!/^[A-Za-z0-9_-]+$/.test(sheetId) || !/^[A-Z]+[1-9]\d*$/.test(range)) {
+            throw new Error('Invalid sheet or cell');
+        }
+        const key = 'CACHE_IMPORTANT_CELL_v1_' + sheetId + '_' + range;
+        if (!this._knownDatasetKeys[key]) {
+            DATASETS.push({ key, label: 'Important Sheets ' + range, type: 'csv', lazySync: true,
+                url: 'https://docs.google.com/spreadsheets/d/' + sheetId + '/export?format=csv&range=' + range });
+            this._knownDatasetKeys[key] = true;
+        }
+        const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (!online) {
+            const saved = await this._peek(key);
+            if (saved) return saved;
+            throw new Error('Cell unavailable offline');
+        }
+        const checked = await this.waitForDataset(key, { forceCheck: true });
+        if (!checked) {
+            const saved = await this._peek(key);
+            if (saved) return saved;
+            throw new Error('Cell unavailable');
+        }
+        return this.get(key);
+    }
+
     async waitForDataset(key, opts) {
         if (!(opts && opts.homeSync)) this.notePageDataset(key, 'load');
         const forceCheck = !!(opts && opts.forceCheck);
@@ -989,6 +1019,7 @@ class DataHub {
                 // originHeavy datasets keep /api/.../dataset as a fallback URL; use the
                 // origin csvUrl from meta instead. Tiny /api/.../meta JSON is fine.
                 if (skipVercelBody && this._isVercelApiUrl(fetchUrl)) {
+                    if (homeSync) throw new Error('Source unavailable');
                     this.syncStatus[key] = 'done';
                     return 'unchanged';
                 }
@@ -997,6 +1028,10 @@ class DataHub {
                 // them. Google published CSVs usually have no ETag, so a "version check"
                 // would otherwise GET the whole sheet and can hang the overlay.
                 if (skipVercelBody && dataset.lazySync && !force && !allowLazyBody) {
+                    if (homeSync && (!hasBody || !remoteVer || (rowLooksComplete && this._versionsMatch(localVer, remoteVer)))) {
+                        this.syncStatus[key] = 'idle';
+                        return 'deferred';
+                    }
                     if (hasBody && remoteVer && localVer && this._versionsMatch(localVer, remoteVer) && rowLooksComplete) {
                         this.syncStatus[key] = 'done';
                         return 'unchanged';
@@ -1040,7 +1075,7 @@ class DataHub {
                             allowConditional = false;
                             continue;
                         }
-                        if (skipVercelBody && hasBody) {
+                        if (skipVercelBody && hasBody && !homeSync) {
                             this.syncStatus[key] = 'done';
                             this._reportDataFailure(key, { cached: true, fetched: this._readFetchedDay(key) });
                             return 'unchanged';
@@ -1071,7 +1106,7 @@ class DataHub {
                     allowConditional = false;
                 }
                 if (!response || !response.ok) {
-                    if (skipVercelBody && hasBody) {
+                    if (skipVercelBody && hasBody && !homeSync) {
                         this.syncStatus[key] = 'done';
                         this._reportDataFailure(key, { cached: true, fetched: this._readFetchedDay(key) });
                         return 'unchanged';
@@ -1173,6 +1208,16 @@ class DataHub {
                 } catch (e) {}
                 fetched = this._readFetchedDay(key);
                 this._reportDataFailure(key, { cached: cached, fetched: fetched });
+                if (homeSync && opts.onFailure) {
+                    const message = String(err && err.message || '');
+                    const reason = err?.name === 'AbortError' ? 'Request timed out'
+                        : err?.name === 'QuotaExceededError' ? 'Device storage full'
+                        : /^HTTP [1-5]\d\d$/.test(message) ? 'Source returned ' + message
+                        : /Sheet|incomplete|JSON/.test(message) ? 'Invalid or incomplete report'
+                        : typeof navigator !== 'undefined' && navigator.onLine === false ? 'Offline'
+                        : 'Could not verify source';
+                    opts.onFailure({ cached, fetched, reason });
+                }
                 if (skipVercelBody && cached) {
                     this.syncStatus[key] = 'done';
                     return 'unchanged';
@@ -1522,30 +1567,39 @@ class DataHub {
 const mzoDataHub = new DataHub();
 window.mzoDataHub = mzoDataHub;
 
-// Main function to sync all datasets
-// Main function to sync all datasets in parallel batches
-async function syncAllData(progressCallback, opts) {
+// Concurrent callers share one run so retries cannot overwrite its failure list.
+let activeSync;
+function syncAllData(progressCallback, opts) {
+    if (!activeSync) {
+        activeSync = Promise.resolve().then(() => runDatasetSync(progressCallback, opts))
+            .finally(() => { activeSync = null; });
+    }
+    return activeSync;
+}
+
+async function runDatasetSync(progressCallback, opts) {
     if (mzoDataHub && typeof mzoDataHub.beginManualSync === 'function') mzoDataHub.beginManualSync();
     try {
     opts = opts || {};
-    const forceCheck = !!opts.forceCheck;
-    const includeLazy = !!opts.includeLazy;
-    if (forceCheck && typeof mzoDataHub.resetVersionChecks === 'function') {
-        mzoDataHub.resetVersionChecks();
-    }
-    let checked = 0;
-    let updated = 0;
-    let failed = 0;
-    const syncDatasets = [];
-    for (const d of DATASETS) {
-        if (!includeLazy && d.lazySync) continue;
-        syncDatasets.push(d);
-    }
+    const previous = mzoDataHub.lastSyncStats;
+    const retry = opts.retryFailed && previous.checked === previous.total && previous.day === new Date().toDateString() && previous.failures?.length;
+    const day = new Date().toDateString();
+    const retryKeys = new Set((previous.failures || []).map(item => item.key));
+    const syncDatasets = DATASETS.filter(d => retry ? retryKeys.has(d.key) : opts.includeLazy || !d.lazySync);
+    const failures = [];
+    let checked = 0, updated = 0, current = 0, deferred = 0;
+    try {
+        localStorage.setItem('mzo_last_sync_attempt', new Date().toISOString());
+        localStorage.setItem('mzo_sync_pending', '1');
+    } catch (e) {}
     const total = syncDatasets.length;
     const BATCH_SIZE = 6;
     const inFlight = new Set();
-    const failedLabels = [];
-    mzoDataHub.lastSyncStats = { checked: 0, updated: 0, failed: 0, total, failedLabels };
+    const snapshot = () => ({
+        day, checked, updated, current, deferred, total, failures,
+        failed: failures.length, failedLabels: failures.map(item => item.label)
+    });
+    mzoDataHub.lastSyncStats = snapshot();
 
     let catalogVersions = {};
     let catalogCsvUrls = {};
@@ -1563,12 +1617,6 @@ async function syncAllData(progressCallback, opts) {
     } catch (e) {}
 
     try {
-        syncDatasets.forEach((d) => {
-            if (forceCheck || mzoDataHub.syncStatus[d.key] !== 'done') {
-                mzoDataHub.syncStatus[d.key] = 'pending';
-            }
-        });
-
         const queue = [...syncDatasets];
         const workers = [];
 
@@ -1589,44 +1637,31 @@ async function syncAllData(progressCallback, opts) {
                 const dataset = queue.shift();
                 if (!dataset) break;
 
-                if (!forceCheck && mzoDataHub.syncStatus[dataset.key] === 'done') {
-                    checked++;
-                    updateProgress(summary());
-                    continue;
-                }
-
                 inFlight.add(dataset.label);
                 updateProgress('Checking ' + dataset.label + '…');
-                let result = false;
+                let result = false, failure;
                 try {
                     result = await mzoDataHub.retryDataset(dataset.key, {
-                        forceCheck,
+                        forceCheck: true,
                         skipVercelBody: true,
                         homeSync: true,
+                        onFailure: detail => { failure = detail; },
                         catalogVer: catalogVersions[dataset.key] || '',
                         catalogCsvUrl: catalogCsvUrls[dataset.key] || ''
                     });
-                    checked++;
-                    if (result === 'updated') updated++;
-                    else if (!result) {
-                        failed++;
-                        failedLabels.push(dataset.label);
-                    }
                 } catch (e) {
-                    checked++;
-                    failed++;
-                    failedLabels.push(dataset.label);
-                } finally {
-                    inFlight.delete(dataset.label);
+                    result = false;
                 }
-                mzoDataHub.lastSyncStats = { checked, updated, failed, total, failedLabels };
-                updateProgress(
-                    result === 'updated'
-                        ? 'Updated ' + dataset.label + ' · ' + summary()
-                        : result
-                            ? 'Up to date: ' + dataset.label + ' · ' + summary()
-                            : 'Failed ' + dataset.label + ' · ' + summary()
-                );
+                checked++;
+                inFlight.delete(dataset.label);
+                if (failure || !result) {
+                    failures.push({ key: dataset.key, label: dataset.label,
+                        ...(failure || { cached: false, reason: 'Check interrupted' }) });
+                } else if (result === 'updated') updated++;
+                else if (result === 'deferred') deferred++;
+                else current++;
+                mzoDataHub.lastSyncStats = snapshot();
+                updateProgress(summary());
             }
         };
 
@@ -1636,21 +1671,18 @@ async function syncAllData(progressCallback, opts) {
 
         await Promise.all(workers);
 
-        const allDone = failed === 0;
-        if (progressCallback) {
-            progressCallback(
-                checked,
-                total,
-                updated ? 'Sync complete · ' + updated + ' updated' : 'Sync complete · all up to date'
-            );
+        const allDone = checked === total && total > 0 && !failures.length;
+        if (progressCallback) progressCallback(checked, total,
+            allDone ? 'Check complete' : failures.length + ' reports could not be verified');
+        if (allDone && day === new Date().toDateString()) {
+            mzoDataHub.markSyncComplete();
+            try {
+                localStorage.setItem('mzo_last_sync_success', new Date().toISOString());
+                localStorage.removeItem('mzo_sync_pending');
+            } catch (e) {}
+            mzoDataHub.stampUpdated();
         }
-
-        try {
-            localStorage.setItem('mzoDataSynced', 'true');
-        } catch (e) {}
-
-        if (typeof mzoDataHub.stampUpdated === 'function') mzoDataHub.stampUpdated();
-        return true;
+        return allDone && day === new Date().toDateString();
 
     } catch (error) {
         console.error("Error during data sync:", error);
@@ -1667,7 +1699,7 @@ async function syncAllData(progressCallback, opts) {
 // Function checking if sync is needed
 function isSyncNeeded() {
     try {
-        return localStorage.getItem('mzoDataSynced') !== 'true';
+        return !!localStorage.getItem('mzo_sync_pending') || localStorage.getItem('mzoDataSynced') !== 'true';
     } catch (e) {
         return true;
     }

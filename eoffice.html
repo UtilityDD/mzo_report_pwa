@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+
+<head>
+    <meta charset="UTF-8">
+    <script src="/mzo_errors.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>eOffice File Pendency</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script src="/auth.js?v=429"></script>
+    <script src="/mzo_data_hub.js"></script>
+    <script src="/lib/mzo_eoffice_upload.js?v=1"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; width: 100%; overflow-x: hidden;
+            font-family: var(--mzo-font, 'Inter', system-ui, -apple-system, sans-serif);
+            background: var(--mzo-bg, #0f172a);
+            color: var(--mzo-text, #f1f5f9);
+            font-size: 14.5px;
+            line-height: 1.45;
+        }
+        .eo-shell { max-width: 1380px; margin: 0 auto; padding: 10px 14px 36px; }
+        .eo-top {
+            position: sticky; top: 0; z-index: 40;
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 8px 12px; margin-bottom: 10px;
+            box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.22));
+        }
+        .eo-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .eo-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+        .eo-brand h1 { margin: 0; font-size: 1.04rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+        .eo-pill {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
+            background: var(--mzo-brand-soft, rgba(59,130,246,0.14));
+            color: var(--mzo-brand, #60a5fa); font-variant-numeric: tabular-nums; white-space: nowrap;
+        }
+        .eo-pill--muted { background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8); border: 1px solid var(--mzo-line, #334155); }
+        .eo-actions { display: flex; align-items: center; gap: 6px; }
+        .eo-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            min-height: 34px; padding: 0 10px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap;
+        }
+        .eo-btn:hover { border-color: var(--mzo-brand, #3b82f6); }
+        .eo-btn--primary { background: var(--mzo-brand-solid, #2563eb); border-color: transparent; color: #fff; }
+        .eo-filter-toggle { display: none; }
+
+        .eo-filters {
+            display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+            margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .eo-select, .eo-search {
+            min-height: 32px; padding: 4px 8px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.8rem;
+        }
+        .eo-select { max-width: 220px; }
+        .eo-search { flex: 1 1 200px; min-width: 160px; }
+
+        .eo-kpis {
+            display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px; margin-bottom: 10px;
+        }
+        .eo-kpi {
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 9px 11px; cursor: pointer;
+            transition: border-color .15s, transform .1s;
+        }
+        .eo-kpi:hover { border-color: var(--mzo-brand, #3b82f6); }
+        .eo-kpi.active { border-color: var(--mzo-brand, #3b82f6); box-shadow: 0 0 0 2px rgba(59,130,246,.22); }
+        .eo-kpi-lbl { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mzo-text-2, #94a3b8); }
+        .eo-kpi-val { font-size: 1.32rem; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+        .eo-kpi-sub { font-size: 0.73rem; color: var(--mzo-text-2, #94a3b8); margin-top: 2px; }
+
+        .eo-tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+        .eo-tabs {
+            display: inline-flex; gap: 4px; background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155); border-radius: 8px; padding: 3px;
+        }
+        .eo-tab {
+            border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+            padding: 6px 12px; border-radius: 6px; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+        }
+        .eo-tab.active { background: var(--mzo-brand-solid, #2563eb); color: #fff; }
+        .eo-meta-txt { font-size: 0.78rem; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
+
+        .eo-card {
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
+        }
+        .eo-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 70vh; }
+        .eo-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.84rem; min-width: 720px; }
+        .eo-table th {
+            position: sticky; top: 0; z-index: 4;
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
+            font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+            padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--mzo-line, #334155); white-space: nowrap;
+        }
+        .eo-table th.num, .eo-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .eo-table td { padding: 7px 10px; border-bottom: 1px solid var(--mzo-line, #334155); vertical-align: middle; }
+        .eo-table tbody tr.clickable { cursor: pointer; }
+        .eo-table tbody tr.clickable:hover td { background: var(--mzo-brand-soft, rgba(59,130,246,0.08)); }
+        .eo-table tfoot td {
+            position: sticky; bottom: 0; z-index: 3;
+            background: var(--mzo-surface-2, #0f172a); font-weight: 800;
+            border-top: 2px solid var(--mzo-line, #334155);
+        }
+        .eo-sort { cursor: pointer; user-select: none; }
+        .eo-sort:hover { color: var(--mzo-text, #f1f5f9); }
+        .eo-sort-ico { display: inline-block; margin-left: 4px; font-size: 0.68rem; opacity: 0.45; }
+        .eo-sort.is-active .eo-sort-ico { opacity: 1; color: var(--mzo-brand, #60a5fa); }
+
+        .eo-sub { font-size: 0.75rem; color: var(--mzo-text-2, #94a3b8); }
+        .eo-subj { max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .eo-age { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .age-ok { background: rgba(16,185,129,0.14); color: #10b981; }
+        .age-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
+        .age-bad { background: rgba(239,68,68,0.16); color: #ef4444; }
+        .txt-ok { color: var(--mzo-ok, #10b981); }
+        .txt-warn { color: var(--mzo-warn, #f59e0b); }
+        .txt-bad { color: var(--mzo-bad, #ef4444); }
+
+        .eo-pager {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 12px; font-size: 0.78rem; color: var(--mzo-text-2, #94a3b8);
+            border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .eo-pager button {
+            height: 30px; padding: 0 10px; border-radius: 6px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+        }
+        .eo-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+        .eo-status { text-align: center; padding: 30px 14px; color: var(--mzo-text-2, #94a3b8); }
+
+        .eo-modal-bg {
+            position: fixed; inset: 0; z-index: 90; background: rgba(2,6,23,0.68);
+            display: none; align-items: center; justify-content: center; padding: 14px;
+        }
+        .eo-modal-bg.open { display: flex; }
+        .eo-modal {
+            width: 100%; max-width: 640px; max-height: 86vh;
+            background: var(--mzo-surface, #1e293b); color: var(--mzo-text, #f1f5f9);
+            border: 1px solid var(--mzo-line, #334155); border-radius: 12px;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        .eo-modal-hd {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 10px 14px; background: var(--mzo-surface-2, #0f172a);
+            border-bottom: 1px solid var(--mzo-line, #334155);
+        }
+        .eo-modal-bd { padding: 14px; overflow-y: auto; }
+        .eo-kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; font-size: 0.84rem; }
+        .eo-kv-k { color: var(--mzo-text-2, #94a3b8); font-weight: 700; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+
+        @media (max-width: 820px) {
+            .eo-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .eo-kpi:first-child { grid-column: 1 / -1; }
+            .eo-filter-toggle { display: inline-flex; }
+            .eo-filters { display: none; }
+            .eo-top.filters-open .eo-filters { display: flex; }
+            .eo-select, .eo-search { max-width: none; flex: 1 1 46%; }
+            .eo-kv { grid-template-columns: 1fr; gap: 2px; }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="eo-shell">
+        <header class="eo-top" id="eoTop">
+            <div class="eo-top-row">
+                <div class="eo-brand">
+                    <h1>eOffice File Pendency</h1>
+                    <span class="eo-pill" id="eoDatePill">Loading…</span>
+                    <span class="eo-pill eo-pill--muted" id="eoCountPill" hidden></span>
+                </div>
+                <div class="eo-actions">
+                    <button type="button" class="eo-btn eo-filter-toggle" id="eoFilterToggle"><i class="fas fa-filter"></i> Filters</button>
+                    <button type="button" class="eo-btn" id="eoExportBtn" title="Export current view to CSV"><i class="fas fa-download"></i> CSV</button>
+                    <button type="button" class="eo-btn eo-btn--primary" id="eoRefreshBtn" title="Refresh from VM"><i class="fas fa-rotate"></i></button>
+                </div>
+            </div>
+            <div class="eo-filters">
+                <select id="officeFilter" class="eo-select" aria-label="Office"><option value="">All Offices</option></select>
+                <select id="personFilter" class="eo-select" aria-label="Person"><option value="">All Persons</option></select>
+                <select id="ageFilter" class="eo-select" aria-label="Ageing">
+                    <option value="0">All Ageing</option>
+                    <option value="7">Pending &gt; 7 days</option>
+                    <option value="15">Pending &gt; 15 days</option>
+                    <option value="30">Pending &gt; 30 days</option>
+                    <option value="90">Pending &gt; 90 days</option>
+                </select>
+                <select id="natureFilter" class="eo-select" aria-label="Nature" style="max-width:120px;">
+                    <option value="">All (E/P)</option>
+                    <option value="E">Electronic (E)</option>
+                    <option value="P">Physical (P)</option>
+                </select>
+                <input type="search" id="eoSearch" class="eo-search" placeholder="Search Computer No., File No., Subject, Person…" aria-label="Search">
+                <button type="button" class="eo-btn" id="eoClearBtn">Reset</button>
+            </div>
+        </header>
+
+        <section class="eo-kpis" id="eoKpis">
+            <div class="eo-kpi" data-age="0">
+                <div class="eo-kpi-lbl">Tracked Files</div>
+                <div class="eo-kpi-val" id="kTotal">—</div>
+                <div class="eo-kpi-sub" id="kTotalSub">Unique Computer Nos.</div>
+            </div>
+            <div class="eo-kpi" data-age="30">
+                <div class="eo-kpi-lbl">Pending &gt; 30 Days</div>
+                <div class="eo-kpi-val txt-warn" id="kOver30">—</div>
+                <div class="eo-kpi-sub" id="kOver30Sub">—</div>
+            </div>
+            <div class="eo-kpi" data-age="90">
+                <div class="eo-kpi-lbl">Pending &gt; 90 Days</div>
+                <div class="eo-kpi-val txt-bad" id="kOver90">—</div>
+                <div class="eo-kpi-sub" id="kOver90Sub">—</div>
+            </div>
+            <div class="eo-kpi" data-tab="person">
+                <div class="eo-kpi-lbl">Persons Holding</div>
+                <div class="eo-kpi-val" id="kPersons">—</div>
+                <div class="eo-kpi-sub" id="kOfficesSub">—</div>
+            </div>
+            <div class="eo-kpi" data-tab="files">
+                <div class="eo-kpi-lbl">Avg. Forwarding</div>
+                <div class="eo-kpi-val txt-ok" id="kAvgFwd">—</div>
+                <div class="eo-kpi-sub">Days per movement</div>
+            </div>
+        </section>
+
+        <div class="eo-tabs-bar">
+            <div class="eo-tabs" role="tablist">
+                <button type="button" class="eo-tab active" data-tab="person">Person-wise</button>
+                <button type="button" class="eo-tab" data-tab="office">Office-wise</button>
+                <button type="button" class="eo-tab" data-tab="files">All Files</button>
+            </div>
+            <span class="eo-meta-txt" id="eoTableMeta"></span>
+        </div>
+
+        <section class="eo-card">
+            <div id="eoStatus" class="eo-status">Loading eOffice file pendency…</div>
+            <div class="eo-table-wrap" id="eoTableWrap" hidden>
+                <table class="eo-table">
+                    <thead id="eoThead"></thead>
+                    <tbody id="eoTbody"></tbody>
+                    <tfoot id="eoTfoot"></tfoot>
+                </table>
+            </div>
+            <div class="eo-pager" id="eoPager" hidden>
+                <span id="eoPagerInfo"></span>
+                <div style="display:flex;gap:6px;">
+                    <button type="button" id="eoPrevBtn">Prev</button>
+                    <button type="button" id="eoNextBtn">Next</button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <div class="eo-modal-bg" id="eoModal" role="dialog" aria-modal="true" aria-labelledby="eoModalTitle">
+        <div class="eo-modal">
+            <div class="eo-modal-hd">
+                <strong id="eoModalTitle">File Details</strong>
+                <button type="button" class="eo-btn" id="eoModalClose" style="min-height:28px;padding:0 9px;">&times;</button>
+            </div>
+            <div class="eo-modal-bd" id="eoModalBody"></div>
+        </div>
+    </div>
+
+    <script src="/home-button.js"></script>
+    <script>
+        (function () {
+            'use strict';
+
+            let allRows = [];
+            let activeTab = 'person'; // person | office | files
+            let sortState = {
+                person: { col: 'total', dir: 'desc' },
+                office: { col: 'total', dir: 'desc' },
+                files: { col: 'ageDays', dir: 'desc' }
+            };
+            let filePage = 1;
+            const PAGE_SIZE = 50;
+            let lastExport = { headers: [], rows: [] };
+            let latestAsOn = '';
+
+            const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+            const officeSel = document.getElementById('officeFilter');
+            const personSel = document.getElementById('personFilter');
+            const ageSel = document.getElementById('ageFilter');
+            const natureSel = document.getElementById('natureFilter');
+            const searchEl = document.getElementById('eoSearch');
+            const statusEl = document.getElementById('eoStatus');
+            const tableWrap = document.getElementById('eoTableWrap');
+            const theadEl = document.getElementById('eoThead');
+            const tbodyEl = document.getElementById('eoTbody');
+            const tfootEl = document.getElementById('eoTfoot');
+            const pagerEl = document.getElementById('eoPager');
+            const pagerInfo = document.getElementById('eoPagerInfo');
+            const prevBtn = document.getElementById('eoPrevBtn');
+            const nextBtn = document.getElementById('eoNextBtn');
+            const tableMeta = document.getElementById('eoTableMeta');
+
+            function parseDateMs(raw) {
+                if (!raw) return 0;
+                if (window.MzoEofficeUpload && typeof window.MzoEofficeUpload.parseEofficeDate === 'function') {
+                    return window.MzoEofficeUpload.parseEofficeDate(raw).ms || 0;
+                }
+                const d = new Date(raw);
+                return isNaN(d.getTime()) ? 0 : d.getTime();
+            }
+
+            function normalizeRows(raw) {
+                let maxReportDate = '';
+                raw.forEach((r) => {
+                    const rd = String(r.REPORT_DATE || '').trim();
+                    if (rd && rd > maxReportDate) maxReportDate = rd;
+                });
+                latestAsOn = maxReportDate || new Date().toISOString().slice(0, 10);
+                const refMs = new Date(latestAsOn + 'T23:59:59').getTime() || Date.now();
+
+                return raw.filter((r) => String(r.COMPUTER_NO || '').trim() && String(r.CURRENTLY_WITH || r.HOLDER_NAME || '').trim()).map((r) => {
+                    const sentMs = parseDateMs(r.SENT_ON);
+                    const recMs = parseDateMs(r.RECEIVED_ON);
+                    const lastMs = Math.max(sentMs, recMs);
+                    const ageDays = lastMs > 0 ? Math.max(0, Math.floor((refMs - lastMs) / 86400000)) : 0;
+                    const name = String(r.HOLDER_NAME || '').trim() || String(r.CURRENTLY_WITH || '').trim();
+                    const id = String(r.HOLDER_ID || '').trim();
+                    const desig = String(r.HOLDER_DESIG || '').trim();
+                    const office = String(r.HOLDER_OFFICE || '').trim() || 'Other Office';
+                    const personKey = id ? (name + ' (' + id + ')') : name;
+                    return {
+                        compNo: String(r.COMPUTER_NO || '').trim(),
+                        fileNo: String(r.FILE_NO || '').trim(),
+                        nature: String(r.NATURE || 'E').trim().toUpperCase(),
+                        subject: String(r.SUBJECT || '').trim(),
+                        holderName: name,
+                        holderId: id,
+                        holderDesig: desig,
+                        holderOffice: office,
+                        personKey: personKey,
+                        currentlyWith: String(r.CURRENTLY_WITH || '').trim(),
+                        receivedFrom: String(r.RECEIVED_FROM || '').trim(),
+                        receivedOn: String(r.RECEIVED_ON || '').trim(),
+                        sentTo: String(r.SENT_TO || '').trim(),
+                        sentOn: String(r.SENT_ON || '').trim(),
+                        daysFwd: r.DAYS_FORWARDING !== '' && !isNaN(Number(r.DAYS_FORWARDING)) ? Number(r.DAYS_FORWARDING) : null,
+                        movements: Number(r.MOVEMENTS) || 1,
+                        remarks: String(r.REMARKS || '').trim(),
+                        section: String(r.SECTION || '').trim(),
+                        ageDays: ageDays,
+                        lastMs: lastMs
+                    };
+                });
+            }
+
+            function populateFilters() {
+                const oVal = officeSel.value, pVal = personSel.value;
+                const offices = [...new Set(allRows.map((r) => r.holderOffice))].sort();
+                officeSel.innerHTML = '<option value="">All Offices (' + offices.length + ')</option>' +
+                    offices.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
+                if (offices.includes(oVal)) officeSel.value = oVal;
+
+                const oSel = officeSel.value;
+                const persons = [...new Set(allRows.filter((r) => !oSel || r.holderOffice === oSel).map((r) => r.personKey))].sort();
+                personSel.innerHTML = '<option value="">All Persons (' + persons.length + ')</option>' +
+                    persons.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+                if (persons.includes(pVal)) personSel.value = pVal;
+            }
+
+            function getFiltered() {
+                const oSel = officeSel.value;
+                const pSel = personSel.value;
+                const minAge = Number(ageSel.value) || 0;
+                const nat = natureSel.value;
+                const q = searchEl.value.trim().toLowerCase();
+                return allRows.filter((r) => {
+                    if (oSel && r.holderOffice !== oSel) return false;
+                    if (pSel && r.personKey !== pSel) return false;
+                    if (minAge > 0 && r.ageDays <= minAge) return false;
+                    if (nat && r.nature !== nat) return false;
+                    if (q && !(
+                        r.compNo.toLowerCase().includes(q) ||
+                        r.fileNo.toLowerCase().includes(q) ||
+                        r.subject.toLowerCase().includes(q) ||
+                        r.holderName.toLowerCase().includes(q) ||
+                        r.holderId.toLowerCase().includes(q) ||
+                        r.holderOffice.toLowerCase().includes(q)
+                    )) return false;
+                    return true;
+                });
+            }
+
+            function renderKpis(rows) {
+                const total = rows.length;
+                const o30 = rows.filter((r) => r.ageDays > 30).length;
+                const o90 = rows.filter((r) => r.ageDays > 90).length;
+                const persons = new Set(rows.map((r) => r.personKey)).size;
+                const offices = new Set(rows.map((r) => r.holderOffice)).size;
+                const fwdVals = rows.map((r) => r.daysFwd).filter((v) => v != null);
+                const avgFwd = fwdVals.length ? (fwdVals.reduce((s, v) => s + v, 0) / fwdVals.length) : 0;
+
+                document.getElementById('kTotal').textContent = fmtInt(total);
+                document.getElementById('kOver30').textContent = fmtInt(o30);
+                document.getElementById('kOver30Sub').textContent = total ? ((o30 / total) * 100).toFixed(1) + '% of tracked' : '—';
+                document.getElementById('kOver90').textContent = fmtInt(o90);
+                document.getElementById('kOver90Sub').textContent = total ? ((o90 / total) * 100).toFixed(1) + '% critical' : '—';
+                document.getElementById('kPersons').textContent = fmtInt(persons);
+                document.getElementById('kOfficesSub').textContent = fmtInt(offices) + ' offices';
+                document.getElementById('kAvgFwd').textContent = avgFwd.toFixed(1) + 'd';
+
+                const curAge = String(ageSel.value || '0');
+                document.querySelectorAll('.eo-kpi[data-age]').forEach((k) => {
+                    k.classList.toggle('active', k.getAttribute('data-age') === curAge && curAge !== '0');
+                });
+            }
+
+            function sortTh(tab, col, label, isNum) {
+                const st = sortState[tab];
+                const active = st.col === col;
+                const ico = active ? (st.dir === 'asc' ? '▲' : '▼') : '⇅';
+                return `<th class="${isNum ? 'num ' : ''}eo-sort${active ? ' is-active' : ''}" data-sort="${col}">${label}<span class="eo-sort-ico">${ico}</span></th>`;
+            }
+
+            function bindSortHeaders(tab) {
+                theadEl.querySelectorAll('th[data-sort]').forEach((th) => {
+                    th.onclick = () => {
+                        const col = th.getAttribute('data-sort');
+                        const st = sortState[tab];
+                        if (st.col === col) st.dir = st.dir === 'asc' ? 'desc' : 'asc';
+                        else { st.col = col; st.dir = (col === 'name' || col === 'office' || col === 'compNo' || col === 'subject' || col === 'person') ? 'asc' : 'desc'; }
+                        filePage = 1;
+                        renderAll();
+                    };
+                });
+            }
+
+            function renderGrouped(rows, mode) {
+                pagerEl.hidden = true;
+                const map = new Map();
+                rows.forEach((r) => {
+                    const key = mode === 'person' ? r.personKey : r.holderOffice;
+                    if (!map.has(key)) {
+                        map.set(key, {
+                            key,
+                            name: mode === 'person' ? r.holderName : r.holderOffice,
+                            sub: mode === 'person' ? (r.holderDesig || r.holderId) : '',
+                            office: r.holderOffice,
+                            total: 0, gt7: 0, gt30: 0, gt90: 0, oldest: 0, fwdSum: 0, fwdCnt: 0
+                        });
+                    }
+                    const g = map.get(key);
+                    g.total++;
+                    if (r.ageDays > 7) g.gt7++;
+                    if (r.ageDays > 30) g.gt30++;
+                    if (r.ageDays > 90) g.gt90++;
+                    if (r.ageDays > g.oldest) g.oldest = r.ageDays;
+                    if (r.daysFwd != null) { g.fwdSum += r.daysFwd; g.fwdCnt++; }
+                });
+
+                const list = [...map.values()].map((g) => {
+                    g.avgFwd = g.fwdCnt ? g.fwdSum / g.fwdCnt : 0;
+                    return g;
+                });
+
+                const st = sortState[mode];
+                const mul = st.dir === 'asc' ? 1 : -1;
+                list.sort((a, b) => {
+                    if (st.col === 'name') return a.name.localeCompare(b.name) * mul;
+                    if (st.col === 'office') return a.office.localeCompare(b.office) * mul;
+                    return ((Number(a[st.col]) || 0) - (Number(b[st.col]) || 0)) * mul;
+                });
+
+                const isPerson = mode === 'person';
+                theadEl.innerHTML = `<tr>
+                    ${sortTh(mode, 'name', isPerson ? 'Person (Currently With)' : 'Office', false)}
+                    ${isPerson ? sortTh(mode, 'office', 'Office', false) : ''}
+                    ${sortTh(mode, 'total', 'Total Files', true)}
+                    ${sortTh(mode, 'gt7', '&gt; 7d', true)}
+                    ${sortTh(mode, 'gt30', '&gt; 30d', true)}
+                    ${sortTh(mode, 'gt90', '&gt; 90d', true)}
+                    ${sortTh(mode, 'oldest', 'Oldest (d)', true)}
+                    ${sortTh(mode, 'avgFwd', 'Avg Fwd (d)', true)}
+                </tr>`;
+                bindSortHeaders(mode);
+
+                const tot = { total: 0, gt7: 0, gt30: 0, gt90: 0, oldest: 0 };
+                tbodyEl.innerHTML = list.map((g) => {
+                    tot.total += g.total; tot.gt7 += g.gt7; tot.gt30 += g.gt30; tot.gt90 += g.gt90;
+                    if (g.oldest > tot.oldest) tot.oldest = g.oldest;
+                    return `<tr class="clickable" data-gkey="${esc(g.key)}">
+                        <td><strong>${esc(g.name)}</strong>${g.sub ? `<div class="eo-sub">${esc(g.sub)}</div>` : ''}</td>
+                        ${isPerson ? `<td>${esc(g.office)}</td>` : ''}
+                        <td class="num"><strong>${fmtInt(g.total)}</strong></td>
+                        <td class="num">${fmtInt(g.gt7)}</td>
+                        <td class="num ${g.gt30 ? 'txt-warn' : ''}">${fmtInt(g.gt30)}</td>
+                        <td class="num ${g.gt90 ? 'txt-bad' : ''}"><strong>${fmtInt(g.gt90)}</strong></td>
+                        <td class="num"><span class="eo-age ${g.oldest > 90 ? 'age-bad' : (g.oldest > 30 ? 'age-warn' : 'age-ok')}">${fmtInt(g.oldest)}d</span></td>
+                        <td class="num">${g.avgFwd.toFixed(1)}</td>
+                    </tr>`;
+                }).join('');
+
+                tfootEl.innerHTML = `<tr>
+                    <td>Total (${list.length})</td>
+                    ${isPerson ? '<td></td>' : ''}
+                    <td class="num">${fmtInt(tot.total)}</td>
+                    <td class="num">${fmtInt(tot.gt7)}</td>
+                    <td class="num txt-warn">${fmtInt(tot.gt30)}</td>
+                    <td class="num txt-bad">${fmtInt(tot.gt90)}</td>
+                    <td class="num">${fmtInt(tot.oldest)}d</td>
+                    <td class="num">—</td>
+                </tr>`;
+
+                tbodyEl.querySelectorAll('tr[data-gkey]').forEach((tr) => {
+                    tr.onclick = () => {
+                        const k = tr.getAttribute('data-gkey');
+                        if (isPerson) { personSel.value = k; activeTab = 'files'; }
+                        else { officeSel.value = k; populateFilters(); activeTab = 'person'; }
+                        filePage = 1;
+                        renderAll();
+                    };
+                });
+
+                lastExport = {
+                    headers: isPerson
+                        ? ['Person', 'Designation', 'Office', 'Total Files', '> 7d', '> 30d', '> 90d', 'Oldest (d)', 'Avg Fwd (d)']
+                        : ['Office', 'Total Files', '> 7d', '> 30d', '> 90d', 'Oldest (d)', 'Avg Fwd (d)'],
+                    rows: list.map((g) => isPerson
+                        ? [g.name, g.sub, g.office, g.total, g.gt7, g.gt30, g.gt90, g.oldest, g.avgFwd.toFixed(1)]
+                        : [g.name, g.total, g.gt7, g.gt30, g.gt90, g.oldest, g.avgFwd.toFixed(1)])
+                };
+            }
+
+            function renderFiles(rows) {
+                const st = sortState.files;
+                const mul = st.dir === 'asc' ? 1 : -1;
+                const sorted = rows.slice().sort((a, b) => {
+                    if (st.col === 'compNo') return a.compNo.localeCompare(b.compNo, undefined, { numeric: true }) * mul;
+                    if (st.col === 'subject') return a.subject.localeCompare(b.subject) * mul;
+                    if (st.col === 'person') return a.holderName.localeCompare(b.holderName) * mul;
+                    if (st.col === 'office') return a.holderOffice.localeCompare(b.holderOffice) * mul;
+                    return ((Number(a[st.col]) || 0) - (Number(b[st.col]) || 0)) * mul;
+                });
+
+                const total = sorted.length;
+                const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+                if (filePage > totalPages) filePage = totalPages;
+                const start = (filePage - 1) * PAGE_SIZE;
+                const slice = sorted.slice(start, start + PAGE_SIZE);
+
+                theadEl.innerHTML = `<tr>
+                    ${sortTh('files', 'compNo', 'Computer No.', false)}
+                    ${sortTh('files', 'subject', 'File No. & Subject', false)}
+                    ${sortTh('files', 'person', 'Currently With', false)}
+                    ${sortTh('files', 'office', 'Office', false)}
+                    ${sortTh('files', 'lastMs', 'Last Sent / Read', false)}
+                    ${sortTh('files', 'ageDays', 'Pending', true)}
+                    ${sortTh('files', 'movements', 'Hops', true)}
+                </tr>`;
+                bindSortHeaders('files');
+
+                tbodyEl.innerHTML = slice.map((r, idx) => {
+                    const ageCls = r.ageDays > 90 ? 'age-bad' : (r.ageDays > 30 ? 'age-warn' : 'age-ok');
+                    return `<tr class="clickable" data-fidx="${start + idx}">
+                        <td><strong style="font-family:monospace;">${esc(r.compNo)}</strong><div class="eo-sub">${esc(r.nature)}</div></td>
+                        <td><div class="eo-subj" title="${esc(r.subject)}"><strong>${esc(r.subject || '—')}</strong></div><div class="eo-sub">${esc(r.fileNo)}</div></td>
+                        <td><strong>${esc(r.holderName)}</strong><div class="eo-sub">${esc(r.holderDesig || r.holderId)}</div></td>
+                        <td>${esc(r.holderOffice)}</td>
+                        <td style="white-space:nowrap;">${esc(r.sentOn || r.receivedOn || '—')}</td>
+                        <td class="num"><span class="eo-age ${ageCls}">${fmtInt(r.ageDays)}d</span></td>
+                        <td class="num">${fmtInt(r.movements)}</td>
+                    </tr>`;
+                }).join('');
+                tfootEl.innerHTML = '';
+
+                tbodyEl.querySelectorAll('tr[data-fidx]').forEach((tr) => {
+                    tr.onclick = () => openFileModal(sorted[Number(tr.getAttribute('data-fidx'))]);
+                });
+
+                pagerEl.hidden = total <= PAGE_SIZE;
+                pagerInfo.textContent = `Showing ${start + 1}–${Math.min(total, start + PAGE_SIZE)} of ${fmtInt(total)} files`;
+                prevBtn.disabled = filePage <= 1;
+                nextBtn.disabled = filePage >= totalPages;
+
+                lastExport = {
+                    headers: ['Computer No', 'File No', 'Nature', 'Subject', 'Currently With', 'Designation', 'Office', 'Last Sent On', 'Received On', 'Pending Days', 'Movements', 'Remarks'],
+                    rows: sorted.map((r) => [r.compNo, r.fileNo, r.nature, r.subject, r.holderName, r.holderDesig, r.holderOffice, r.sentOn, r.receivedOn, r.ageDays, r.movements, r.remarks])
+                };
+            }
+
+            function openFileModal(r) {
+                if (!r) return;
+                document.getElementById('eoModalTitle').textContent = 'Computer No. ' + r.compNo + ' (' + r.nature + ')';
+                document.getElementById('eoModalBody').innerHTML = `<div class="eo-kv">
+                    <div class="eo-kv-k">File Number</div><div><strong>${esc(r.fileNo || '—')}</strong></div>
+                    <div class="eo-kv-k">Subject</div><div>${esc(r.subject || '—')}</div>
+                    <div class="eo-kv-k">Currently With</div><div><strong>${esc(r.holderName)}</strong>${r.holderDesig ? ' · ' + esc(r.holderDesig) : ''}<div class="eo-sub">${esc(r.holderOffice)}</div></div>
+                    <div class="eo-kv-k">Pending Days</div><div><span class="eo-age ${r.ageDays > 90 ? 'age-bad' : (r.ageDays > 30 ? 'age-warn' : 'age-ok')}">${fmtInt(r.ageDays)} days</span> (${fmtInt(r.movements)} movement${r.movements === 1 ? '' : 's'})</div>
+                    <div class="eo-kv-k">Received From</div><div>${esc(r.receivedFrom || '—')}</div>
+                    <div class="eo-kv-k">Received / Read On</div><div>${esc(r.receivedOn || '—')}</div>
+                    <div class="eo-kv-k">Sent To</div><div>${esc(r.sentTo || '—')}</div>
+                    <div class="eo-kv-k">Sent On</div><div>${esc(r.sentOn || '—')}</div>
+                    <div class="eo-kv-k">Forwarding Days</div><div>${r.daysFwd != null ? r.daysFwd + ' day(s)' : '—'}</div>
+                    <div class="eo-kv-k">Remarks</div><div>${esc(r.remarks || '—')}</div>
+                </div>`;
+                document.getElementById('eoModal').classList.add('open');
+            }
+
+            function renderAll() {
+                document.querySelectorAll('.eo-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
+                const filtered = getFiltered();
+                renderKpis(filtered);
+                tableMeta.textContent = `${fmtInt(filtered.length)} of ${fmtInt(allRows.length)} files`;
+                if (!allRows.length) {
+                    statusEl.hidden = false;
+                    statusEl.textContent = 'No eOffice data uploaded yet. Authorized users can upload eOffice XLS/CSV files from Upload Data.';
+                    tableWrap.hidden = true;
+                    pagerEl.hidden = true;
+                    return;
+                }
+                statusEl.hidden = true;
+                tableWrap.hidden = false;
+                if (activeTab === 'person') renderGrouped(filtered, 'person');
+                else if (activeTab === 'office') renderGrouped(filtered, 'office');
+                else renderFiles(filtered);
+            }
+
+            async function loadData(forceRefresh) {
+                statusEl.hidden = false;
+                statusEl.textContent = forceRefresh ? 'Refreshing eOffice files from VM…' : 'Loading eOffice files…';
+                tableWrap.hidden = true;
+                try {
+                    if (forceRefresh && window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+                        await window.mzoDataHub.refresh('CACHE_EOFFICE');
+                    } else if (window.mzoDataHub && typeof window.mzoDataHub.waitForDataset === 'function') {
+                        await window.mzoDataHub.waitForDataset('CACHE_EOFFICE');
+                    }
+                    const raw = (window.mzoDataHub && typeof window.mzoDataHub.get === 'function')
+                        ? (await window.mzoDataHub.get('CACHE_EOFFICE') || []) : [];
+                    allRows = normalizeRows(Array.isArray(raw) ? raw : []);
+                    document.getElementById('eoDatePill').textContent = 'As on: ' + (latestAsOn || '—');
+                    const cp = document.getElementById('eoCountPill');
+                    cp.textContent = fmtInt(allRows.length) + ' files';
+                    cp.hidden = !allRows.length;
+                    populateFilters();
+                    renderAll();
+                } catch (e) {
+                    statusEl.hidden = false;
+                    statusEl.textContent = 'Failed to load eOffice data: ' + (e.message || e);
+                }
+            }
+
+            document.getElementById('eoFilterToggle').onclick = () => document.getElementById('eoTop').classList.toggle('filters-open');
+            document.getElementById('eoRefreshBtn').onclick = () => loadData(true);
+            document.getElementById('eoClearBtn').onclick = () => {
+                officeSel.value = ''; personSel.value = ''; ageSel.value = '0'; natureSel.value = ''; searchEl.value = '';
+                filePage = 1; populateFilters(); renderAll();
+            };
+            officeSel.onchange = () => { filePage = 1; populateFilters(); renderAll(); };
+            personSel.onchange = () => { filePage = 1; renderAll(); };
+            ageSel.onchange = () => { filePage = 1; renderAll(); };
+            natureSel.onchange = () => { filePage = 1; renderAll(); };
+            searchEl.oninput = () => { filePage = 1; renderAll(); };
+            prevBtn.onclick = () => { if (filePage > 1) { filePage--; renderAll(); } };
+            nextBtn.onclick = () => { filePage++; renderAll(); };
+            document.querySelectorAll('.eo-tab').forEach((b) => {
+                b.onclick = () => { activeTab = b.dataset.tab; filePage = 1; renderAll(); };
+            });
+            document.querySelectorAll('.eo-kpi').forEach((k) => {
+                k.onclick = () => {
+                    if (k.hasAttribute('data-age')) { ageSel.value = k.getAttribute('data-age'); filePage = 1; renderAll(); }
+                    else if (k.hasAttribute('data-tab')) { activeTab = k.getAttribute('data-tab'); filePage = 1; renderAll(); }
+                };
+            });
+            document.getElementById('eoModalClose').onclick = () => document.getElementById('eoModal').classList.remove('open');
+            document.getElementById('eoModal').onclick = (ev) => { if (ev.target.id === 'eoModal') ev.target.classList.remove('open'); };
+            document.getElementById('eoExportBtn').onclick = () => {
+                if (!lastExport.rows.length) return;
+                const csvCell = (v) => {
+                    const s = String(v == null ? '' : v);
+                    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+                };
+                const csv = [lastExport.headers.map(csvCell).join(',')]
+                    .concat(lastExport.rows.map((r) => r.map(csvCell).join(','))).join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `eoffice_pendency_${activeTab}_${latestAsOn || 'export'}.csv`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            };
+
+            (async function init() {
+                if (window.mzoSessionReady) {
+                    const ok = await window.mzoSessionReady;
+                    if (!ok) return;
+                }
+                await loadData(false);
+            })();
+        })();
+    </script>
+</body>
+
+</html>

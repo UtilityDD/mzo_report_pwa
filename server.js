@@ -6117,6 +6117,83 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     });
 });
 
+function canUploadEoffice_(user) {
+    if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
+    const flag = user['eoffice-upload-autho'] != null ? user['eoffice-upload-autho'] : user.eoffice_upload_autho;
+    return flagAuthoYes_(flag);
+}
+
+app.get('/api/eoffice/meta', async (req, res) => {
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = canUploadEoffice_(user);
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(user) || 'malda';
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.eoffice) info = ds.eoffice;
+            }
+        } catch (_) {}
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+        status: 'success',
+        canUpload,
+        isAdmin: isPortalAdmin_(user),
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null,
+        source: 'oracle_vm'
+    });
+});
+
+app.post('/api/eoffice/publish-vm', async (req, res) => {
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canUploadEoffice_(user)) {
+        return res.status(403).json({ status: 'error', message: 'Not authorized to upload eOffice files.' });
+    }
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM is not configured.' });
+    }
+    try {
+        let csvText = '';
+        if (req.body && typeof req.body.csvGzipBase64 === 'string' && req.body.csvGzipBase64.length) {
+            csvText = zlib.gunzipSync(Buffer.from(req.body.csvGzipBase64, 'base64')).toString('utf8');
+        } else if (req.body && typeof req.body.csvText === 'string') {
+            csvText = req.body.csvText;
+        }
+        if (!csvText || !csvText.trim()) {
+            return res.status(400).json({ status: 'error', message: 'Empty CSV payload.' });
+        }
+        const reportDate = String((req.body && req.body.reportDate) || '').trim();
+        const published = await dualPublishZoneSnapshot_('eoffice', csvText, reportDate);
+        if (!published) {
+            return res.status(502).json({ status: 'error', message: 'VM publish returned empty response.' });
+        }
+        return res.json({
+            status: 'success',
+            version: published.version || null,
+            rows: published.rows || 0,
+            reportDate: reportDate || published.reportDate || null
+        });
+    } catch (err) {
+        console.error('[eOffice publish-vm]', err);
+        return res.status(500).json({ status: 'error', message: err.message || 'Publish failed' });
+    }
+});
+
 function canUploadCapex_(user) {
     if (!user) return false;
     if (isPortalAdmin_(user)) return true;
