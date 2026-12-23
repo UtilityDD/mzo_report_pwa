@@ -6117,6 +6117,90 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     });
 });
 
+function isIcdsAdmin_(user) {
+    if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
+    const flag = user['icds-admin-edit'] != null ? user['icds-admin-edit'] : user.icds_admin_edit;
+    return flagAuthoYes_(flag);
+}
+
+app.get('/api/icds/updates', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const isAdmin = isIcdsAdmin_(user);
+    const zoneId = userZoneId_(user) || 'malda';
+    if (!stockAllotmentVmConfigured_()) {
+        return res.json({ status: 'success', records: {}, isAdmin, canEdit: true, vmReady: false });
+    }
+    try {
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/icds-vm/updates?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }, signal: AbortSignal.timeout(5000) }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.json({ status: 'success', records: {}, isAdmin, canEdit: true, vmReady: false });
+        }
+        return res.json({
+            status: 'success',
+            records: data.records || {},
+            updatedAt: data.updatedAt || null,
+            isAdmin,
+            canEdit: true,
+            vmReady: true
+        });
+    } catch (_) {
+        return res.json({ status: 'success', records: {}, isAdmin, canEdit: true, vmReady: false });
+    }
+});
+
+app.post('/api/icds/update', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const isAdmin = isIcdsAdmin_(user);
+    const zoneId = userZoneId_(user) || 'malda';
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM is not configured.' });
+    }
+    const body = req.body || {};
+    const awcKey = String(body.awcKey || '').trim();
+    if (!awcKey) return res.status(400).json({ status: 'error', message: 'awcKey is required.' });
+
+    // For non-admin CCC users, enforce CCC scope if the user has a locked office code
+    if (!isAdmin) {
+        const userCode = String(user.office_code || user.ccc_code || user['CCC Code'] || '').replace(/\D+/g, '');
+        const rowCode = String(body.cccCode || '').replace(/\D+/g, '');
+        if (userCode.length === 7 && rowCode.length === 7 && userCode !== rowCode) {
+            return res.status(403).json({ status: 'error', message: 'You can only update AWCs under your own CCC.' });
+        }
+    }
+
+    const actor = String(user.name || user.Name || user.username || user.Username || 'user').trim();
+    try {
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/icds-vm/update?zone=' + encodeURIComponent(zoneId),
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+                body: JSON.stringify({
+                    awcKey,
+                    fields: body.fields || {},
+                    baseLocked: body.baseLocked || {},
+                    isAdmin,
+                    actor
+                }),
+                signal: AbortSignal.timeout(8000)
+            }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.status).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message || 'VM update failed.' });
+    }
+});
+
 function canUploadEoffice_(user) {
     if (!user) return false;
     if (isPortalAdmin_(user)) return true;
