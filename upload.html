@@ -243,11 +243,35 @@
       }
 
       // ---------- Access ----------
+      function toLocalIsoDay(raw) {
+        if (!raw) return '';
+        const s = String(raw).trim();
+        let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+        m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+        if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+        const dt = new Date(s);
+        if (!isNaN(dt.getTime())) {
+          return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        }
+        return '';
+      }
+
+      function todayLocalIso() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }
+
       function lastSummary(data) {
-        if (!data || typeof data !== 'object') return '';
+        if (!data || typeof data !== 'object') return { text: 'Last updated: Not uploaded yet', isToday: false };
         const m = data.meta || {};
         const s = data.stats || {};
         const d = data.activeDrive || data.drive || {};
+        const rawDate =
+          m.reportDate || s.reportDate || data.reportDate ||
+          d.paymentDate || d.disconDate || d.baseDate ||
+          m.uploadedAt || m.updatedAt || data.updatedAt || data.publishedAt || s.updatedAt ||
+          d.updatedAt || d.paymentUpdatedAt || d.disconUpdatedAt || d.baseUpdatedAt || '';
         const when =
           m.reportDate || s.reportDate || data.reportDate ||
           d.paymentDate || d.disconDate || d.baseDate ||
@@ -262,7 +286,9 @@
         const parts = [];
         parts.push('Last updated: ' + (when || 'Not uploaded yet'));
         if (rows != null && rows !== '') parts.push(fmtInt(rows) + ' rows');
-        return parts.join(' · ');
+        const today = todayLocalIso();
+        const isToday = Boolean(rawDate && (toLocalIsoDay(rawDate) === today || toLocalIsoDay(m.uploadedAt || m.updatedAt || data.updatedAt || data.publishedAt || d.updatedAt) === today));
+        return { text: parts.join(' · '), isToday };
       }
 
       $('retryAccess').onclick = loadAccess;
@@ -290,8 +316,9 @@
         let any = false;
         results.forEach((r) => {
           const can = !!(r.data && r.data.canUpload);
+          const info = r.data ? lastSummary(r.data) : { text: 'Last updated: Not uploaded yet', isToday: false };
           perms[r.src.key] = { canUpload: can, error: r.error, disabled: !can && r.data?.enabled === false,
-            last: r.data ? lastSummary(r.data) : '' };
+            last: info.text, isToday: info.isToday };
           if (!can) {
             if (r.error || r.data?.enabled === false) {
               const li = document.createElement('li');
@@ -303,12 +330,13 @@
           }
           any = true;
           const li = document.createElement('li');
-          const last = perms[r.src.key].last || 'Last updated: Not uploaded yet';
+          const last = info.text;
+          const lastStyle = info.isToday ? 'color:#10b981;font-weight:600;' : 'color:#f87171;font-weight:600;';
           const openBtn = r.src.directLink && r.src.page
             ? '<a class="btn primary" href="' + esc(r.src.page) + '" style="padding:4px 10px;font-size:0.76rem;min-height:28px;text-decoration:none;">Open Uploader &rarr;</a>'
             : '<span class="pill ok">Authorized</span>';
           li.innerHTML = '<span><span class="perm-name">' + esc(r.src.label) + '</span>' +
-            (last ? '<br><span class="muted">' + esc(last) + '</span>' : '') + '</span>' + openBtn;
+            (last ? '<br><span style="font-size:0.78rem;' + lastStyle + '">' + esc(last) + '</span>' : '') + '</span>' + openBtn;
           list.appendChild(li);
         });
         if (!any && !results.some(r => r.error)) {
