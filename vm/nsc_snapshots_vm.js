@@ -542,14 +542,20 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
     const iAge = idx(['AGEING IN DAYS', 'AGEING_IN_DAYS', 'AGING_IN_DAYS']);
     let ccMap = null;
     try {
-      const ccPath = path.join(__dirname, '..', 'costcenter.json');
-      if (fs.existsSync(ccPath)) {
+      // Repo root locally; the VM keeps the same JSON under data/snapshots.
+      const ccPaths = [
+        path.join(__dirname, '..', 'costcenter.json'),
+        '/opt/mzo/data/snapshots/costcenter.json',
+        path.join(__dirname, '..', 'data', 'costcenter.json')
+      ];
+      const ccPath = ccPaths.find((p) => fs.existsSync(p));
+      if (ccPath) {
         const arr = JSON.parse(fs.readFileSync(ccPath, 'utf8'));
         if (Array.isArray(arr)) {
           ccMap = Object.create(null);
           arr.forEach((x) => {
-            const k = String(x.costCenter || x.COST_CENTER || x.code || '').trim();
-            if (k) ccMap[k] = { division: String(x.division || x.DIVISION || '').trim(), unit: String(x.unit || x.UNIT || x.name || '').trim() };
+            const k = String(x.costCenter || x.COST_CENTER || x['Cost Cen_Code'] || x.code || '').trim();
+            if (k) ccMap[k] = { division: String(x.division || x.DIVISION || x['Division Name'] || '').trim(), unit: String(x.unit || x.UNIT || x['Unit Name'] || x.name || '').trim() };
           });
         }
       }
@@ -563,8 +569,11 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
       const cc = iCc >= 0 ? String(c[iCc] || '').trim() : '';
       const mapped = mapOfficeRow({ ccc: cc, supp: cc }, lookup);
       const fromCc = ccMap && cc ? ccMap[cc] : null;
-      const region = (mapped && mapped.region) || '';
-      const division = (mapped && mapped.division) || (fromCc && fromCc.division) || cc || 'Other';
+      const divFromCc = fromCc && fromCc.division
+        ? mapOfficeRow({ division: fromCc.division }, lookup)
+        : null;
+      const region = (mapped && mapped.region) || (divFromCc && divFromCc.region) || '';
+      const division = (mapped && mapped.division) || (divFromCc && divFromCc.division) || (fromCc && fromCc.division) || cc || 'Other';
       const supp = (mapped && mapped.name) || (fromCc && fromCc.unit) || cc || 'Other';
       const code = (mapped && mapped.code) || cc;
       const age = iAge >= 0 ? (Number(String(c[iAge] || '0').replace(/,/g, '')) || 0) : 0;
