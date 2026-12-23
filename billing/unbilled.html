@@ -18,8 +18,8 @@
             font-family: var(--mzo-font, 'Inter', system-ui, -apple-system, sans-serif);
             background: var(--mzo-bg, #0f172a);
             color: var(--mzo-text, #f1f5f9);
-            font-size: 13.5px;
-            line-height: 1.4;
+            font-size: 14.5px;
+            line-height: 1.45;
         }
         .bp-shell { max-width: 1360px; margin: 0 auto; padding: 10px 14px 32px; }
 
@@ -138,7 +138,7 @@
             border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
         }
         .bp-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 70vh; }
-        .bp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.78rem; min-width: 720px; }
+        .bp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; min-width: 720px; }
         .bp-table th {
             position: sticky; top: 0; z-index: 4;
             background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
@@ -170,7 +170,11 @@
         .bp-prog-wrap { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
         .bp-prog-track { width: 46px; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; }
         .bp-prog-fill { height: 100%; border-radius: 999px; }
-        .bp-sub { font-size: 0.7rem; color: var(--mzo-text-2, #94a3b8); }
+        .bp-sub { font-size: 0.76rem; color: var(--mzo-text-2, #94a3b8); }
+        .bp-sort { cursor: pointer; user-select: none; white-space: nowrap; }
+        .bp-sort:hover { color: var(--mzo-text, #f1f5f9); }
+        .bp-sort-ico { display: inline-block; margin-left: 4px; font-size: 0.68rem; opacity: 0.45; }
+        .bp-sort.is-active .bp-sort-ico { opacity: 1; color: var(--mzo-brand, #60a5fa); }
         .txt-ok { color: var(--mzo-ok, #10b981); }
         .txt-warn { color: var(--mzo-warn, #f59e0b); }
         .txt-bad { color: var(--mzo-bad, #ef4444); }
@@ -191,7 +195,7 @@
         .bp-status.err { color: var(--mzo-bad, #ef4444); }
 
         /* Official Pivot Sheet View */
-        .bp-off-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.76rem; min-width: 980px; }
+        .bp-off-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; min-width: 980px; }
         .bp-off-table th, .bp-off-table td {
             padding: 5px 8px; border-bottom: 1px solid var(--mzo-line, #334155);
             border-right: 1px solid rgba(148,163,184,0.16); vertical-align: middle;
@@ -430,6 +434,8 @@
             let searchQuery = '';
             let mruPage = 1;
             const MRU_PAGE_SIZE = 40;
+            let groupSort = { col: '', dir: 'desc' };
+            let mruSort = { col: 'unbilledTotal', dir: 'desc' };
             let lastExportTable = { headers: [], rows: [] };
 
             const topEl = document.getElementById('bpTop');
@@ -847,33 +853,59 @@
                     g.mrus++;
                 }
 
-                const list = [...map.values()];
-                if (mode === 'ccc') list.sort((a, b) => (parseInt(a.key, 10) || 99999999) - (parseInt(b.key, 10) || 99999999));
-                else list.sort((a, b) => b.billable - a.billable);
+                const list = [...map.values()].map((g) => {
+                    const dtList = [...g.dates].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
+                    g.bPct = g.billable > 0 ? (g.billed / g.billable) * 100 : 0;
+                    g.uPct = g.billable > 0 ? (g.unbilled / g.billable) * 100 : 0;
+                    g.dtIso = dtList.length ? window.MzoUnbilledMru.dotToIso(dtList[dtList.length - 1]) : '';
+                    g.dtText = !dtList.length ? '—' : (dtList.length === 1 ? dtList[0] : `${dtList[0].slice(0, 5)}–${dtList[dtList.length - 1]}`);
+                    return g;
+                });
+                const gCol = groupSort.col || (mode === 'ccc' ? 'key' : 'billable');
+                const gDir = groupSort.col ? groupSort.dir : (mode === 'ccc' ? 'asc' : 'desc');
+                const gMul = gDir === 'asc' ? 1 : -1;
+                list.sort((a, b) => {
+                    if (gCol === 'label') return a.label.localeCompare(b.label) * gMul;
+                    if (gCol === 'key') return ((parseInt(a.key, 10) || 99999999) - (parseInt(b.key, 10) || 99999999)) * gMul;
+                    if (gCol === 'date') return a.dtIso.localeCompare(b.dtIso) * gMul;
+                    return ((Number(a[gCol]) || 0) - (Number(b[gCol]) || 0)) * gMul;
+                });
 
                 const showDate = mode !== 'class';
                 const colTitle = mode === 'region' ? 'Region' : (mode === 'division' ? 'Division' : (mode === 'ccc' ? 'CCC / Office' : 'Consumer Class'));
+                const gTh = (col, lbl, isNum) => {
+                    const active = groupSort.col === col;
+                    const ico = active ? (groupSort.dir === 'asc' ? '▲' : '▼') : '⇅';
+                    return `<th class="${isNum ? 'num ' : ''}bp-sort${active ? ' is-active' : ''}" data-gsort="${col}">${lbl}<span class="bp-sort-ico">${ico}</span></th>`;
+                };
                 theadEl.innerHTML = `<tr>
-                    <th>${colTitle}</th>
-                    ${showDate ? '<th>Data Date</th>' : ''}
-                    <th class="num">Billable</th>
-                    <th class="num">Billed</th>
-                    <th class="num">Unbilled</th>
-                    <th class="num">Open Order</th>
-                    <th class="num">Outsort</th>
-                    <th class="num">Billing %</th>
-                    <th class="num">Unbilled %</th>
+                    ${gTh('label', colTitle, false)}
+                    ${showDate ? gTh('date', 'Data Date', false) : ''}
+                    ${gTh('billable', 'Billable', true)}
+                    ${gTh('billed', 'Billed', true)}
+                    ${gTh('unbilled', 'Unbilled', true)}
+                    ${gTh('open', 'Open Order', true)}
+                    ${gTh('outsort', 'Outsort', true)}
+                    ${gTh('bPct', 'Billing %', true)}
+                    ${gTh('uPct', 'Unbilled %', true)}
                 </tr>`;
+                theadEl.querySelectorAll('th[data-gsort]').forEach((th) => {
+                    th.onclick = () => {
+                        const col = th.getAttribute('data-gsort');
+                        if (groupSort.col === col) groupSort.dir = groupSort.dir === 'asc' ? 'desc' : 'asc';
+                        else groupSort = { col, dir: (col === 'label' || col === 'date') ? 'asc' : 'desc' };
+                        renderAll();
+                    };
+                });
 
                 const tot = { billable: 0, billed: 0, unbilled: 0, open: 0, outsort: 0 };
                 tbodyEl.innerHTML = list.map((g) => {
                     tot.billable += g.billable; tot.billed += g.billed; tot.unbilled += g.unbilled;
                     tot.open += g.open; tot.outsort += g.outsort;
-                    const bPct = g.billable > 0 ? (g.billed / g.billable) * 100 : 0;
-                    const uPct = g.billable > 0 ? (g.unbilled / g.billable) * 100 : 0;
+                    const bPct = g.bPct;
+                    const uPct = g.uPct;
                     const barCol = bPct >= 80 ? '#10b981' : (bPct >= 50 ? '#f59e0b' : '#ef4444');
-                    const dtList = [...g.dates].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
-                    const dtText = !dtList.length ? '—' : (dtList.length === 1 ? dtList[0] : `${dtList[0].slice(0, 5)}–${dtList[dtList.length - 1]}`);
+                    const dtText = g.dtText;
                     const spark = sparkSvg(mode, g.trendKey, g.label);
                     return `<tr class="clickable" data-gkey="${esc(g.label)}">
                         <td>
@@ -929,25 +961,56 @@
             }
 
             function renderMruTable(rows) {
-                const sorted = rows.slice().sort((a, b) => b.unbilledTotal - a.unbilledTotal);
+                const mCol = mruSort.col || 'unbilledTotal';
+                const mMul = mruSort.dir === 'asc' ? 1 : -1;
+                const sorted = rows.slice().sort((a, b) => {
+                    if (mCol === 'mru') return a.mru.localeCompare(b.mru) * mMul;
+                    if (mCol === 'cccName') return a.cccName.localeCompare(b.cccName) * mMul;
+                    if (mCol === 'cycle') return a.cycle.localeCompare(b.cycle) * mMul;
+                    if (mCol === 'bPct') {
+                        const pa = a.billableCon > 0 ? a.billedTotal / a.billableCon : 0;
+                        const pb = b.billableCon > 0 ? b.billedTotal / b.billableCon : 0;
+                        return (pa - pb) * mMul;
+                    }
+                    if (mCol === 'uPct') {
+                        const pa = a.billableCon > 0 ? a.unbilledTotal / a.billableCon : 0;
+                        const pb = b.billableCon > 0 ? b.unbilledTotal / b.billableCon : 0;
+                        return (pa - pb) * mMul;
+                    }
+                    return ((Number(a[mCol]) || 0) - (Number(b[mCol]) || 0)) * mMul;
+                });
                 const total = sorted.length;
                 const totalPages = Math.max(1, Math.ceil(total / MRU_PAGE_SIZE));
                 if (mruPage > totalPages) mruPage = totalPages;
                 const start = (mruPage - 1) * MRU_PAGE_SIZE;
                 const slice = sorted.slice(start, start + MRU_PAGE_SIZE);
 
+                const mTh = (col, lbl, isNum) => {
+                    const active = mruSort.col === col;
+                    const ico = active ? (mruSort.dir === 'asc' ? '▲' : '▼') : '⇅';
+                    return `<th class="${isNum ? 'num ' : ''}bp-sort${active ? ' is-active' : ''}" data-msort="${col}">${lbl}<span class="bp-sort-ico">${ico}</span></th>`;
+                };
                 theadEl.innerHTML = `<tr>
-                    <th>MRU</th>
-                    <th>Office / CCC</th>
-                    <th>Cycle</th>
-                    <th class="num">Billable</th>
-                    <th class="num">Billed</th>
-                    <th class="num">Unbilled</th>
-                    <th class="num">Open Ord</th>
-                    <th class="num">Outsort</th>
-                    <th class="num">Billing %</th>
-                    <th class="num">Unbilled %</th>
+                    ${mTh('mru', 'MRU', false)}
+                    ${mTh('cccName', 'Office / CCC', false)}
+                    ${mTh('cycle', 'Cycle', false)}
+                    ${mTh('billableCon', 'Billable', true)}
+                    ${mTh('billedTotal', 'Billed', true)}
+                    ${mTh('unbilledTotal', 'Unbilled', true)}
+                    ${mTh('openOrder', 'Open Ord', true)}
+                    ${mTh('outsorting', 'Outsort', true)}
+                    ${mTh('bPct', 'Billing %', true)}
+                    ${mTh('uPct', 'Unbilled %', true)}
                 </tr>`;
+                theadEl.querySelectorAll('th[data-msort]').forEach((th) => {
+                    th.onclick = () => {
+                        const col = th.getAttribute('data-msort');
+                        if (mruSort.col === col) mruSort.dir = mruSort.dir === 'asc' ? 'desc' : 'asc';
+                        else mruSort = { col, dir: (col === 'mru' || col === 'cccName' || col === 'cycle') ? 'asc' : 'desc' };
+                        mruPage = 1;
+                        renderAll();
+                    };
+                });
 
                 tbodyEl.innerHTML = slice.map((r) => {
                     const bPct = r.billableCon > 0 ? (r.billedTotal / r.billableCon) * 100 : 0;
