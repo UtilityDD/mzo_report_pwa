@@ -183,9 +183,10 @@
                     <span class="eo-pill eo-pill--muted" id="eoCountPill" hidden></span>
                 </div>
                 <div class="eo-actions">
-                    <button type="button" class="eo-btn eo-filter-toggle" id="eoFilterToggle"><i class="fas fa-filter"></i> Filters</button>
-                    <button type="button" class="eo-btn" id="eoExportBtn" title="Export current view to CSV"><i class="fas fa-download"></i> CSV</button>
-                    <button type="button" class="eo-btn eo-btn--primary" id="eoRefreshBtn" title="Refresh from VM"><i class="fas fa-rotate"></i></button>
+                    <button type="button" class="eo-btn eo-filter-toggle" id="eoFilterToggle" title="Filters" aria-label="Filters"><i class="fas fa-filter"></i></button>
+                    <button type="button" class="eo-btn" id="eoExcelBtn" title="Download Excel (.xlsx)" aria-label="Download Excel" style="color:#10b981;"><i class="fas fa-file-excel"></i></button>
+                    <button type="button" class="eo-btn" id="eoPdfBtn" title="Download PDF" aria-label="Download PDF" style="color:#ef4444;"><i class="fas fa-file-pdf"></i></button>
+                    <button type="button" class="eo-btn eo-btn--primary" id="eoRefreshBtn" title="Refresh from VM" aria-label="Refresh"><i class="fas fa-rotate"></i></button>
                 </div>
             </div>
             <div class="eo-filters">
@@ -290,6 +291,8 @@
             const PAGE_SIZE = 50;
             let lastExport = { headers: [], rows: [] };
             let latestAsOn = '';
+            let excelJsPromise = null;
+            let jsPdfPromise = null;
 
             const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
             const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -723,20 +726,164 @@
             });
             document.getElementById('eoModalClose').onclick = () => document.getElementById('eoModal').classList.remove('open');
             document.getElementById('eoModal').onclick = (ev) => { if (ev.target.id === 'eoModal') ev.target.classList.remove('open'); };
-            document.getElementById('eoExportBtn').onclick = () => {
-                if (!lastExport.rows.length) return;
-                const csvCell = (v) => {
-                    const s = String(v == null ? '' : v);
-                    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+            function loadScriptOnce(src) {
+                return new Promise((resolve, reject) => {
+                    const s = document.createElement('script');
+                    s.src = src;
+                    s.onload = () => resolve();
+                    s.onerror = () => reject(new Error('Failed to load ' + src));
+                    document.head.appendChild(s);
+                });
+            }
+
+            function ensureExcelJs() {
+                if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+                if (!excelJsPromise) {
+                    excelJsPromise = loadScriptOnce('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js').then(() => window.ExcelJS);
+                }
+                return excelJsPromise;
+            }
+
+            function ensureJsPdf() {
+                if (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable) {
+                    return Promise.resolve(window.jspdf.jsPDF);
+                }
+                if (!jsPdfPromise) {
+                    jsPdfPromise = loadScriptOnce('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js')
+                        .then(() => loadScriptOnce('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js'))
+                        .then(() => window.jspdf.jsPDF);
+                }
+                return jsPdfPromise;
+            }
+
+            function exportMetaTitle() {
+                const tabName = activeTab === 'person' ? 'Person-wise Pendency' : (activeTab === 'office' ? 'Office-wise Pendency' : 'All Files Register');
+                const filters = [];
+                if (officeSel.value) filters.push('Office: ' + officeSel.value);
+                if (personSel.value) filters.push('Person: ' + personSel.value);
+                if (Number(ageSel.value) > 0) filters.push('Pending > ' + ageSel.value + 'd');
+                if (natureSel.value) filters.push('Nature: ' + natureSel.value);
+                if (searchEl.value.trim()) filters.push('Search: ' + searchEl.value.trim());
+                return {
+                    title: 'eOffice File Pendency — ' + tabName,
+                    subtitle: `As on: ${latestAsOn || '—'} · ${fmtInt(lastExport.rows.length)} row(s)` + (filters.length ? ' · ' + filters.join(' | ') : ''),
+                    fileBase: `eoffice_${activeTab}_${latestAsOn || 'export'}`
                 };
-                const csv = [lastExport.headers.map(csvCell).join(',')]
-                    .concat(lastExport.rows.map((r) => r.map(csvCell).join(','))).join('\n');
-                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = `eoffice_pendency_${activeTab}_${latestAsOn || 'export'}.csv`;
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            }
+
+            document.getElementById('eoExcelBtn').onclick = async () => {
+                if (!lastExport.rows.length) return;
+                const btn = document.getElementById('eoExcelBtn');
+                btn.disabled = true;
+                try {
+                    const ExcelJS = await ensureExcelJs();
+                    const info = exportMetaTitle();
+                    const wb = new ExcelJS.Workbook();
+                    const ws = wb.addWorksheet('eOffice Pendency');
+                    const colCount = lastExport.headers.length;
+
+                    ws.mergeCells(1, 1, 1, colCount);
+                    const r1 = ws.getCell(1, 1);
+                    r1.value = info.title;
+                    r1.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+                    r1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+                    r1.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+                    ws.getRow(1).height = 24;
+
+                    ws.mergeCells(2, 1, 2, colCount);
+                    const r2 = ws.getCell(2, 1);
+                    r2.value = info.subtitle;
+                    r2.font = { italic: true, size: 10, color: { argb: 'FF334155' } };
+                    r2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+                    r2.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+                    ws.getRow(2).height = 19;
+
+                    const hdrRow = ws.addRow(lastExport.headers);
+                    hdrRow.height = 22;
+                    hdrRow.eachCell((cell) => {
+                        cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+                        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+                        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+                        cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+                    });
+
+                    lastExport.rows.forEach((rowVals, idx) => {
+                        const rr = ws.addRow(rowVals);
+                        rr.eachCell((cell, cIdx) => {
+                            const isNum = typeof rowVals[cIdx - 1] === 'number';
+                            cell.font = { size: 9.5 };
+                            if (idx % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+                            cell.alignment = { vertical: 'middle', horizontal: isNum ? 'right' : 'left', wrapText: true };
+                            cell.border = { top: { style: 'hair', color: { argb: 'FFCBD5E1' } }, bottom: { style: 'hair', color: { argb: 'FFCBD5E1' } }, left: { style: 'hair', color: { argb: 'FFCBD5E1' } }, right: { style: 'hair', color: { argb: 'FFCBD5E1' } } };
+                        });
+                    });
+
+                    for (let c = 1; c <= colCount; c++) {
+                        let maxLen = String(lastExport.headers[c - 1] || '').length;
+                        for (let r = 0; r < Math.min(lastExport.rows.length, 200); r++) {
+                            maxLen = Math.max(maxLen, String(lastExport.rows[r][c - 1] || '').length);
+                        }
+                        ws.getColumn(c).width = Math.min(48, Math.max(10, maxLen + 3));
+                    }
+                    ws.views = [{ state: 'frozen', ySplit: 3 }];
+
+                    const buf = await wb.xlsx.writeBuffer();
+                    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = info.fileBase + '.xlsx';
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+                } catch (e) {
+                    alert('Excel export failed: ' + (e.message || e));
+                } finally {
+                    btn.disabled = false;
+                }
+            };
+
+            document.getElementById('eoPdfBtn').onclick = async () => {
+                if (!lastExport.rows.length) return;
+                const btn = document.getElementById('eoPdfBtn');
+                btn.disabled = true;
+                try {
+                    const jsPDF = await ensureJsPdf();
+                    const info = exportMetaTitle();
+                    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+                    const pageW = doc.internal.pageSize.getWidth();
+
+                    doc.setFillColor(15, 23, 42);
+                    doc.rect(0, 0, pageW, 46, 'F');
+                    doc.setTextColor(255, 255, 255);
+                    doc.setFontSize(13);
+                    doc.setFont(undefined, 'bold');
+                    doc.text(info.title, 28, 22);
+                    doc.setFontSize(8.5);
+                    doc.setFont(undefined, 'normal');
+                    doc.setTextColor(203, 213, 225);
+                    doc.text(info.subtitle, 28, 36);
+
+                    doc.autoTable({
+                        startY: 56,
+                        head: [lastExport.headers],
+                        body: lastExport.rows.map((r) => r.map((v) => String(v == null ? '' : v))),
+                        margin: { left: 24, right: 24, bottom: 26 },
+                        styles: { fontSize: 7.5, cellPadding: 3.5, overflow: 'linebreak', lineColor: [203, 213, 225], lineWidth: 0.4 },
+                        headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.8 },
+                        alternateRowStyles: { fillColor: [248, 250, 252] },
+                        didDrawPage: (data) => {
+                            const pageH = doc.internal.pageSize.getHeight();
+                            doc.setFontSize(7.5);
+                            doc.setTextColor(100, 116, 139);
+                            doc.text('MZO Reports · eOffice File Pendency', 24, pageH - 10);
+                            doc.text('Page ' + data.pageNumber, pageW - 24, pageH - 10, { align: 'right' });
+                        }
+                    });
+                    doc.save(info.fileBase + '.pdf');
+                } catch (e) {
+                    alert('PDF export failed: ' + (e.message || e));
+                } finally {
+                    btn.disabled = false;
+                }
             };
 
             (async function init() {
