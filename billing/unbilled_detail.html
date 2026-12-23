@@ -314,9 +314,14 @@
                 return rows;
             }
 
-            function resolveHierarchy(code) {
+            function resolveHierarchy(code, portion) {
                 const scope = window.MzoScope;
-                const cleanCode = String(code || '').trim();
+                const mruMap = window.MzoUnbilledMru && window.MzoUnbilledMru.PORTION_TO_CCC;
+                let cleanCode = String(code || '').trim().toUpperCase();
+                const cleanPortion = String(portion || '').trim().toUpperCase();
+                if (!/^\d{7}$/.test(cleanCode) && mruMap) {
+                    cleanCode = mruMap[cleanCode] || mruMap[cleanPortion] || cleanCode;
+                }
                 let ccc = (scope && typeof scope.cccNameOf === 'function') ? (scope.cccNameOf(cleanCode) || '') : '';
                 let region = '', division = '';
                 if (scope && typeof scope.parentOfCcc === 'function') {
@@ -341,6 +346,7 @@
                     }
                 }
                 return {
+                    cccCode: cleanCode,
                     region: region || 'Other Region',
                     division: division || 'Other Division',
                     ccc: ccc || cleanCode
@@ -621,9 +627,9 @@
                     const parsed = parseCsv(raw || '');
                     const scoped = (window.MzoScope && window.MzoScope.filterRows) ? window.MzoScope.filterRows(parsed) : parsed;
                     summaryRows = scoped.map((r) => {
-                        const h = resolveHierarchy(r.CCC_CODE);
+                        const h = resolveHierarchy(r.CCC_CODE, r.PORTION);
                         return {
-                            cccCode: r.CCC_CODE, portion: r.PORTION, mru: r.MRU, cycle: r.CYCLE, cls: r.CLASS,
+                            cccCode: h.cccCode, portion: r.PORTION, mru: r.MRU, cycle: r.CYCLE, cls: r.CLASS,
                             region: h.region, division: h.division, cccName: h.ccc,
                             unbilled: Number(r.UNBILLED) || 0, mrOpen: Number(r.MR_OPEN) || 0,
                             mrBillable: Number(r.MR_BILLABLE) || 0, outsort: Number(r.OUTSORT) || 0,
