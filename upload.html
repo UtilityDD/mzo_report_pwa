@@ -244,12 +244,23 @@
 
       // ---------- Access ----------
       function lastSummary(data) {
-        const m = (data && data.meta) || {};
-        const s = (data && data.stats) || {};
-        const when = m.reportDate || s.reportDate || fmtWhen(m.uploadedAt);
-        const rows = m.publishedRows != null ? m.publishedRows : (s.totalDefective != null ? s.totalDefective : null);
+        if (!data || typeof data !== 'object') return '';
+        const m = data.meta || {};
+        const s = data.stats || {};
+        const d = data.activeDrive || data.drive || {};
+        const when =
+          m.reportDate || s.reportDate || data.reportDate ||
+          d.paymentDate || d.disconDate || d.baseDate ||
+          fmtWhen(m.uploadedAt || m.updatedAt || data.updatedAt || data.publishedAt || s.updatedAt || d.updatedAt || d.paymentUpdatedAt || d.disconUpdatedAt || d.baseUpdatedAt);
+        const rows =
+          m.publishedRows != null ? m.publishedRows :
+          (s.totalDefective != null ? s.totalDefective :
+          (s.rows != null ? s.rows :
+          (s.totalRows != null ? s.totalRows :
+          (data.rows != null ? data.rows :
+          (d.totalConsumers != null ? d.totalConsumers : null)))));
         const parts = [];
-        if (when) parts.push('Last: ' + when);
+        parts.push('Last updated: ' + (when || 'Not uploaded yet'));
         if (rows != null && rows !== '') parts.push(fmtInt(rows) + ' rows');
         return parts.join(' · ');
       }
@@ -292,7 +303,7 @@
           }
           any = true;
           const li = document.createElement('li');
-          const last = perms[r.src.key].last || (r.data.reportDate ? 'Last: ' + r.data.reportDate : '');
+          const last = perms[r.src.key].last || 'Last updated: Not uploaded yet';
           const openBtn = r.src.directLink && r.src.page
             ? '<a class="btn primary" href="' + esc(r.src.page) + '" style="padding:4px 10px;font-size:0.76rem;min-height:28px;text-decoration:none;">Open Uploader &rarr;</a>'
             : '<span class="pill ok">Authorized</span>';

@@ -3875,11 +3875,32 @@ app.get('/api/unbilled/meta', async (req, res) => {
         return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     }
     const user = await resolveDisconnectionUser_(req);
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(user) || 'malda';
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.unbilled) info = ds.unbilled;
+            }
+        } catch (_) {}
+    }
     return res.json({
         status: 'success',
         canUpload: canUploadUnbilled_(user),
         vmConfigured: stockAllotmentVmConfigured_(),
-        configured: Boolean(stockAllotmentVmConfigured_() || (unbilledScriptUrl_() && UNBILLED_SHEET_SECRET))
+        configured: Boolean(stockAllotmentVmConfigured_() || (unbilledScriptUrl_() && UNBILLED_SHEET_SECRET)),
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null
     });
 });
 
@@ -4153,14 +4174,35 @@ async function requireCmoUpload(req, res, next) {
     }
 }
 
-app.get('/api/cmo/upload/meta', requireCmoUpload, (req, res) => {
+app.get('/api/cmo/upload/meta', requireCmoUpload, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(req.user) || 'malda';
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.cmo) info = ds.cmo;
+            }
+        } catch (_) {}
+    }
     return res.json({
         status: 'success',
         canUpload: true,
         configured: Boolean(stockAllotmentVmConfigured_() || cmoUploadScriptUrl_()),
         targetTab: stockAllotmentVmConfigured_() ? 'Oracle VM (cmo.csv.gz)' : 'Sheet1',
-        firstDataRow: 2
+        firstDataRow: 2,
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null
     });
 });
 
@@ -6112,6 +6154,7 @@ app.get('/api/capex/meta', async (req, res) => {
         isAdmin: isPortalAdmin_(user),
         version: info ? info.version || null : null,
         reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
         stats: info ? { rows: info.rows || 0 } : null,
         source: 'oracle_vm'
     });
