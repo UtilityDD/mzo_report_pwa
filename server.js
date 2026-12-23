@@ -6117,6 +6117,74 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     });
 });
 
+// Consumer-wise Unbilled Detail (Summary + Selective Consumers + Daily Trends)
+app.get('/api/unbilled-detail/meta', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = canUploadUnbilled_(user);
+    const zoneId = userZoneId_(user) || 'malda';
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/api/unbilled-detail-vm/meta?zone=' + encodeURIComponent(zoneId),
+                { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }, signal: AbortSignal.timeout(4000) }
+            );
+            const data = await vmRes.json().catch(() => ({}));
+            if (vmRes.ok && data.status === 'success') info = data.meta || null;
+        } catch (_) {}
+    }
+    return res.json({
+        status: 'success',
+        canUpload,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null
+    });
+});
+
+app.get('/api/unbilled-detail/trends', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    if (!stockAllotmentVmConfigured_()) return res.json({ status: 'success', days: [] });
+    try {
+        const zoneId = userZoneId_(req.user) || 'malda';
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/unbilled-detail-vm/trends?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }, signal: AbortSignal.timeout(5000) }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.json({ status: 'success', days: (vmRes.ok && Array.isArray(data.days)) ? data.days : [] });
+    } catch (_) {
+        return res.json({ status: 'success', days: [] });
+    }
+});
+
+app.post('/api/unbilled-detail/upsert', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    if (!canUploadUnbilled_(user)) return res.status(403).json({ status: 'error', message: 'Not authorized to upload Unbilled data.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM is not configured.' });
+    try {
+        const zoneId = userZoneId_(user) || 'malda';
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/unbilled-detail-vm/upsert?zone=' + encodeURIComponent(zoneId),
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+                body: JSON.stringify(req.body || {}),
+                signal: AbortSignal.timeout(20000)
+            }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.status).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message || 'VM upsert failed.' });
+    }
+});
+
 // Disconnection Disputes / Govt / School persistent register
 app.get('/api/disconnection/disputes', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

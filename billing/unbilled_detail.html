@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+
+<head>
+    <meta charset="UTF-8">
+    <script src="/mzo_errors.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unbilled Consumers</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script src="/auth.js?v=429"></script>
+    <script src="/mzo_data_hub.js"></script>
+    <script src="/mzo_scope.js?v=13"></script>
+    <script src="/lib/mzo_unbilled_mru.js?v=1"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; width: 100%; overflow-x: hidden;
+            font-family: var(--mzo-font, 'Inter', system-ui, -apple-system, sans-serif);
+            background: var(--mzo-bg, #0f172a);
+            color: var(--mzo-text, #f1f5f9);
+            font-size: 14.5px;
+            line-height: 1.45;
+        }
+        .ud-shell { max-width: 1380px; margin: 0 auto; padding: 10px 14px 36px; }
+        .ud-top {
+            position: sticky; top: 0; z-index: 40;
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 8px 12px; margin-bottom: 10px;
+            box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.22));
+        }
+        .ud-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .ud-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+        .ud-brand h1 { margin: 0; font-size: 1.04rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+        .ud-pill {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
+            background: var(--mzo-brand-soft, rgba(59,130,246,0.14));
+            color: var(--mzo-brand, #60a5fa); font-variant-numeric: tabular-nums; white-space: nowrap;
+        }
+        .ud-pill--muted { background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8); border: 1px solid var(--mzo-line, #334155); }
+        .ud-actions { display: flex; align-items: center; gap: 6px; }
+        .ud-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            min-height: 34px; padding: 0 10px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+        }
+        .ud-btn:hover { border-color: var(--mzo-brand, #3b82f6); }
+        .ud-btn--primary { background: var(--mzo-brand-solid, #2563eb); border-color: transparent; color: #fff; }
+        .ud-filter-toggle { display: none; }
+
+        .ud-filters {
+            display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+            margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .ud-select, .ud-search {
+            min-height: 32px; padding: 4px 8px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.8rem;
+        }
+        .ud-select { max-width: 180px; }
+        .ud-search { flex: 1 1 170px; min-width: 140px; }
+
+        .ud-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+        .ud-kpi {
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 8px 10px;
+        }
+        .ud-kpi-lbl { font-size: 0.69rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mzo-text-2, #94a3b8); }
+        .ud-kpi-val { font-size: 1.26rem; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+        .ud-kpi-sub { font-size: 0.72rem; color: var(--mzo-text-2, #94a3b8); margin-top: 2px; }
+
+        .ud-tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+        .ud-tabs {
+            display: inline-flex; gap: 4px; background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155); border-radius: 8px; padding: 3px;
+            overflow-x: auto; max-width: 100%;
+        }
+        .ud-tab {
+            border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+            padding: 6px 11px; border-radius: 6px; font: inherit; font-size: 0.79rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+        }
+        .ud-tab.active { background: var(--mzo-brand-solid, #2563eb); color: #fff; }
+        .ud-meta-txt { font-size: 0.78rem; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
+
+        .ud-card {
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
+        }
+        .ud-note-bar {
+            padding: 7px 12px; font-size: 0.78rem; background: rgba(59,130,246,0.1);
+            border-bottom: 1px solid var(--mzo-line, #334155); color: var(--mzo-text-2, #94a3b8);
+        }
+        .ud-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 68vh; }
+        .ud-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; min-width: 720px; }
+        .ud-table th {
+            position: sticky; top: 0; z-index: 4;
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
+            font-size: 0.69rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+            padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--mzo-line, #334155); white-space: nowrap;
+        }
+        .ud-table th.num, .ud-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .ud-table td { padding: 7px 10px; border-bottom: 1px solid var(--mzo-line, #334155); vertical-align: middle; }
+        .ud-table tbody tr.clickable { cursor: pointer; }
+        .ud-table tbody tr.clickable:hover td { background: var(--mzo-brand-soft, rgba(59,130,246,0.08)); }
+        .ud-table tfoot td {
+            position: sticky; bottom: 0; z-index: 3;
+            background: var(--mzo-surface-2, #0f172a); font-weight: 800;
+            border-top: 2px solid var(--mzo-line, #334155);
+        }
+        .ud-sort { cursor: pointer; user-select: none; }
+        .ud-sort:hover { color: var(--mzo-text, #f1f5f9); }
+        .ud-sort-ico { margin-left: 4px; font-size: 0.66rem; opacity: 0.45; }
+        .ud-sort.is-active .ud-sort-ico { opacity: 1; color: var(--mzo-brand, #60a5fa); }
+        .ud-sub { font-size: 0.74rem; color: var(--mzo-text-2, #94a3b8); }
+        .txt-ok { color: #10b981; } .txt-warn { color: #f59e0b; } .txt-bad { color: #ef4444; }
+        .ud-trend-chip {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 7px; border-radius: 999px; margin-left: 6px;
+            border: 1px solid rgba(148,163,184,0.28); background: rgba(148,163,184,0.1);
+            color: var(--mzo-text-2, #94a3b8); font-size: 0.7rem; font-weight: 700;
+            font-variant-numeric: tabular-nums; cursor: pointer; vertical-align: middle;
+        }
+        .ud-trend-chip:hover { border-color: #3b82f6; }
+        .ud-trend-chip.good { color: #10b981; } .ud-trend-chip.bad { color: #ef4444; }
+        .ud-pager {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 12px; font-size: 0.78rem; color: var(--mzo-text-2, #94a3b8);
+            border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .ud-pager button {
+            height: 30px; padding: 0 10px; border-radius: 6px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+        }
+        .ud-pager button:disabled { opacity: 0.4; cursor: not-allowed; }
+        .ud-status { text-align: center; padding: 30px 14px; color: var(--mzo-text-2, #94a3b8); }
+
+        .ud-modal-bg {
+            position: fixed; inset: 0; z-index: 95; background: rgba(2,6,23,0.68);
+            display: none; align-items: center; justify-content: center; padding: 14px;
+        }
+        .ud-modal-bg.open { display: flex; }
+        .ud-modal {
+            width: 100%; max-width: 640px; max-height: 86vh;
+            background: var(--mzo-surface, #1e293b); color: var(--mzo-text, #f1f5f9);
+            border: 1px solid var(--mzo-line, #334155); border-radius: 12px; overflow: hidden;
+        }
+        .ud-modal-hd {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px 14px; background: var(--mzo-surface-2, #0f172a);
+            border-bottom: 1px solid var(--mzo-line, #334155);
+        }
+        .ud-modal-bd { padding: 14px; overflow-y: auto; }
+
+        @media (max-width: 820px) {
+            .ud-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .ud-kpi:first-child { grid-column: 1 / -1; }
+            .ud-filter-toggle { display: inline-flex; }
+            .ud-filters { display: none; }
+            .ud-top.filters-open .ud-filters { display: flex; }
+            .ud-select, .ud-search { max-width: none; flex: 1 1 46%; }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="ud-shell">
+        <header class="ud-top" id="udTop">
+            <div class="ud-top-row">
+                <div class="ud-brand">
+                    <h1>Unbilled Consumers</h1>
+                    <span class="ud-pill" id="udDatePill">Loading…</span>
+                    <span class="ud-pill ud-pill--muted" id="udSchedPill" hidden></span>
+                    <span id="udZoneTrendHost"></span>
+                </div>
+                <div class="ud-actions">
+                    <button type="button" class="ud-btn ud-filter-toggle" id="udFilterToggle" title="Filters"><i class="fas fa-filter"></i></button>
+                    <button type="button" class="ud-btn" id="udExcelBtn" title="Download Excel (.xlsx)" style="color:#10b981;"><i class="fas fa-file-excel"></i></button>
+                    <button type="button" class="ud-btn" id="udPdfBtn" title="Download PDF" style="color:#ef4444;"><i class="fas fa-file-pdf"></i></button>
+                    <button type="button" class="ud-btn ud-btn--primary" id="udRefreshBtn" title="Refresh"><i class="fas fa-rotate"></i></button>
+                </div>
+            </div>
+            <div class="ud-filters">
+                <select id="regionFilter" class="ud-select"><option value="">All Regions</option></select>
+                <select id="divisionFilter" class="ud-select"><option value="">All Divisions</option></select>
+                <select id="cccFilter" class="ud-select"><option value="">All CCCs</option></select>
+                <select id="classFilter" class="ud-select"><option value="">All Classes</option></select>
+                <select id="cycleFilter" class="ud-select" style="max-width:120px;">
+                    <option value="">All Cycles</option>
+                    <option value="QPR">QPR</option>
+                    <option value="MPR">MPR</option>
+                </select>
+                <input type="search" id="udSearch" class="ud-search" placeholder="Search MRU, CCC, Class, CA No., Name…">
+                <button type="button" class="ud-btn" id="udClearBtn">Reset</button>
+            </div>
+        </header>
+
+        <section class="ud-kpis">
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Total Unbilled</div><div class="ud-kpi-val txt-bad" id="kUnbilled">—</div><div class="ud-kpi-sub" id="kCccSub">—</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Open Orders (0)</div><div class="ud-kpi-val txt-warn" id="kOpen">—</div><div class="ud-kpi-sub">Reading not done</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Billable Orders (1)</div><div class="ud-kpi-val" id="kBillable">—</div><div class="ud-kpi-sub">Read, bill pending</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Outsorting</div><div class="ud-kpi-val" id="kOutsort">—</div><div class="ud-kpi-sub">Held in outsorting</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">SBM Uploaded</div><div class="ud-kpi-val txt-ok" id="kSbm">—</div><div class="ud-kpi-sub">SBM upload flagged</div></div>
+        </section>
+
+        <div class="ud-tabs-bar">
+            <div class="ud-tabs" role="tablist">
+                <button type="button" class="ud-tab active" data-tab="region">Region-wise</button>
+                <button type="button" class="ud-tab" data-tab="division">Division-wise</button>
+                <button type="button" class="ud-tab" data-tab="ccc">CCC-wise</button>
+                <button type="button" class="ud-tab" data-tab="mru">MRU-wise</button>
+                <button type="button" class="ud-tab" data-tab="class">Class-wise</button>
+                <button type="button" class="ud-tab" data-tab="consumers">Consumers (Ind / &lt;1000)</button>
+            </div>
+            <span class="ud-meta-txt" id="udTableMeta"></span>
+        </div>
+
+        <section class="ud-card">
+            <div class="ud-note-bar" id="udConNote" hidden>
+                <i class="fas fa-info-circle"></i> Consumer-wise list includes <strong>all Industrial consumers</strong> across every CCC, plus <strong>all classes</strong> for CCCs with total unbilled <strong>&lt; 1,000</strong>.
+            </div>
+            <div id="udStatus" class="ud-status">Loading unbilled summary…</div>
+            <div class="ud-table-wrap" id="udTableWrap" hidden>
+                <table class="ud-table">
+                    <thead id="udThead"></thead>
+                    <tbody id="udTbody"></tbody>
+                    <tfoot id="udTfoot"></tfoot>
+                </table>
+            </div>
+            <div class="ud-pager" id="udPager" hidden>
+                <span id="udPagerInfo"></span>
+                <div style="display:flex;gap:6px;">
+                    <button type="button" id="udPrevBtn">Prev</button>
+                    <button type="button" id="udNextBtn">Next</button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <div class="ud-modal-bg" id="udTrendModal" role="dialog" aria-modal="true">
+        <div class="ud-modal">
+            <div class="ud-modal-hd">
+                <strong id="udTrendTitle">Daily Unbilled Trend</strong>
+                <button type="button" class="ud-btn" id="udTrendClose" style="min-height:28px;padding:0 9px;">&times;</button>
+            </div>
+            <div class="ud-modal-bd">
+                <div style="height:220px;"><canvas id="udTrendCanvas"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/home-button.js"></script>
+    <script>
+        (function () {
+            'use strict';
+            let summaryRows = [];
+            let consumerRows = [];
+            let consumersLoaded = false;
+            let trendDays = [];
+            let activeTab = 'ccc';
+            let sortState = { col: 'unbilled', dir: 'desc' };
+            let page = 1;
+            const PAGE_SIZE = 50;
+            let lastExport = { headers: [], rows: [] };
+            let chartJsPromise = null;
+            let trendChart = null;
+            let excelJsPromise = null;
+            let jsPdfPromise = null;
+
+            const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+            const regionSel = document.getElementById('regionFilter');
+            const divSel = document.getElementById('divisionFilter');
+            const cccSel = document.getElementById('cccFilter');
+            const classSel = document.getElementById('classFilter');
+            const cycleSel = document.getElementById('cycleFilter');
+            const searchEl = document.getElementById('udSearch');
+            const statusEl = document.getElementById('udStatus');
+            const tableWrap = document.getElementById('udTableWrap');
+            const theadEl = document.getElementById('udThead');
+            const tbodyEl = document.getElementById('udTbody');
+            const tfootEl = document.getElementById('udTfoot');
+            const pagerEl = document.getElementById('udPager');
+
+            function parseCsv(text) {
+                const lines = String(text || '').trim().split(/\r?\n/);
+                if (lines.length < 2) return [];
+                const parseLine = (ln) => {
+                    if (ln.indexOf('"') === -1) return ln.split(',');
+                    const out = []; let cur = '', q = false;
+                    for (let i = 0; i < ln.length; i++) {
+                        const c = ln[i];
+                        if (c === '"') { if (q && ln[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+                        else if (c === ',' && !q) { out.push(cur); cur = ''; }
+                        else cur += c;
+                    }
+                    out.push(cur); return out;
+                };
+                const hdr = parseLine(lines[0]).map((h) => h.trim().replace(/^\uFEFF/, ''));
+                const rows = [];
+                for (let i = 1; i < lines.length; i++) {
+                    if (!lines[i].trim()) continue;
+                    const cols = parseLine(lines[i]);
+                    const obj = {};
+                    hdr.forEach((h, idx) => { obj[h] = cols[idx] != null ? cols[idx].trim() : ''; });
+                    rows.push(obj);
+                }
+                return rows;
+            }
+
+            function resolveHierarchy(cccCode) {
+                if (window.MzoScope && typeof window.MzoScope.lookupOffice === 'function') {
+                    const hit = window.MzoScope.lookupOffice(cccCode);
+                    if (hit) return { region: hit.region || 'Other Region', division: hit.division || 'Other Division', ccc: hit.ccc || cccCode };
+                }
+                return { region: 'Other Region', division: 'Other Division', ccc: cccCode };
+            }
+
+            function getTrendSeries(level, key) {
+                if (!trendDays.length) return [];
+                return trendDays.map((d) => {
+                    const v = level === 'zone' ? d.zone
+                        : (level === 'region' ? (d.regions && d.regions[key])
+                        : (level === 'division' ? (d.divisions && d.divisions[key]) : (d.cccs && d.cccs[key])));
+                    return v != null ? { date: d.date, val: Number(v) || 0 } : null;
+                }).filter(Boolean);
+            }
+
+            function sparkHtml(level, key, label) {
+                const pts = getTrendSeries(level, key);
+                if (!pts.length) return '';
+                const last = pts[pts.length - 1].val;
+                const prev = pts.length >= 2 ? pts[pts.length - 2].val : null;
+                const diff = prev != null ? (last - prev) : 0;
+                const cls = prev == null || diff === 0 ? '' : (diff < 0 ? 'good' : 'bad');
+                const col = cls === 'good' ? '#10b981' : (cls === 'bad' ? '#ef4444' : '#60a5fa');
+                const txt = prev == null ? (pts.length + 'd') : (diff < 0 ? ('▼ ' + fmtInt(Math.abs(diff))) : (diff > 0 ? ('▲ +' + fmtInt(diff)) : '— 0'));
+                const w = 48, h = 15, pad = 2;
+                let svg = '';
+                if (pts.length >= 2) {
+                    const vals = pts.slice(-18).map((p) => p.val);
+                    const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+                    const coords = vals.map((v, i) => [(pad + (i / (vals.length - 1)) * (w - pad * 2)).toFixed(1), (h - pad - ((v - min) / span) * (h - pad * 2)).toFixed(1)]);
+                    const lp = 'M' + coords.map((p) => p[0] + ',' + p[1]).join(' L');
+                    const ap = lp + ` L${w - pad},${h - pad} L${pad},${h - pad} Z`;
+                    const end = coords[coords.length - 1];
+                    svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;"><path d="${ap}" fill="${col}" fill-opacity="0.16"></path><path d="${lp}" fill="none" stroke="${col}" stroke-width="1.5"></path><circle cx="${end[0]}" cy="${end[1]}" r="2" fill="${col}"></circle></svg>`;
+                } else {
+                    svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;"><line x1="2" y1="7.5" x2="46" y2="7.5" stroke="${col}" stroke-width="1.3" stroke-dasharray="2,2" opacity="0.6"></line><circle cx="44" cy="7.5" r="2" fill="${col}"></circle></svg>`;
+                }
+                return `<button type="button" class="ud-trend-chip ${cls}" data-tlvl="${esc(level)}" data-tkey="${esc(key)}" data-tlbl="${esc(label || key)}" title="Daily Unbilled trend (${pts.length}d)">${svg}<span>${txt}</span></button>`;
+            }
+
+            async function openTrend(level, key, label) {
+                const pts = getTrendSeries(level, key);
+                if (!pts.length) return;
+                document.getElementById('udTrendTitle').textContent = `${label || key} · Daily Unbilled Trend (${pts.length}d)`;
+                document.getElementById('udTrendModal').classList.add('open');
+                if (!window.Chart) {
+                    if (!chartJsPromise) chartJsPromise = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+                    await chartJsPromise.catch(() => {});
+                }
+                if (window.Chart) {
+                    if (trendChart) { trendChart.destroy(); trendChart = null; }
+                    const vals = pts.map((p) => p.val);
+                    const col = vals.length >= 2 && vals[vals.length - 1] > vals[vals.length - 2] ? '#ef4444' : '#10b981';
+                    trendChart = new Chart(document.getElementById('udTrendCanvas').getContext('2d'), {
+                        type: 'line',
+                        data: { labels: pts.map((p) => p.date), datasets: [{ label: 'Unbilled', data: vals, borderColor: col, backgroundColor: col + '28', fill: true, tension: 0.25, borderWidth: 2 }] },
+                        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { precision: 0, callback: (v) => fmtInt(v) } } } }
+                    });
+                }
+            }
+
+            function populateFilters() {
+                const rV = regionSel.value, dV = divSel.value, cV = cccSel.value, clV = classSel.value;
+                const regs = [...new Set(summaryRows.map((r) => r.region))].sort();
+                regionSel.innerHTML = '<option value="">All Regions</option>' + regs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (regs.includes(rV)) regionSel.value = rV;
+                const divs = [...new Set(summaryRows.filter((r) => !regionSel.value || r.region === regionSel.value).map((r) => r.division))].sort();
+                divSel.innerHTML = '<option value="">All Divisions</option>' + divs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (divs.includes(dV)) divSel.value = dV;
+                const cccs = [...new Set(summaryRows.filter((r) => (!regionSel.value || r.region === regionSel.value) && (!divSel.value || r.division === divSel.value)).map((r) => r.cccName))].sort();
+                cccSel.innerHTML = '<option value="">All CCCs</option>' + cccs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (cccs.includes(cV)) cccSel.value = cV;
+                const classes = [...new Set(summaryRows.map((r) => r.cls))].sort();
+                classSel.innerHTML = '<option value="">All Classes</option>' + classes.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (classes.includes(clV)) classSel.value = clV;
+                if (window.MzoScope && typeof window.MzoScope.lockFilters === 'function') window.MzoScope.lockFilters();
+            }
+
+            function getFilteredSummary() {
+                const q = searchEl.value.trim().toLowerCase();
+                return summaryRows.filter((r) => {
+                    if (regionSel.value && r.region !== regionSel.value) return false;
+                    if (divSel.value && r.division !== divSel.value) return false;
+                    if (cccSel.value && r.cccName !== cccSel.value) return false;
+                    if (classSel.value && r.cls !== classSel.value) return false;
+                    if (cycleSel.value && r.cycle !== cycleSel.value) return false;
+                    if (q && !(r.mru.toLowerCase().includes(q) || r.cccName.toLowerCase().includes(q) || r.cls.toLowerCase().includes(q) || r.cccCode.includes(q))) return false;
+                    return true;
+                });
+            }
+
+            function renderAll() {
+                document.querySelectorAll('.ud-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
+                document.getElementById('udConNote').hidden = activeTab !== 'consumers';
+                const rows = getFilteredSummary();
+
+                let unb = 0, op = 0, bl = 0, os = 0, sb = 0;
+                const cccSet = new Set();
+                rows.forEach((r) => { unb += r.unbilled; op += r.mrOpen; bl += r.mrBillable; os += r.outsort; sb += r.sbm; cccSet.add(r.cccCode); });
+                document.getElementById('kUnbilled').textContent = fmtInt(unb);
+                document.getElementById('kCccSub').textContent = fmtInt(cccSet.size) + ' CCC(s)';
+                document.getElementById('kOpen').textContent = fmtInt(op);
+                document.getElementById('kBillable').textContent = fmtInt(bl);
+                document.getElementById('kOutsort').textContent = fmtInt(os);
+                document.getElementById('kSbm').textContent = fmtInt(sb);
+
+                if (!summaryRows.length) {
+                    statusEl.hidden = false;
+                    statusEl.textContent = 'No Unbilled Detail data uploaded yet. Drop Detailed Order/Bill Status WP*.TXT files in Upload Data.';
+                    tableWrap.hidden = true; pagerEl.hidden = true;
+                    return;
+                }
+                statusEl.hidden = true; tableWrap.hidden = false;
+
+                if (activeTab === 'consumers') {
+                    renderConsumersTab();
+                    return;
+                }
+
+                pagerEl.hidden = true;
+                const map = new Map();
+                rows.forEach((r) => {
+                    const key = activeTab === 'region' ? r.region : (activeTab === 'division' ? r.division : (activeTab === 'ccc' ? r.cccCode : (activeTab === 'mru' ? r.mru : r.cls)));
+                    const label = activeTab === 'ccc' ? r.cccName : key;
+                    const tKey = activeTab === 'region' ? r.cccCode.slice(0, 3) : (activeTab === 'division' ? r.cccCode.slice(0, 4) : (activeTab === 'ccc' ? r.cccCode : ''));
+                    if (!map.has(key)) map.set(key, { key, label, sub: activeTab === 'mru' ? r.cccName : (activeTab === 'ccc' ? r.division : ''), tKey, date: r.reportDate, unbilled: 0, mrOpen: 0, mrBillable: 0, outsort: 0, sbm: 0 });
+                    const g = map.get(key);
+                    g.unbilled += r.unbilled; g.mrOpen += r.mrOpen; g.mrBillable += r.mrBillable; g.outsort += r.outsort; g.sbm += r.sbm;
+                });
+                const list = [...map.values()];
+                const mul = sortState.dir === 'asc' ? 1 : -1;
+                list.sort((a, b) => sortState.col === 'label' ? a.label.localeCompare(b.label) * mul : ((a[sortState.col] || 0) - (b[sortState.col] || 0)) * mul);
+
+                const th = (c, l, num) => `<th class="${num ? 'num ' : ''}ud-sort${sortState.col === c ? ' is-active' : ''}" data-s="${c}">${l}<span class="ud-sort-ico">${sortState.col === c ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
+                const title = activeTab === 'region' ? 'Region' : (activeTab === 'division' ? 'Division' : (activeTab === 'ccc' ? 'CCC / Office' : (activeTab === 'mru' ? 'MRU' : 'Class (Tariff Type)')));
+                theadEl.innerHTML = `<tr>${th('label', title, false)}${th('unbilled', 'Unbilled', true)}${th('mrOpen', 'Open Ord', true)}${th('mrBillable', 'Billable Ord', true)}${th('outsort', 'Outsort', true)}${th('sbm', 'SBM Upload', true)}</tr>`;
+                theadEl.querySelectorAll('th[data-s]').forEach((el) => {
+                    el.onclick = () => {
+                        const c = el.getAttribute('data-s');
+                        if (sortState.col === c) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+                        else sortState = { col: c, dir: c === 'label' ? 'asc' : 'desc' };
+                        renderAll();
+                    };
+                });
+
+                tbodyEl.innerHTML = list.map((g) => {
+                    const chip = g.tKey ? sparkHtml(activeTab, g.tKey, g.label) : '';
+                    return `<tr class="clickable" data-k="${esc(g.label)}">
+                        <td><strong>${esc(g.label)}</strong>${chip}${g.sub ? `<div class="ud-sub">${esc(g.sub)}</div>` : ''}</td>
+                        <td class="num txt-bad"><strong>${fmtInt(g.unbilled)}</strong></td>
+                        <td class="num txt-warn">${fmtInt(g.mrOpen)}</td>
+                        <td class="num">${fmtInt(g.mrBillable)}</td>
+                        <td class="num">${fmtInt(g.outsort)}</td>
+                        <td class="num txt-ok">${fmtInt(g.sbm)}</td>
+                    </tr>`;
+                }).join('');
+                tfootEl.innerHTML = `<tr><td>Total (${list.length})</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-warn">${fmtInt(op)}</td><td class="num">${fmtInt(bl)}</td><td class="num">${fmtInt(os)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`;
+
+                tbodyEl.querySelectorAll('button[data-tlvl]').forEach((b) => {
+                    b.onclick = (e) => { e.stopPropagation(); openTrend(b.dataset.tlvl, b.dataset.tkey, b.dataset.tlbl); };
+                });
+                tbodyEl.querySelectorAll('tr[data-k]').forEach((tr) => {
+                    tr.onclick = () => {
+                        const v = tr.getAttribute('data-k');
+                        if (activeTab === 'region' && !regionSel.disabled) { regionSel.value = v; populateFilters(); activeTab = 'division'; }
+                        else if (activeTab === 'division' && !divSel.disabled) { divSel.value = v; populateFilters(); activeTab = 'ccc'; }
+                        else if (activeTab === 'ccc' && !cccSel.disabled) { cccSel.value = v; activeTab = 'mru'; }
+                        else if (activeTab === 'class') { classSel.value = v; activeTab = 'ccc'; }
+                        renderAll();
+                    };
+                });
+
+                document.getElementById('udTableMeta').textContent = `${fmtInt(list.length)} rows`;
+                lastExport = {
+                    headers: [title, 'Unbilled', 'Open Order', 'Billable Order', 'Outsort', 'SBM Upload'],
+                    rows: list.map((g) => [g.label, g.unbilled, g.mrOpen, g.mrBillable, g.outsort, g.sbm])
+                };
+            }
+
+            async function renderConsumersTab() {
+                if (!consumersLoaded && window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+                    statusEl.hidden = false; statusEl.textContent = 'Loading selective consumer-wise list…'; tableWrap.hidden = true;
+                    try {
+                        await window.mzoDataHub.refresh('CACHE_UNBILLED_DETAIL_CONSUMERS');
+                        const raw = await window.mzoDataHub.get('CACHE_UNBILLED_DETAIL_CONSUMERS') || '';
+                        const parsed = parseCsv(raw);
+                        const scoped = (window.MzoScope && window.MzoScope.filterRows) ? window.MzoScope.filterRows(parsed) : parsed;
+                        consumerRows = scoped.map((r) => {
+                            const h = resolveHierarchy(r.CCC_CODE);
+                            return { ...r, region: h.region, division: h.division, cccName: h.ccc };
+                        });
+                        consumersLoaded = true;
+                    } catch (_) {}
+                    statusEl.hidden = true; tableWrap.hidden = false;
+                }
+                const q = searchEl.value.trim().toLowerCase();
+                const filtered = consumerRows.filter((r) => {
+                    if (regionSel.value && r.region !== regionSel.value) return false;
+                    if (divSel.value && r.division !== divSel.value) return false;
+                    if (cccSel.value && r.cccName !== cccSel.value) return false;
+                    if (classSel.value && r.CLASS !== classSel.value) return false;
+                    if (cycleSel.value && r.CYCLE !== cycleSel.value) return false;
+                    if (q && !(String(r.CA_NO).includes(q) || String(r.NAME).toLowerCase().includes(q) || String(r.MRU).toLowerCase().includes(q) || String(r.METER_NO).toLowerCase().includes(q))) return false;
+                    return true;
+                });
+                const total = filtered.length;
+                const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+                if (page > totalPages) page = totalPages;
+                const start = (page - 1) * PAGE_SIZE;
+                const slice = filtered.slice(start, start + PAGE_SIZE);
+
+                theadEl.innerHTML = '<tr><th>CA No.</th><th>Consumer Name</th><th>CCC / MRU</th><th>Class</th><th>Meter No.</th><th>Planned MR</th><th>MR Status / Note</th></tr>';
+                tbodyEl.innerHTML = slice.map((r) => `<tr>
+                    <td><strong style="font-family:monospace;">${esc(r.CA_NO)}</strong></td>
+                    <td><strong>${esc(r.NAME)}</strong></td>
+                    <td>${esc(r.cccName)}<div class="ud-sub">${esc(r.MRU)} (${esc(r.CYCLE)})</div></td>
+                    <td>${esc(r.CLASS)}</td>
+                    <td style="font-family:monospace;">${esc(r.METER_NO || '—')}</td>
+                    <td>${esc(r.PLANNED_MR_DATE || '—')}</td>
+                    <td>${esc(r.MR_STATUS || '0')}${r.MR_NOTE ? ' · ' + esc(r.MR_NOTE) : ''}</td>
+                </tr>`).join('');
+                tfootEl.innerHTML = '';
+                pagerEl.hidden = total <= PAGE_SIZE;
+                document.getElementById('udPagerInfo').textContent = `Showing ${start + 1}–${Math.min(total, start + PAGE_SIZE)} of ${fmtInt(total)} consumers`;
+                document.getElementById('udPrevBtn').disabled = page <= 1;
+                document.getElementById('udNextBtn').disabled = page >= totalPages;
+                document.getElementById('udTableMeta').textContent = `${fmtInt(total)} consumers`;
+                lastExport = {
+                    headers: ['CA No', 'Name', 'CCC', 'MRU', 'Cycle', 'Class', 'Meter No', 'Planned MR Date', 'MR Status', 'MR Note'],
+                    rows: filtered.map((r) => [r.CA_NO, r.NAME, r.cccName, r.MRU, r.CYCLE, r.CLASS, r.METER_NO, r.PLANNED_MR_DATE, r.MR_STATUS, r.MR_NOTE])
+                };
+            }
+
+            async function loadData(forceRefresh) {
+                try {
+                    const tProm = fetch('/api/unbilled-detail/trends', { credentials: 'same-origin', cache: 'no-store' })
+                        .then((r) => r.ok ? r.json() : null).catch(() => null);
+                    if (forceRefresh && window.mzoDataHub && window.mzoDataHub.refresh) {
+                        await window.mzoDataHub.refresh('CACHE_UNBILLED_DETAIL_SUMMARY');
+                        consumersLoaded = false;
+                    } else if (window.mzoDataHub && window.mzoDataHub.waitForDataset) {
+                        await window.mzoDataHub.waitForDataset('CACHE_UNBILLED_DETAIL_SUMMARY');
+                    }
+                    const [tRes, raw] = await Promise.all([tProm, window.mzoDataHub ? window.mzoDataHub.get('CACHE_UNBILLED_DETAIL_SUMMARY') : '']);
+                    if (tRes && Array.isArray(tRes.days)) trendDays = tRes.days;
+                    const parsed = parseCsv(raw || '');
+                    const scoped = (window.MzoScope && window.MzoScope.filterRows) ? window.MzoScope.filterRows(parsed) : parsed;
+                    summaryRows = scoped.map((r) => {
+                        const h = resolveHierarchy(r.CCC_CODE);
+                        return {
+                            cccCode: r.CCC_CODE, portion: r.PORTION, mru: r.MRU, cycle: r.CYCLE, cls: r.CLASS,
+                            region: h.region, division: h.division, cccName: h.ccc,
+                            unbilled: Number(r.UNBILLED) || 0, mrOpen: Number(r.MR_OPEN) || 0,
+                            mrBillable: Number(r.MR_BILLABLE) || 0, outsort: Number(r.OUTSORT) || 0,
+                            sbm: Number(r.SBM_UPLOAD) || 0, reportDate: r.REPORT_DATE || '', mrSchedule: r.MR_SCHEDULE || ''
+                        };
+                    });
+                    const dt = summaryRows[0]?.reportDate || '—';
+                    document.getElementById('udDatePill').textContent = 'As on: ' + dt;
+                    if (summaryRows[0]?.mrSchedule) {
+                        const sp = document.getElementById('udSchedPill');
+                        sp.textContent = 'MR: ' + summaryRows[0].mrSchedule; sp.hidden = false;
+                    }
+                    const zh = document.getElementById('udZoneTrendHost');
+                    if (zh) {
+                        zh.innerHTML = sparkHtml('zone', 'total', 'Zone');
+                        const zb = zh.querySelector('button[data-tlvl]');
+                        if (zb) zb.onclick = () => openTrend('zone', 'total', 'Zone');
+                    }
+                    populateFilters();
+                    renderAll();
+                } catch (e) {
+                    statusEl.hidden = false; statusEl.textContent = 'Failed to load: ' + (e.message || e);
+                }
+            }
+
+            // Excel & PDF exports
+            const loadSc = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+            const getExcel = () => window.ExcelJS ? Promise.resolve(window.ExcelJS) : (excelJsPromise || (excelJsPromise = loadSc('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js').then(() => window.ExcelJS)));
+            const getPdf = () => (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) ? Promise.resolve(window.jspdf.jsPDF) : (jsPdfPromise || (jsPdfPromise = loadSc('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js').then(() => loadSc('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js')).then(() => window.jspdf.jsPDF)));
+
+            document.getElementById('udExcelBtn').onclick = async () => {
+                if (!lastExport.rows.length) return;
+                const ExcelJS = await getExcel();
+                const wb = new ExcelJS.Workbook();
+                const ws = wb.addWorksheet('Unbilled Consumers');
+                ws.mergeCells(1, 1, 1, lastExport.headers.length);
+                const t = ws.getCell(1, 1);
+                t.value = 'Unbilled Consumers — ' + activeTab.toUpperCase();
+                t.font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } };
+                t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+                const hr = ws.addRow(lastExport.headers);
+                hr.eachCell((c) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } }; });
+                lastExport.rows.forEach((r) => ws.addRow(r));
+                const buf = await wb.xlsx.writeBuffer();
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                a.download = `unbilled_consumers_${activeTab}.xlsx`; a.click();
+            };
+            document.getElementById('udPdfBtn').onclick = async () => {
+                if (!lastExport.rows.length) return;
+                const jsPDF = await getPdf();
+                const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+                doc.setFillColor(15, 23, 42); doc.rect(0, 0, doc.internal.pageSize.getWidth(), 40, 'F');
+                doc.setTextColor(255, 255, 255); doc.setFontSize(12); doc.setFont(undefined, 'bold');
+                doc.text('Unbilled Consumers — ' + activeTab.toUpperCase(), 24, 25);
+                doc.autoTable({ startY: 48, head: [lastExport.headers], body: lastExport.rows.map((r) => r.map((v) => String(v == null ? '' : v))), styles: { fontSize: 7.5 }, headStyles: { fillColor: [30, 58, 138] } });
+                doc.save(`unbilled_consumers_${activeTab}.pdf`);
+            };
+
+            document.getElementById('udFilterToggle').onclick = () => document.getElementById('udTop').classList.toggle('filters-open');
+            document.getElementById('udRefreshBtn').onclick = () => loadData(true);
+            document.getElementById('udClearBtn').onclick = () => {
+                if (!regionSel.disabled) regionSel.value = '';
+                if (!divSel.disabled) divSel.value = '';
+                if (!cccSel.disabled) cccSel.value = '';
+                classSel.value = ''; cycleSel.value = ''; searchEl.value = ''; page = 1; populateFilters(); renderAll();
+            };
+            [regionSel, divSel, cccSel, classSel, cycleSel].forEach((el) => { el.onchange = () => { page = 1; populateFilters(); renderAll(); }; });
+            searchEl.oninput = () => { page = 1; renderAll(); };
+            document.getElementById('udPrevBtn').onclick = () => { if (page > 1) { page--; renderAll(); } };
+            document.getElementById('udNextBtn').onclick = () => { page++; renderAll(); };
+            document.querySelectorAll('.ud-tab').forEach((b) => { b.onclick = () => { activeTab = b.dataset.tab; page = 1; renderAll(); }; });
+            document.getElementById('udTrendClose').onclick = () => document.getElementById('udTrendModal').classList.remove('open');
+            document.getElementById('udTrendModal').onclick = (e) => { if (e.target.id === 'udTrendModal') e.target.classList.remove('open'); };
+
+            (async function init() {
+                if (window.mzoSessionReady) {
+                    const ok = await window.mzoSessionReady;
+                    if (!ok) return;
+                }
+                await loadData(false);
+            })();
+        })();
+    </script>
+</body>
+
+</html>

@@ -16,6 +16,7 @@ const unbilledMruVm = require('./unbilled_mru_vm');
 const lossVm = require('./loss_vm');
 const icdsVm = require('./icds_vm');
 const disconDisputesVm = require('./disconnection_disputes_vm');
+const unbilledDetailVm = require('./unbilled_detail_vm');
 
 const PORT = Number(process.env.PORT || 3817);
 const PB_URL = String(process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
@@ -303,6 +304,9 @@ async function handleApi(req, res) {
   }
   if (url.pathname.startsWith('/api/discon-disputes-vm/')) {
     return disconDisputesVm.handle(req, res, url);
+  }
+  if (url.pathname.startsWith('/api/unbilled-detail-vm/')) {
+    return unbilledDetailVm.handle(req, res, url);
   }
   if (url.pathname.startsWith('/api/zones-vm/nsc-snapshots') || url.pathname.startsWith('/api/zones-vm/trends')) {
     return nscSnapshotsVm.handle(req, res, url);

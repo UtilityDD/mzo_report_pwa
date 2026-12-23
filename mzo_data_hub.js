@@ -28,6 +28,8 @@ const DATASETS = [
     { key: 'CACHE_STOCK_METADATA', label: 'Stock Metadata', url: 'https://docs.google.com/spreadsheets/d/1wDvPuAxNfdO9QzUaIUubg2JnkFM5ZleFNXQdi8s5uh0/export?format=csv&gid=696716331', type: 'csv' },
     { key: 'CACHE_CAPEX', label: 'CAPEX Details', url: '', type: 'csv' },
     { key: 'CACHE_EOFFICE', label: 'eOffice Files', url: '', type: 'csv' },
+    { key: 'CACHE_UNBILLED_DETAIL_SUMMARY', label: 'Unbilled Consumers Summary', url: '', type: 'csv' },
+    { key: 'CACHE_UNBILLED_DETAIL_CONSUMERS', label: 'Unbilled Consumers Detail', url: '', type: 'csv', lazySync: true },
     { key: 'CACHE_VENDORS', label: 'Vendor Map', url: '', type: 'csv' },
     { key: 'CACHE_HISTORICAL_NSC_v1', label: 'Historical NSC', url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vT1VYUaMC92oZPb3f452Q2b5WJf3Zhm02JdVq2Hsykt-_ipAcIIYaFdgYm4qZdZ8heGcrDon5eQA7nk/pub?gid=2021450441&single=true&output=csv", type: 'csv', lazySync: true },
     { key: 'CACHE_ADVANCE_ONM_v1', label: 'Advance O&M', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQPBYq0ZQpaAnu0Mp_qN5oGvklgIpjolyRPf3LfSojRaN-GBBBXKHslR9ue1DOv1432oP2PzYznUUmn/pub?gid=512034300&single=true&output=csv', type: 'csv', lazySync: true },
@@ -98,6 +100,8 @@ const VM_DATASET_SLUGS = {
     CACHE_DD_VISIT: 'dd_visit',
     CACHE_CAPEX: 'capex',
     CACHE_EOFFICE: 'eoffice',
+    CACHE_UNBILLED_DETAIL_SUMMARY: 'unbilled_detail_summary',
+    CACHE_UNBILLED_DETAIL_CONSUMERS: 'unbilled_detail_consumers',
     CACHE_VENDORS: 'vendors',
     CACHE_COSTCENTER: 'costcenter'
 };

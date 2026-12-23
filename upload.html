@@ -188,7 +188,8 @@
   <script src="/mzo_scope.js?v=3"></script>
   <script src="/lib/mzo_capex_upload.js?v=1"></script>
   <script src="/lib/mzo_eoffice_upload.js?v=1"></script>
-  <script src="/lib/mzo_upload_detect.js?v=10"></script>
+  <script src="/lib/mzo_unbilled_detail.js?v=1"></script>
+  <script src="/lib/mzo_upload_detect.js?v=11"></script>
   <script src="/lib/mzo_unbilled_mru.js?v=1"></script>
   <script src="/lib/mzo_pending_mc_upload.js?v=1"></script>
   <script src="/lib/mzo_docket_upload.js"></script>
@@ -446,9 +447,16 @@
             await new Promise((r) => setTimeout(r, 30)); // let the "Checking" state paint
             try {
               const isTxt = /\.txt$/i.test(it.file.name);
-              if (isTxt && window.MzoUnbilledMru) {
+              if (isTxt && (window.MzoUnbilledDetail || window.MzoUnbilledMru)) {
                 const txt = await it.file.text();
-                if (window.MzoUnbilledMru.isSapOrderStatusTxt(txt)) {
+                if (window.MzoUnbilledDetail && window.MzoUnbilledDetail.isDetailedOrderBillStatus(txt)) {
+                  const parsed = window.MzoUnbilledDetail.parseFileText(txt, it.file.name);
+                  it.unbilledDetailParsed = parsed;
+                  it.det = { status: 'ready', source: 'unbilled_detail', sheetName: 'Detailed Order/Bill Status', headerRow: 0, rows: parsed.unbilledCount };
+                  it.status = 'done';
+                  continue;
+                }
+                if (window.MzoUnbilledMru && window.MzoUnbilledMru.isSapOrderStatusTxt(txt)) {
                   const parsed = window.MzoUnbilledMru.parseSapOrderStatusTxt(txt, it.file.name);
                   it.mruParsed = parsed;
                   it.det = { status: 'ready', source: 'unbilled', sheetName: 'SAP Order/Bill Status', headerRow: 0, rows: parsed.rowsAccepted };
@@ -533,7 +541,10 @@
           const btnLabel = docket ? (it.busy || (it.review ? 'Publish Docket Calls' : 'Check file')) : (src && src.key === 'unbilled')
             ? 'Publish Billing Progress'
             : ((src && src.key === 'unbilled_detail')
-              ? 'Publish Unbilled Detail (<1000)'
+              ? (function () {
+                  const udQ = items.filter((x) => x.unbilledDetailParsed && !x.publishOk);
+                  return udQ.length > 1 ? ('Publish all ' + udQ.length + ' Unbilled Detail files to VM') : 'Publish Unbilled Detail to VM';
+                })()
               : ((src && src.key === 'pending_mc')
                 ? 'Publish Pending MC to VM'
                 : ((src && src.key === 'capex')
@@ -546,7 +557,9 @@
                     : ('Open ' + (src ? src.shortLabel : '') + ' uploader')))));
           const eoQueue = (src && src.key === 'eoffice' && !it.publishOk)
             ? items.filter((x) => x.det && x.det.source === 'eoffice' && !x.publishOk) : [];
-          const isSecondaryEoffice = eoQueue.length > 1 && eoQueue[0].id !== it.id;
+          const udQueue = (it.unbilledDetailParsed && !it.publishOk)
+            ? items.filter((x) => x.unbilledDetailParsed && !x.publishOk) : [];
+          const isSecondaryEoffice = (eoQueue.length > 1 && eoQueue[0].id !== it.id) || (udQueue.length > 1 && udQueue[0].id !== it.id);
           const pubMsg = it.publishMsg ? '<p class="reason ' + (it.publishOk ? 'ok' : 'bad') + '" style="' + (it.publishOk ? 'color:var(--ok);font-weight:600;' : '') + '">' + esc(it.publishMsg) + '</p>' : '';
           const review = it.review;
           const confirm = review?.confirmOmitted.length > 0;
@@ -827,6 +840,65 @@
         }
       }
 
+      async function publishUnbilledDetailBatch(it, btn) {
+        if (!window.MzoUnbilledDetail) {
+          showError('Unbilled Detail parser not loaded. Reload and try again.');
+          return;
+        }
+        const batch = items.filter((x) => x.unbilledDetailParsed && !x.publishOk);
+        const targets = batch.length ? batch : [it];
+        if (btn) { btn.disabled = true; btn.textContent = 'Aggregating & publishing…'; }
+        targets.forEach((t) => { t.publishMsg = 'Aggregating ' + targets.length + ' file(s)…'; });
+        render();
+        try {
+          const parsed = targets.map((t) => t.unbilledDetailParsed);
+          const merged = window.MzoUnbilledDetail.mergeAndAggregate(parsed);
+          if (!merged.summaryRows.length) throw new Error('No unbilled consumer rows found.');
+          const sumCsv = window.MzoUnbilledDetail.buildSummaryCsv(merged.summaryRows);
+          const conCsv = window.MzoUnbilledDetail.buildConsumersCsv(merged.consumerRows);
+          const gzipB64 = async (txt) => {
+            if (typeof CompressionStream !== 'function') return null;
+            const cs = new CompressionStream('gzip');
+            const w = cs.writable.getWriter();
+            w.write(new TextEncoder().encode(txt)); w.close();
+            const buf = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+            let bin = '';
+            for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+            return btoa(bin);
+          };
+          const sumGz = await gzipB64(sumCsv);
+          const conGz = await gzipB64(conCsv);
+          const payload = {
+            cccCodes: merged.cccCodes,
+            reportDate: merged.reportDate,
+            ...(sumGz ? { summaryGzipBase64: sumGz } : { summaryCsv: sumCsv }),
+            ...(conGz ? { consumersGzipBase64: conGz } : { consumersCsv: conCsv })
+          };
+          const res = await fetch('/api/unbilled-detail/upsert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('Publish failed (HTTP ' + res.status + ')'));
+          const msg = `Published ${targets.length} file(s) (${merged.cccCodes.length} CCC): ${fmtInt(merged.totalUnbilled)} unbilled → ${fmtInt(merged.summaryRows.length)} summary rows, ${fmtInt(merged.consumerRows.length)} consumer rows kept (Ind / <1000) · As on ${merged.reportDate}`;
+          targets.forEach((t) => {
+            markSeen(t.file, 'unbilled_detail');
+            t.seen = { at: Date.now() };
+            t.publishOk = true;
+            t.publishMsg = msg;
+          });
+          if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+            window.mzoDataHub.refresh('CACHE_UNBILLED_DETAIL_SUMMARY').catch(() => {});
+          }
+          render();
+        } catch (e) {
+          targets.forEach((t) => { t.publishOk = false; t.publishMsg = e.message || String(e); });
+          render();
+        }
+      }
+
       async function publishEofficeItems(it, btn) {
         if (!window.MzoEofficeUpload) {
           showError('eOffice parser not loaded. Reload the page and try again.');
@@ -1023,6 +1095,7 @@
         if (src.key === 'unbilled') return publishUnbilledItem(it, btn);
         if (src.key === 'unbilled_detail') return publishUnbilledDetailItem(it, btn);
         if (src.key === 'pending_mc') return publishPendingMcItem(it, btn);
+        if (it.unbilledDetailParsed) return publishUnbilledDetailBatch(it, btn);
         if (src.key === 'capex') return publishCapexItem(it, btn);
         if (src.key === 'eoffice') return publishEofficeItems(it, btn);
         const dateInput = $('date' + it.id);
