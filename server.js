@@ -6117,6 +6117,82 @@ app.get('/api/pending-mc/meta', async (req, res) => {
     });
 });
 
+// Disconnection Disputes / Govt / School persistent register
+app.get('/api/disconnection/disputes', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const isAdmin = isPortalAdmin_(user);
+    const zoneId = userZoneId_(user) || 'malda';
+    if (!stockAllotmentVmConfigured_()) {
+        return res.json({ status: 'success', records: {}, isAdmin, vmReady: false });
+    }
+    try {
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/discon-disputes-vm/list?zone=' + encodeURIComponent(zoneId),
+            { headers: { 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET }, signal: AbortSignal.timeout(5000) }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        if (!vmRes.ok || data.status !== 'success') {
+            return res.json({ status: 'success', records: {}, isAdmin, vmReady: false });
+        }
+        return res.json({ status: 'success', records: data.records || {}, updatedAt: data.updatedAt || null, isAdmin, vmReady: true });
+    } catch (_) {
+        return res.json({ status: 'success', records: {}, isAdmin, vmReady: false });
+    }
+});
+
+app.post('/api/disconnection/disputes', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const zoneId = userZoneId_(user) || 'malda';
+    if (!stockAllotmentVmConfigured_()) {
+        return res.status(503).json({ status: 'error', message: 'Oracle VM is not configured.' });
+    }
+    const actor = String(user.name || user.Name || user.username || user.Username || 'user').trim();
+    try {
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/discon-disputes-vm/upsert?zone=' + encodeURIComponent(zoneId),
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+                body: JSON.stringify({ ...(req.body || {}), actor }),
+                signal: AbortSignal.timeout(8000)
+            }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.status).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message || 'VM update failed.' });
+    }
+});
+
+app.post('/api/disconnection/disputes/resolve', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const isAdmin = isPortalAdmin_(user);
+    if (!isAdmin) return res.status(403).json({ status: 'error', message: 'Only Admin can resolve or reopen cases.' });
+    const zoneId = userZoneId_(user) || 'malda';
+    const actor = String(user.name || user.Name || user.username || user.Username || 'admin').trim();
+    try {
+        const vmRes = await fetch(
+            STOCK_ALLOTMENT_VM_URL + '/api/discon-disputes-vm/resolve?zone=' + encodeURIComponent(zoneId),
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-MZO-VM-SECRET': STOCK_ALLOTMENT_VM_SECRET },
+                body: JSON.stringify({ ...(req.body || {}), isAdmin: true, actor }),
+                signal: AbortSignal.timeout(8000)
+            }
+        );
+        const data = await vmRes.json().catch(() => ({}));
+        return res.status(vmRes.status).json(data);
+    } catch (err) {
+        return res.status(502).json({ status: 'error', message: err.message || 'VM resolve failed.' });
+    }
+});
+
 function isIcdsAdmin_(user) {
     if (!user) return false;
     if (isPortalAdmin_(user)) return true;

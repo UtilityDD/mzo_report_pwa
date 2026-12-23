@@ -3219,17 +3219,88 @@
             `).join('')}</div>`;
         }
 
+        window.disconDisputesMap = window.disconDisputesMap || {};
+        window.getOpenDispute = function (conId) {
+            const k = String(conId || '').trim();
+            const r = k && window.disconDisputesMap ? window.disconDisputesMap[k] : null;
+            return (r && r.status !== 'resolved') ? r : null;
+        };
+        function loadDisconDisputes() {
+            fetch('/api/disconnection/disputes', { credentials: 'same-origin', cache: 'no-store' })
+                .then((r) => r.ok ? r.json() : null)
+                .then((d) => {
+                    if (!d || d.status !== 'success') return;
+                    window.disconDisputesMap = d.records || {};
+                    if (typeof renderOfficialReport === 'function') renderOfficialReport();
+                    if (typeof renderVmDriveStrip === 'function') renderVmDriveStrip();
+                }).catch(() => {});
+        }
+        loadDisconDisputes();
+
         function followupComposerHtml(c, draft) {
             if (!followupCanSave(c.id)) {
                 return '<div class="followup-empty mb-0">This row has no consumer number, so a follow-up cannot be saved.</div>';
             }
+            const curD = window.getOpenDispute(c.id);
+            const curCat = curD ? curD.category : '';
+            const needsNote = curCat === 'dispute' || curCat === 'govt';
             return `
+                <div class="mb-2">
+                    <label class="form-label small text-secondary mb-1" for="followupCategory">Category (Could Not Be Disconnected)</label>
+                    <select id="followupCategory" class="form-select form-select-sm" onchange="window.toggleFollowupDisputeFields(this)">
+                        <option value="" ${!curCat ? 'selected' : ''}>Normal Follow-up</option>
+                        <option value="dispute" ${curCat === 'dispute' ? 'selected' : ''}>Bill Dispute (e-Office Note required)</option>
+                        <option value="govt" ${curCat === 'govt' ? 'selected' : ''}>Govt (e-Office Note required)</option>
+                        <option value="school" ${curCat === 'school' ? 'selected' : ''}>School (No e-Office Note required)</option>
+                    </select>
+                </div>
+                <div id="followupDisputeFields" class="p-2 mb-2 rounded border" style="background:rgba(148,163,184,0.08);display:${needsNote ? 'block' : 'none'};">
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-0" for="followupNoteNo">e-Office Note No. *</label>
+                            <input type="text" id="followupNoteNo" class="form-control form-control-sm" value="${escapeHtml((curD && curD.eofficeNoteNo) || '')}" placeholder="Enter Note No." oninput="window.validateFollowupSubmit(this)" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small mb-0" for="followupNoteDate">Date Issued *</label>
+                            <input type="date" id="followupNoteDate" class="form-control form-control-sm" value="${escapeHtml((curD && curD.eofficeNoteDate) || '')}" oninput="window.validateFollowupSubmit(this)" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small mb-0" for="followupNoteWith">Currently With (Name of Person / Officer) *</label>
+                            <input type="text" id="followupNoteWith" class="form-control form-control-sm" value="${escapeHtml((curD && curD.eofficeWith) || '')}" placeholder="Officer / Person name" oninput="window.validateFollowupSubmit(this)" />
+                        </div>
+                    </div>
+                </div>
                 <label class="form-label small text-secondary mb-1" for="followupNote">Add a report</label>
                 <textarea id="followupNote" class="form-control form-control-sm" rows="2" maxlength="${FOLLOWUP_NOTE_MAX}" placeholder="What happened on this visit or call">${escapeHtml(draft || '')}</textarea>
                 <div id="followupError" class="text-danger small mt-1" hidden></div>
                 <button type="button" id="followupSaveBtn" class="btn btn-primary btn-sm mt-2">Save follow-up</button>
             `;
         }
+
+        window.toggleFollowupDisputeFields = function (sel) {
+            const root = sel.closest('#followupModalBody') || sel.closest('#consumerModalBody') || document;
+            const box = root.querySelector('#followupDisputeFields');
+            const cat = sel.value;
+            const needsNote = cat === 'dispute' || cat === 'govt';
+            if (box) box.style.display = needsNote ? 'block' : 'none';
+            window.validateFollowupSubmit(sel);
+        };
+
+        window.validateFollowupSubmit = function (el) {
+            const root = (el && el.closest && (el.closest('#followupModalBody') || el.closest('#consumerModalBody'))) || document;
+            const sel = root.querySelector('#followupCategory');
+            const btn = root.querySelector('#followupSaveBtn');
+            if (!sel || !btn) return;
+            const cat = sel.value;
+            if (cat === 'dispute' || cat === 'govt') {
+                const nNo = (root.querySelector('#followupNoteNo')?.value || '').trim();
+                const nDt = (root.querySelector('#followupNoteDate')?.value || '').trim();
+                const nWh = (root.querySelector('#followupNoteWith')?.value || '').trim();
+                btn.disabled = !(nNo && nDt && nWh);
+            } else {
+                btn.disabled = false;
+            }
+        };
 
         function statusBadgeClass(status) {
             if (status === 'Fully Paid') return 'badge-fully-paid';
@@ -3715,11 +3786,62 @@
             renderConsumerModal(modalConsumer, { draft: draft, missing: !fresh });
         }
 
-        function saveOpenFollowup(saveBtn) {
+        async function saveOpenFollowup(saveBtn) {
             if (!modalConsumer) return;
             const root = saveBtn && saveBtn.closest ? (saveBtn.closest('#followupModalBody') || saveBtn.closest('#consumerModalBody') || document) : document;
+            const catEl = root.querySelector('#followupCategory');
+            const cat = catEl ? catEl.value : '';
             const noteEl = root.querySelector('#followupNote');
             const text = noteEl ? noteEl.value : '';
+
+            if (cat === 'dispute' || cat === 'govt' || cat === 'school') {
+                const nNo = (root.querySelector('#followupNoteNo')?.value || '').trim();
+                const nDt = (root.querySelector('#followupNoteDate')?.value || '').trim();
+                const nWh = (root.querySelector('#followupNoteWith')?.value || '').trim();
+                if ((cat === 'dispute' || cat === 'govt') && (!nNo || !nDt || !nWh)) {
+                    paintOpenFollowup({ draft: text, error: 'e-Office Note Number, Date Issued, and Currently With (Person/Officer) are required.' });
+                    return;
+                }
+                if (saveBtn) saveBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/disconnection/disputes', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({
+                            conId: modalConsumer.id,
+                            name: modalConsumer.name || '',
+                            cccCode: modalConsumer.cccCode || '',
+                            cccName: modalConsumer.cccName || '',
+                            division: modalConsumer.divisionName || '',
+                            region: modalConsumer.regionName || '',
+                            classDesc: modalConsumer.classDesc || '',
+                            osd: Number(modalConsumer.outstandingOSD) || 0,
+                            category: cat,
+                            eofficeNoteNo: cat === 'school' ? '' : nNo,
+                            eofficeNoteDate: cat === 'school' ? '' : nDt,
+                            eofficeWith: cat === 'school' ? '' : nWh,
+                            note: String(text || '').trim() || ('Marked as ' + cat.toUpperCase())
+                        })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.status !== 'success') throw new Error(data.message || 'Could not save dispute/govt status.');
+                    window.disconDisputesMap[modalConsumer.id] = data.record;
+                    if (String(text).trim()) {
+                        try { addFollowup(modalConsumer.id, `[${cat.toUpperCase()}${nNo ? ' · Note ' + nNo : ''}] ${text}`); } catch (_) {}
+                    }
+                    paintOpenFollowup({ draft: '' });
+                    if (typeof renderOfficialReport === 'function') renderOfficialReport();
+                    if (typeof renderVmDriveStrip === 'function') renderVmDriveStrip();
+                    return;
+                } catch (err) {
+                    paintOpenFollowup({ draft: text, error: err.message || 'Save failed.' });
+                    return;
+                } finally {
+                    if (saveBtn) saveBtn.disabled = false;
+                }
+            }
+
             if (!String(text).trim()) {
                 paintOpenFollowup({ draft: text, focusNote: true, error: 'Write a short report first.' });
                 return;
@@ -4352,15 +4474,13 @@
                 if (reconnects.length > 0) {
                     leftParts.push(`<button type="button" class="btn btn-warning btn-sm fw-bold py-1 px-2" id="btnShowReconnects"><i class="bi bi-lightning-charge-fill me-1"></i>Reconnection Needed (${reconnects.length})</button>`);
                 }
+                const openDisputeCount = Object.values(window.disconDisputesMap || {}).filter((r) => r && r.status !== 'resolved').length;
+                leftParts.push(`<a href="/disconnection_disputes.html" class="btn btn-outline-danger btn-sm fw-semibold py-1 px-2" title="View & follow up all Dispute, Govt & School cases"><i class="bi bi-shield-exclamation me-1"></i>Could Not Be Disconnected (${openDisputeCount})</a>`);
                 if (vmMetaData && vmMetaData.hasBase && vmMetaData.meta) {
                     const m = vmMetaData.meta;
                     if (m.baseDates && typeof renderOsdBaseDates === 'function') {
                         renderOsdBaseDates(m.baseDates);
                     }
-                    const bits = [];
-                    if (m.lastPaymentAt) bits.push('Pay: ' + new Date(m.lastPaymentAt).toLocaleDateString('en-GB'));
-                    if (m.lastDisconAt) bits.push('Discon: ' + new Date(m.lastDisconAt).toLocaleDateString('en-GB'));
-                    if (bits.length) leftParts.push(`<span class="text-secondary">${bits.join(' · ')}</span>`);
                 }
 
                 const rightParts = [];
@@ -4860,6 +4980,8 @@
                 return {
                     targetNos: 0,
                     targetOsd: 0,
+                    cndNos: 0,
+                    cndOsd: 0,
                     disconNos: 0,
                     disconOsd: 0,
                     paidNos: 0,
@@ -4878,6 +5000,7 @@
                 const osd = Number(c.outstandingOSD) || 0;
                 const rec = Number(c.recoveredAmount) || 0;
                 const k = classifyForReport(c);
+                const disp = window.getOpenDispute ? window.getOpenDispute(c.id) : null;
                 bucket.targetNos += 1;
                 bucket.targetOsd += osd;
                 if (k.bucket === 'paid') {
@@ -4887,6 +5010,9 @@
                 } else if (k.bucket === 'discon') {
                     bucket.disconNos += 1;
                     bucket.disconOsd += osd;
+                } else if (disp) {
+                    bucket.cndNos += 1;
+                    bucket.cndOsd += osd;
                 } else {
                     bucket.yetNos += 1;
                     bucket.yetOsd += osd;
@@ -4900,7 +5026,7 @@
             }
 
             function mergeBucket(into, src) {
-                ['targetNos', 'targetOsd', 'disconNos', 'disconOsd', 'paidNos', 'paidRec', 'paidBalance',
+                ['targetNos', 'targetOsd', 'cndNos', 'cndOsd', 'disconNos', 'disconOsd', 'paidNos', 'paidRec', 'paidBalance',
                     'yetNos', 'yetOsd', 'partNos', 'partRec', 'partDisconNos'].forEach((k) => { into[k] += src[k]; });
                 for (let i = 0; i < src.consumers.length; i++) into.consumers.push(src.consumers[i]);
             }
@@ -5377,8 +5503,8 @@
                         nameCells +
                         cntCell(m.targetNos, 'target', 'off-grp-start') +
                         `<td class="off-num">${fmtLac(m.targetLac)}</td>` +
-                        `<td class="off-blank off-grp-start"></td>` +
-                        `<td class="off-blank"></td>` +
+                        `<td class="off-num off-grp-start">${(row.bucket.cndNos || 0) > 0 ? (row.bucket.cndNos).toLocaleString('en-IN') : ''}</td>` +
+                        `<td class="off-num">${(row.bucket.cndOsd || 0) > 0 ? fmtLac((row.bucket.cndOsd || 0) / 1e5) : ''}</td>` +
                         cntCell(m.disconNos, 'discon', 'off-grp-start') +
                         `<td class="off-num">${fmtLac(m.disconLac)}</td>` +
                         cntCell(m.paidNos, 'paid', 'off-grp-start') +
