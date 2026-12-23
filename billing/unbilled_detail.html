@@ -202,9 +202,9 @@
 
         <section class="ud-kpis">
             <div class="ud-kpi"><div class="ud-kpi-lbl">Total Unbilled</div><div class="ud-kpi-val txt-bad" id="kUnbilled">—</div><div class="ud-kpi-sub" id="kCccSub">—</div></div>
-            <div class="ud-kpi"><div class="ud-kpi-lbl">Open Orders (0)</div><div class="ud-kpi-val txt-warn" id="kOpen">—</div><div class="ud-kpi-sub">Reading not done</div></div>
-            <div class="ud-kpi"><div class="ud-kpi-lbl">Billable Orders (1)</div><div class="ud-kpi-val" id="kBillable">—</div><div class="ud-kpi-sub">Read, bill pending</div></div>
-            <div class="ud-kpi"><div class="ud-kpi-lbl">Outsorting</div><div class="ud-kpi-val" id="kOutsort">—</div><div class="ud-kpi-sub">Held in outsorting</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Domestic</div><div class="ud-kpi-val" id="kDom">—</div><div class="ud-kpi-sub">Class breakup</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Commercial</div><div class="ud-kpi-val" id="kCom">—</div><div class="ud-kpi-sub">Class breakup</div></div>
+            <div class="ud-kpi"><div class="ud-kpi-lbl">Industrial</div><div class="ud-kpi-val txt-warn" id="kInd">—</div><div class="ud-kpi-sub">Priority class</div></div>
             <div class="ud-kpi"><div class="ud-kpi-lbl">SBM Uploaded</div><div class="ud-kpi-val txt-ok" id="kSbm">—</div><div class="ud-kpi-sub">SBM upload flagged</div></div>
         </section>
 
@@ -314,12 +314,41 @@
                 return rows;
             }
 
-            function resolveHierarchy(cccCode) {
-                if (window.MzoScope && typeof window.MzoScope.lookupOffice === 'function') {
-                    const hit = window.MzoScope.lookupOffice(cccCode);
-                    if (hit) return { region: hit.region || 'Other Region', division: hit.division || 'Other Division', ccc: hit.ccc || cccCode };
+            function resolveHierarchy(code) {
+                const scope = window.MzoScope;
+                let region = '', division = '', ccc = '';
+                if (scope && typeof scope.parentOfCcc === 'function') {
+                    const p = scope.parentOfCcc(code);
+                    if (p) { region = p.region || ''; division = p.division || ''; ccc = p.ccc || ''; }
                 }
-                return { region: 'Other Region', division: 'Other Division', ccc: cccCode };
+                if ((!region || !division) && scope && scope.HIERARCHY) {
+                    const p3 = String(code || '').slice(0, 3), p4 = String(code || '').slice(0, 4);
+                    for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
+                        if (!region && rObj && String(rObj.prefix || '') === p3) region = rName;
+                        const divs = (rObj && rObj.divisions) || {};
+                        for (const [dName, dObj] of Object.entries(divs)) {
+                            if (!division && dObj && String(dObj.prefix || '') === p4) {
+                                division = dName;
+                                if (!region) region = rName;
+                            }
+                        }
+                    }
+                }
+                if (!ccc && scope && typeof scope.cccNameOf === 'function') ccc = scope.cccNameOf(code) || '';
+                return {
+                    region: region || 'Other Region',
+                    division: division || 'Other Division',
+                    ccc: ccc || code
+                };
+            }
+
+            function classBucket(cls) {
+                const s = String(cls || '').toUpperCase();
+                if (/DOM/.test(s)) return 'dom';
+                if (/COM/.test(s)) return 'com';
+                if (/IND/.test(s)) return 'ind';
+                if (/AGR|IRR|STW/.test(s)) return 'agr';
+                return 'oth';
             }
 
             function getTrendSeries(level, key) {
@@ -413,14 +442,22 @@
                 document.getElementById('udConNote').hidden = activeTab !== 'consumers';
                 const rows = getFilteredSummary();
 
-                let unb = 0, op = 0, bl = 0, os = 0, sb = 0;
+                let unb = 0, dom = 0, com = 0, ind = 0, agr = 0, oth = 0, sb = 0;
                 const cccSet = new Set();
-                rows.forEach((r) => { unb += r.unbilled; op += r.mrOpen; bl += r.mrBillable; os += r.outsort; sb += r.sbm; cccSet.add(r.cccCode); });
+                rows.forEach((r) => {
+                    unb += r.unbilled; sb += r.sbm; cccSet.add(r.cccCode);
+                    const b = classBucket(r.cls);
+                    if (b === 'dom') dom += r.unbilled;
+                    else if (b === 'com') com += r.unbilled;
+                    else if (b === 'ind') ind += r.unbilled;
+                    else if (b === 'agr') agr += r.unbilled;
+                    else oth += r.unbilled;
+                });
                 document.getElementById('kUnbilled').textContent = fmtInt(unb);
                 document.getElementById('kCccSub').textContent = fmtInt(cccSet.size) + ' CCC(s)';
-                document.getElementById('kOpen').textContent = fmtInt(op);
-                document.getElementById('kBillable').textContent = fmtInt(bl);
-                document.getElementById('kOutsort').textContent = fmtInt(os);
+                document.getElementById('kDom').textContent = fmtInt(dom);
+                document.getElementById('kCom').textContent = fmtInt(com);
+                document.getElementById('kInd').textContent = fmtInt(ind);
                 document.getElementById('kSbm').textContent = fmtInt(sb);
 
                 if (!summaryRows.length) {
@@ -442,9 +479,10 @@
                     const key = activeTab === 'region' ? r.region : (activeTab === 'division' ? r.division : (activeTab === 'ccc' ? r.cccCode : (activeTab === 'mru' ? r.mru : r.cls)));
                     const label = activeTab === 'ccc' ? r.cccName : key;
                     const tKey = activeTab === 'region' ? r.cccCode.slice(0, 3) : (activeTab === 'division' ? r.cccCode.slice(0, 4) : (activeTab === 'ccc' ? r.cccCode : ''));
-                    if (!map.has(key)) map.set(key, { key, label, sub: activeTab === 'mru' ? r.cccName : (activeTab === 'ccc' ? r.division : ''), tKey, date: r.reportDate, unbilled: 0, mrOpen: 0, mrBillable: 0, outsort: 0, sbm: 0 });
+                    if (!map.has(key)) map.set(key, { key, label, sub: activeTab === 'mru' ? r.cccName : (activeTab === 'ccc' ? r.division : ''), tKey, date: r.reportDate, dom: 0, com: 0, ind: 0, agr: 0, oth: 0, unbilled: 0, sbm: 0 });
                     const g = map.get(key);
-                    g.unbilled += r.unbilled; g.mrOpen += r.mrOpen; g.mrBillable += r.mrBillable; g.outsort += r.outsort; g.sbm += r.sbm;
+                    g.unbilled += r.unbilled; g.sbm += r.sbm;
+                    g[classBucket(r.cls)] += r.unbilled;
                 });
                 const list = [...map.values()];
                 const mul = sortState.dir === 'asc' ? 1 : -1;
@@ -452,7 +490,10 @@
 
                 const th = (c, l, num) => `<th class="${num ? 'num ' : ''}ud-sort${sortState.col === c ? ' is-active' : ''}" data-s="${c}">${l}<span class="ud-sort-ico">${sortState.col === c ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
                 const title = activeTab === 'region' ? 'Region' : (activeTab === 'division' ? 'Division' : (activeTab === 'ccc' ? 'CCC / Office' : (activeTab === 'mru' ? 'MRU' : 'Class (Tariff Type)')));
-                theadEl.innerHTML = `<tr>${th('label', title, false)}${th('unbilled', 'Unbilled', true)}${th('mrOpen', 'Open Ord', true)}${th('mrBillable', 'Billable Ord', true)}${th('outsort', 'Outsort', true)}${th('sbm', 'SBM Upload', true)}</tr>`;
+                const isClassTab = activeTab === 'class';
+                theadEl.innerHTML = isClassTab
+                    ? `<tr>${th('label', title, false)}${th('unbilled', 'Total Unbilled', true)}${th('sbm', 'SBM Upload', true)}</tr>`
+                    : `<tr>${th('label', title, false)}${th('dom', 'Domestic', true)}${th('com', 'Commercial', true)}${th('ind', 'Industrial', true)}${th('agr', 'Agri', true)}${th('oth', 'Others', true)}${th('unbilled', 'Total Unbilled', true)}${th('sbm', 'SBM Upload', true)}</tr>`;
                 theadEl.querySelectorAll('th[data-s]').forEach((el) => {
                     el.onclick = () => {
                         const c = el.getAttribute('data-s');
@@ -464,16 +505,27 @@
 
                 tbodyEl.innerHTML = list.map((g) => {
                     const chip = g.tKey ? sparkHtml(activeTab, g.tKey, g.label) : '';
+                    if (isClassTab) {
+                        return `<tr class="clickable" data-k="${esc(g.label)}">
+                            <td><strong>${esc(g.label)}</strong></td>
+                            <td class="num txt-bad"><strong>${fmtInt(g.unbilled)}</strong></td>
+                            <td class="num txt-ok">${fmtInt(g.sbm)}</td>
+                        </tr>`;
+                    }
                     return `<tr class="clickable" data-k="${esc(g.label)}">
                         <td><strong>${esc(g.label)}</strong>${chip}${g.sub ? `<div class="ud-sub">${esc(g.sub)}</div>` : ''}</td>
+                        <td class="num">${fmtInt(g.dom)}</td>
+                        <td class="num">${fmtInt(g.com)}</td>
+                        <td class="num txt-warn">${fmtInt(g.ind)}</td>
+                        <td class="num">${fmtInt(g.agr)}</td>
+                        <td class="num">${fmtInt(g.oth)}</td>
                         <td class="num txt-bad"><strong>${fmtInt(g.unbilled)}</strong></td>
-                        <td class="num txt-warn">${fmtInt(g.mrOpen)}</td>
-                        <td class="num">${fmtInt(g.mrBillable)}</td>
-                        <td class="num">${fmtInt(g.outsort)}</td>
                         <td class="num txt-ok">${fmtInt(g.sbm)}</td>
                     </tr>`;
                 }).join('');
-                tfootEl.innerHTML = `<tr><td>Total (${list.length})</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-warn">${fmtInt(op)}</td><td class="num">${fmtInt(bl)}</td><td class="num">${fmtInt(os)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`;
+                tfootEl.innerHTML = isClassTab
+                    ? `<tr><td>Total (${list.length})</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`
+                    : `<tr><td>Total (${list.length})</td><td class="num">${fmtInt(dom)}</td><td class="num">${fmtInt(com)}</td><td class="num txt-warn">${fmtInt(ind)}</td><td class="num">${fmtInt(agr)}</td><td class="num">${fmtInt(oth)}</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`;
 
                 tbodyEl.querySelectorAll('button[data-tlvl]').forEach((b) => {
                     b.onclick = (e) => { e.stopPropagation(); openTrend(b.dataset.tlvl, b.dataset.tkey, b.dataset.tlbl); };
@@ -490,10 +542,9 @@
                 });
 
                 document.getElementById('udTableMeta').textContent = `${fmtInt(list.length)} rows`;
-                lastExport = {
-                    headers: [title, 'Unbilled', 'Open Order', 'Billable Order', 'Outsort', 'SBM Upload'],
-                    rows: list.map((g) => [g.label, g.unbilled, g.mrOpen, g.mrBillable, g.outsort, g.sbm])
-                };
+                lastExport = isClassTab
+                    ? { headers: [title, 'Total Unbilled', 'SBM Upload'], rows: list.map((g) => [g.label, g.unbilled, g.sbm]) }
+                    : { headers: [title, 'Domestic', 'Commercial', 'Industrial', 'Agri', 'Others', 'Total Unbilled', 'SBM Upload'], rows: list.map((g) => [g.label, g.dom, g.com, g.ind, g.agr, g.oth, g.unbilled, g.sbm]) };
             }
 
             async function renderConsumersTab() {
