@@ -20,6 +20,76 @@
   var RELOAD_KEY = 'mzo_app_reload_once';
   var LATER_KEY = 'mzo_app_update_later';
   var CONTROLLER_RELOAD_KEY = 'mzo_app_reload_on_controller';
+  var latestState = { current: '', next: '', data: null, hasUpdate: false };
+
+  function ensureUpdateStyles() {
+    if (document.getElementById('mzo-app-update-style')) return;
+    var st = document.createElement('style');
+    st.id = 'mzo-app-update-style';
+    st.textContent =
+      '@keyframes mzoUpdPulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.6)}70%{box-shadow:0 0 0 7px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}' +
+      '@keyframes mzoUpdSpin{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}' +
+      '.mzo-ver-line{display:inline-flex;align-items:center;gap:6px;margin-top:2px;font-size:11px;line-height:1.2;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mzo-text-2,#94a3b8);min-height:16px}' +
+      '.mzo-ver-tag{opacity:.82;letter-spacing:.01em}' +
+      '.mzo-upd-icon-btn{display:inline-flex;align-items:center;gap:4px;border:0;border-radius:999px;padding:2px 8px 2px 6px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;font-family:system-ui,-apple-system,sans-serif;font-size:10.5px;font-weight:700;letter-spacing:.01em;cursor:pointer;line-height:1.3;animation:mzoUpdPulse 1.8s infinite;transition:transform .15s ease,filter .15s ease}' +
+      '.mzo-upd-icon-btn:hover{transform:translateY(-1px);filter:brightness(1.08)}' +
+      '.mzo-upd-icon-btn svg{width:12px;height:12px;flex-shrink:0}' +
+      '.mzo-upd-icon-btn.is-reloading svg{animation:mzoUpdSpin .8s linear infinite}' +
+      '#mzo-app-update-float{position:fixed;right:14px;bottom:14px;z-index:1000;display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:0;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 22px rgba(5,150,105,.38);animation:mzoUpdPulse 1.8s infinite}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function makeUpdateButton(data, onReload, isFloat) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = isFloat ? '' : 'mzo-upd-icon-btn';
+    if (isFloat) btn.id = 'mzo-app-update-float';
+    var nextVer = data && data.version ? 'v' + String(data.version) : 'new version';
+    var msg = (data && data.message) ? String(data.message) : 'Click to reload and get the latest update.';
+    btn.title = 'Update available (' + nextVer + '): ' + msg;
+    btn.setAttribute('aria-label', 'Update available ' + nextVer + ', click to reload');
+    btn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>' +
+      '<span>' + (isFloat ? ('Update ' + nextVer) : 'Update') + '</span>';
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      btn.classList.add('is-reloading');
+      btn.disabled = true;
+      onReload();
+    });
+    return btn;
+  }
+
+  function renderVersionSlots() {
+    ensureUpdateStyles();
+    var slots = document.querySelectorAll('[data-mzo-version-slot]');
+    var verLabel = latestState.current || latestState.next || '';
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      slot.innerHTML = '';
+      if (verLabel) {
+        var tag = document.createElement('span');
+        tag.className = 'mzo-ver-tag';
+        tag.textContent = 'v' + verLabel;
+        slot.appendChild(tag);
+      }
+      if (latestState.hasUpdate && latestState.data) {
+        slot.appendChild(makeUpdateButton(latestState.data, function () { applyUpdate(latestState.data); }, false));
+      }
+    }
+    var existingFloat = document.getElementById('mzo-app-update-float');
+    if (latestState.hasUpdate && latestState.data && !slots.length) {
+      if (!existingFloat) {
+        (document.body || document.documentElement).appendChild(
+          makeUpdateButton(latestState.data, function () { applyUpdate(latestState.data); }, true)
+        );
+      }
+    } else if (existingFloat && existingFloat.parentNode) {
+      existingFloat.parentNode.removeChild(existingFloat);
+    }
+  }
+  root.mzoAppUpdateRefreshSlots = renderVersionSlots;
 
   function fetchVersion() {
     return fetch('/version.json?t=' + Date.now(), {
@@ -119,13 +189,20 @@
       } catch (e) {}
       if (!seen && !returning) {
         try { localStorage.setItem(STORAGE_KEY, next); } catch (e) {}
+        latestState = { current: next, next: next, data: data, hasUpdate: false };
+        renderVersionSlots();
         return;
       }
-      if (seen === next) return;
-      var later = '';
-      try { later = sessionStorage.getItem(LATER_KEY) || ''; } catch (e) {}
-      if (!data.force_update && later === next) return;
-      showPrompt(data, function () { applyUpdate(data); });
+      if (seen === next) {
+        latestState = { current: next, next: next, data: data, hasUpdate: false };
+        renderVersionSlots();
+        return;
+      }
+      latestState = { current: seen || next, next: next, data: data, hasUpdate: true };
+      renderVersionSlots();
+      if (data.force_update) {
+        showPrompt(data, function () { applyUpdate(data); });
+      }
     });
   }
 
