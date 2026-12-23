@@ -310,6 +310,45 @@
             const nextBtn = document.getElementById('eoNextBtn');
             const tableMeta = document.getElementById('eoTableMeta');
 
+            function parseCsv(text) {
+                const s = String(text || '');
+                if (!s.trim()) return [];
+                const rows = [];
+                let row = [], field = '', inQ = false;
+                for (let i = 0; i < s.length; i++) {
+                    const ch = s[i];
+                    if (inQ) {
+                        if (ch === '"') {
+                            if (s[i + 1] === '"') { field += '"'; i++; }
+                            else inQ = false;
+                        } else field += ch;
+                    } else {
+                        if (ch === '"') inQ = true;
+                        else if (ch === ',') { row.push(field); field = ''; }
+                        else if (ch === '\n' || ch === '\r') {
+                            if (ch === '\r' && s[i + 1] === '\n') i++;
+                            row.push(field); field = '';
+                            if (row.length > 1 || row[0] !== '') rows.push(row);
+                            row = [];
+                        } else field += ch;
+                    }
+                }
+                if (field !== '' || row.length) {
+                    row.push(field);
+                    if (row.length > 1 || row[0] !== '') rows.push(row);
+                }
+                if (rows.length < 2) return [];
+                const headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, ''));
+                const out = [];
+                for (let r = 1; r < rows.length; r++) {
+                    const obj = {};
+                    const cols = rows[r];
+                    for (let c = 0; c < headers.length; c++) obj[headers[c]] = cols[c] != null ? cols[c] : '';
+                    out.push(obj);
+                }
+                return out;
+            }
+
             function parseDateMs(raw) {
                 if (!raw) return 0;
                 if (window.MzoEofficeUpload && typeof window.MzoEofficeUpload.parseEofficeDate === 'function') {
@@ -645,8 +684,9 @@
                         await window.mzoDataHub.waitForDataset('CACHE_EOFFICE');
                     }
                     const raw = (window.mzoDataHub && typeof window.mzoDataHub.get === 'function')
-                        ? (await window.mzoDataHub.get('CACHE_EOFFICE') || []) : [];
-                    allRows = normalizeRows(Array.isArray(raw) ? raw : []);
+                        ? (await window.mzoDataHub.get('CACHE_EOFFICE') || '') : '';
+                    const parsedRows = Array.isArray(raw) ? raw : parseCsv(raw);
+                    allRows = normalizeRows(parsedRows);
                     document.getElementById('eoDatePill').textContent = 'As on: ' + (latestAsOn || '—');
                     const cp = document.getElementById('eoCountPill');
                     cp.textContent = fmtInt(allRows.length) + ' files';
