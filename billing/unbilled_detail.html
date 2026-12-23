@@ -234,7 +234,12 @@
             </div>
             <div class="ud-pager" id="udPager" hidden>
                 <span id="udPagerInfo"></span>
-                <div style="display:flex;gap:6px;">
+                <div style="display:flex;gap:6px;align-items:center;">
+                    <select id="udPageSize" class="ud-select" style="min-height:30px;padding:2px 6px;font-size:0.76rem;" aria-label="Rows per page">
+                        <option value="25">25 / page</option>
+                        <option value="50" selected>50 / page</option>
+                        <option value="100">100 / page</option>
+                    </select>
                     <button type="button" id="udPrevBtn">Prev</button>
                     <button type="button" id="udNextBtn">Next</button>
                 </div>
@@ -264,8 +269,9 @@
             let trendDays = [];
             let activeTab = 'ccc';
             let sortState = { col: 'unbilled', dir: 'desc' };
+            let conSort = { col: 'CA_NO', dir: 'asc' };
             let page = 1;
-            const PAGE_SIZE = 50;
+            let pageSize = 50;
             let lastExport = { headers: [], rows: [] };
             let chartJsPromise = null;
             let trendChart = null;
@@ -567,8 +573,8 @@
                         const parsed = parseCsv(raw);
                         const scoped = (window.MzoScope && window.MzoScope.filterRows) ? window.MzoScope.filterRows(parsed) : parsed;
                         consumerRows = scoped.map((r) => {
-                            const h = resolveHierarchy(r.CCC_CODE);
-                            return { ...r, region: h.region, division: h.division, cccName: h.ccc };
+                            const h = resolveHierarchy(r.CCC_CODE, r.PORTION);
+                            return { ...r, CCC_CODE: h.cccCode, region: h.region, division: h.division, cccName: h.ccc };
                         });
                         consumersLoaded = true;
                     } catch (_) {}
@@ -584,13 +590,25 @@
                     if (q && !(String(r.CA_NO).includes(q) || String(r.NAME).toLowerCase().includes(q) || String(r.MRU).toLowerCase().includes(q) || String(r.METER_NO).toLowerCase().includes(q))) return false;
                     return true;
                 });
-                const total = filtered.length;
-                const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-                if (page > totalPages) page = totalPages;
-                const start = (page - 1) * PAGE_SIZE;
-                const slice = filtered.slice(start, start + PAGE_SIZE);
+                const mul = conSort.dir === 'asc' ? 1 : -1;
+                filtered.sort((a, b) => String(a[conSort.col] || '').localeCompare(String(b[conSort.col] || ''), undefined, { numeric: true }) * mul);
 
-                theadEl.innerHTML = '<tr><th>CA No.</th><th>Consumer Name</th><th>CCC / MRU</th><th>Class</th><th>Meter No.</th><th>Planned MR</th><th>MR Status / Note</th></tr>';
+                const total = filtered.length;
+                const totalPages = Math.max(1, Math.ceil(total / pageSize));
+                if (page > totalPages) page = totalPages;
+                const start = (page - 1) * pageSize;
+                const slice = filtered.slice(start, start + pageSize);
+
+                const cTh = (c, l) => `<th class="ud-sort${conSort.col === c ? ' is-active' : ''}" data-cs="${c}">${l}<span class="ud-sort-ico">${conSort.col === c ? (conSort.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
+                theadEl.innerHTML = `<tr>${cTh('CA_NO', 'CA No.')}${cTh('NAME', 'Consumer Name')}${cTh('cccName', 'CCC / MRU')}${cTh('CLASS', 'Class')}${cTh('METER_NO', 'Meter No.')}${cTh('PLANNED_MR_DATE', 'Planned MR')}${cTh('MR_STATUS', 'MR Status / Note')}</tr>`;
+                theadEl.querySelectorAll('th[data-cs]').forEach((el) => {
+                    el.onclick = () => {
+                        const c = el.getAttribute('data-cs');
+                        if (conSort.col === c) conSort.dir = conSort.dir === 'asc' ? 'desc' : 'asc';
+                        else conSort = { col: c, dir: 'asc' };
+                        page = 1; renderConsumersTab();
+                    };
+                });
                 tbodyEl.innerHTML = slice.map((r) => `<tr>
                     <td><strong style="font-family:monospace;">${esc(r.CA_NO)}</strong></td>
                     <td><strong>${esc(r.NAME)}</strong></td>
@@ -601,8 +619,8 @@
                     <td>${esc(r.MR_STATUS || '0')}${r.MR_NOTE ? ' · ' + esc(r.MR_NOTE) : ''}</td>
                 </tr>`).join('');
                 tfootEl.innerHTML = '';
-                pagerEl.hidden = total <= PAGE_SIZE;
-                document.getElementById('udPagerInfo').textContent = `Showing ${start + 1}–${Math.min(total, start + PAGE_SIZE)} of ${fmtInt(total)} consumers`;
+                pagerEl.hidden = total === 0;
+                document.getElementById('udPagerInfo').textContent = `Showing ${start + 1}–${Math.min(total, start + pageSize)} of ${fmtInt(total)} consumers`;
                 document.getElementById('udPrevBtn').disabled = page <= 1;
                 document.getElementById('udNextBtn').disabled = page >= totalPages;
                 document.getElementById('udTableMeta').textContent = `${fmtInt(total)} consumers`;
@@ -699,6 +717,7 @@
             };
             [regionSel, divSel, cccSel, classSel, cycleSel].forEach((el) => { el.onchange = () => { page = 1; populateFilters(); renderAll(); }; });
             searchEl.oninput = () => { page = 1; renderAll(); };
+            document.getElementById('udPageSize').onchange = (e) => { pageSize = Number(e.target.value) || 50; page = 1; renderAll(); };
             document.getElementById('udPrevBtn').onclick = () => { if (page > 1) { page--; renderAll(); } };
             document.getElementById('udNextBtn').onclick = () => { page++; renderAll(); };
             document.querySelectorAll('.ud-tab').forEach((b) => { b.onclick = () => { activeTab = b.dataset.tab; page = 1; renderAll(); }; });
