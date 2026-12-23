@@ -316,13 +316,19 @@
 
             function resolveHierarchy(code) {
                 const scope = window.MzoScope;
-                let region = '', division = '', ccc = '';
+                const cleanCode = String(code || '').trim();
+                let ccc = (scope && typeof scope.cccNameOf === 'function') ? (scope.cccNameOf(cleanCode) || '') : '';
+                let region = '', division = '';
                 if (scope && typeof scope.parentOfCcc === 'function') {
-                    const p = scope.parentOfCcc(code);
-                    if (p) { region = p.region || ''; division = p.division || ''; ccc = p.ccc || ''; }
+                    const p = (ccc && scope.parentOfCcc(ccc)) || scope.parentOfCcc(cleanCode);
+                    if (p) {
+                        region = p.region || '';
+                        division = p.division || '';
+                        if (!ccc && p.ccc) ccc = p.ccc;
+                    }
                 }
                 if ((!region || !division) && scope && scope.HIERARCHY) {
-                    const p3 = String(code || '').slice(0, 3), p4 = String(code || '').slice(0, 4);
+                    const p3 = cleanCode.slice(0, 3), p4 = cleanCode.slice(0, 4);
                     for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
                         if (!region && rObj && String(rObj.prefix || '') === p3) region = rName;
                         const divs = (rObj && rObj.divisions) || {};
@@ -334,11 +340,10 @@
                         }
                     }
                 }
-                if (!ccc && scope && typeof scope.cccNameOf === 'function') ccc = scope.cccNameOf(code) || '';
                 return {
                     region: region || 'Other Region',
                     division: division || 'Other Division',
-                    ccc: ccc || code
+                    ccc: ccc || cleanCode
                 };
             }
 
