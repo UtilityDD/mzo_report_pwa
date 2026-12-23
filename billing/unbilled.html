@@ -215,6 +215,37 @@
         .bp-row-zone td { background: rgba(249,115,22,0.23); font-weight: 800; font-size: 0.8rem; border-top: 2px solid rgba(249,115,22,0.65); }
         .bp-row-zone td:first-child { border-left: 4px solid #f97316; }
 
+        /* NSC-style Inline Daily Trend Chip + Trend Modal */
+        .bp-trend-chip {
+            display: inline-flex; align-items: center; gap: 4px;
+            margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+            border: 1px solid rgba(148,163,184,0.28);
+            background: rgba(148,163,184,0.1); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.67rem; font-weight: 700; font-variant-numeric: tabular-nums;
+            cursor: pointer; vertical-align: middle; white-space: nowrap;
+        }
+        .bp-trend-chip:hover { border-color: var(--mzo-brand, #3b82f6); background: var(--mzo-brand-soft, rgba(59,130,246,0.16)); }
+        .bp-trend-chip.up { color: #10b981; border-color: rgba(16,185,129,0.38); background: rgba(16,185,129,0.12); }
+        .bp-trend-chip.dn { color: #ef4444; border-color: rgba(239,68,68,0.38); background: rgba(239,68,68,0.12); }
+        .bp-modal-bg {
+            display: none; position: fixed; inset: 0; z-index: 1050;
+            background: var(--mzo-overlay, rgba(15,23,42,0.78));
+            align-items: center; justify-content: center; padding: 12px;
+        }
+        .bp-modal-bg.open { display: flex; }
+        .bp-modal {
+            width: 100%; max-width: 560px; max-height: 85vh;
+            background: var(--mzo-surface, #1e293b); color: var(--mzo-text, #f1f5f9);
+            border: 1px solid var(--mzo-line, #334155); border-radius: 12px;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        .bp-modal-hd {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 10px 14px; background: var(--mzo-surface-2, #0f172a);
+            border-bottom: 1px solid var(--mzo-line, #334155);
+        }
+        .bp-modal-body { padding: 12px 14px; overflow-y: auto; }
+
         @media (max-width: 767px) {
             .bp-shell { padding: 6px 8px 24px; }
             .bp-top { padding: 6px 8px; }
@@ -241,6 +272,7 @@
                     <span class="bp-pill" id="bpDatePill">Loading…</span>
                     <span class="bp-pill bp-pill--muted" id="bpSchedulePill" hidden></span>
                     <span class="bp-pill bp-pill--muted" id="bpFreshPill" hidden></span>
+                    <span id="bpZoneTrendHost"></span>
                 </div>
                 <div class="bp-actions">
                     <button type="button" class="bp-btn bp-btn-primary" id="bpUploadToggleBtn" hidden title="Upload SAP WP*.TXT files">
@@ -266,7 +298,6 @@
                     <button type="button" data-cycle="QPR">Quarterly (QPR)</button>
                 </div>
 
-                <select id="classFilter" class="bp-select" aria-label="Class"><option value="">All Classes</option></select>
                 <input type="search" id="bpSearch" class="bp-search" placeholder="Search MRU or CCC…" aria-label="Search MRU or CCC">
                 <button type="button" class="bp-clear" id="bpClearBtn" hidden>Reset</button>
             </div>
@@ -318,7 +349,6 @@
                 <button type="button" class="bp-tab" data-tab="region" role="tab">Region-wise</button>
                 <button type="button" class="bp-tab" data-tab="division" role="tab">Division-wise</button>
                 <button type="button" class="bp-tab" data-tab="ccc" role="tab">CCC-wise</button>
-                <button type="button" class="bp-tab" data-tab="class" role="tab">Class-wise</button>
                 <button type="button" class="bp-tab" data-tab="mru" role="tab">MRU-wise</button>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -349,6 +379,17 @@
         </main>
     </div>
 
+    <!-- Daily Snapshot Trend Modal -->
+    <div class="bp-modal-bg" id="bpTrendModal" role="dialog" aria-modal="true" aria-labelledby="bpTrendTitle">
+        <div class="bp-modal">
+            <div class="bp-modal-hd">
+                <strong id="bpTrendTitle">Daily Billing Progress Trend</strong>
+                <button type="button" class="bp-btn" id="bpTrendClose">&times;</button>
+            </div>
+            <div class="bp-modal-body" id="bpTrendBody"></div>
+        </div>
+    </div>
+
     <script>
         (function () {
             'use strict';
@@ -370,7 +411,6 @@
             const regionSel = document.getElementById('regionFilter');
             const divSel = document.getElementById('divisionFilter');
             const cccSel = document.getElementById('cccFilter');
-            const classSel = document.getElementById('classFilter');
             const searchEl = document.getElementById('bpSearch');
             const clearBtn = document.getElementById('bpClearBtn');
             const statusEl = document.getElementById('bpStatus');
@@ -475,7 +515,7 @@
             }
 
             function populateFilters() {
-                const rVal = regionSel.value, dVal = divSel.value, cVal = cccSel.value, clVal = classSel.value;
+                const rVal = regionSel.value, dVal = divSel.value, cVal = cccSel.value;
                 const regs = [...new Set(allRows.map((r) => r.region))].sort();
                 regionSel.innerHTML = '<option value="">All Regions</option>' + regs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
                 if (regs.includes(rVal)) regionSel.value = rVal;
@@ -492,22 +532,17 @@
                 cccSel.innerHTML = '<option value="">All CCCs</option>' + cccs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
                 if (cccs.includes(cVal)) cccSel.value = cVal;
 
-                const classes = [...new Set(allRows.map((r) => r.cls))].sort();
-                classSel.innerHTML = '<option value="">All Classes</option>' + classes.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
-                if (classes.includes(clVal)) classSel.value = clVal;
-
                 if (window.MzoScope && typeof window.MzoScope.lockFilters === 'function') window.MzoScope.lockFilters();
             }
 
             function getFilteredRows() {
-                const rSel = regionSel.value, dSel = divSel.value, cSel = cccSel.value, clSel = classSel.value;
+                const rSel = regionSel.value, dSel = divSel.value, cSel = cccSel.value;
                 const q = searchQuery.trim().toLowerCase();
                 return allRows.filter((r) => {
                     if (rSel && r.region !== rSel) return false;
                     if (dSel && r.division !== dSel) return false;
                     if (cSel && r.cccName !== cSel) return false;
                     if (cycleFilter !== 'ALL' && r.cycle !== cycleFilter) return false;
-                    if (clSel && r.cls !== clSel) return false;
                     if (q && !(r.mru.toLowerCase().includes(q) || r.cccName.toLowerCase().includes(q) || r.cccCode.includes(q))) return false;
                     return true;
                 });
@@ -521,18 +556,54 @@
                 return `${sorted[0].slice(0, 5)}–${sorted[sorted.length - 1]}`;
             }
 
-            function sparkSvg(level, key) {
-                if (!trendDays || trendDays.length < 2) return '';
-                const vals = trendDays.map((d) => {
-                    const obj = level === 'region' ? (d.regions && d.regions[key])
-                        : (level === 'division' ? (d.divisions && d.divisions[key]) : (d.cccs && d.cccs[key]));
-                    return obj && obj.b > 0 ? (obj.bd / obj.b) * 100 : null;
-                }).filter((v) => v != null);
-                if (vals.length < 2) return '';
-                const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
-                const pts = vals.map((v, i) => (2 + (i / (vals.length - 1)) * 38).toFixed(1) + ',' + (12 - ((v - min) / span) * 10).toFixed(1)).join(' ');
-                const col = vals[vals.length - 1] >= vals[vals.length - 2] ? '#10b981' : '#f59e0b';
-                return `<svg width="42" height="14" viewBox="0 0 42 14" style="vertical-align:middle;margin-left:5px;" title="Billing % trend (${vals.length}d)"><polyline fill="none" stroke="${col}" stroke-width="1.6" points="${pts}"/></svg>`;
+            function getTrendSeries(level, key) {
+                if (!trendDays || !trendDays.length) return [];
+                return trendDays.map((d) => {
+                    const obj = level === 'zone' ? d.zone
+                        : (level === 'region' ? (d.regions && d.regions[key])
+                        : (level === 'division' ? (d.divisions && d.divisions[key]) : (d.cccs && d.cccs[key])));
+                    if (!obj || !obj.b) return null;
+                    return { date: d.date, b: obj.b, bd: obj.bd, u: obj.u, pct: (obj.bd / obj.b) * 100 };
+                }).filter(Boolean);
+            }
+
+            function sparkSvg(level, key, label) {
+                const ptsList = getTrendSeries(level, key);
+                if (!ptsList.length) return '';
+                const last = ptsList[ptsList.length - 1];
+                const prev = ptsList.length >= 2 ? ptsList[ptsList.length - 2] : null;
+                const delta = prev ? (last.pct - prev.pct) : 0;
+                const cls = prev ? (delta >= 0 ? 'up' : 'dn') : '';
+                const deltaTxt = prev ? ((delta >= 0 ? '+' : '') + delta.toFixed(1) + '%') : (ptsList.length + 'd');
+                let svg = '';
+                if (ptsList.length >= 2) {
+                    const vals = ptsList.map((x) => x.pct);
+                    const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+                    const pts = vals.map((v, i) => (1 + (i / (vals.length - 1)) * 30).toFixed(1) + ',' + (10 - ((v - min) / span) * 8).toFixed(1)).join(' ');
+                    const col = delta >= 0 ? '#10b981' : '#ef4444';
+                    svg = `<svg width="32" height="12" viewBox="0 0 32 12" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="1.6" points="${pts}"/></svg>`;
+                }
+                return `<button type="button" class="bp-trend-chip ${cls}" data-t-lvl="${esc(level)}" data-t-key="${esc(key)}" data-t-lbl="${esc(label || key)}" title="Daily Billing % trend (${ptsList.length} day${ptsList.length === 1 ? '' : 's'})">${svg}<span>${deltaTxt}</span></button>`;
+            }
+
+            function openTrendModal(level, key, label) {
+                const list = getTrendSeries(level, key).slice().reverse();
+                document.getElementById('bpTrendTitle').textContent = `${label || key} — Daily Snapshot Trend (${list.length}d)`;
+                const body = document.getElementById('bpTrendBody');
+                if (!list.length) {
+                    body.innerHTML = '<p class="bp-sub">No daily snapshots recorded yet.</p>';
+                } else {
+                    body.innerHTML = `<table class="bp-table" style="min-width:0;">
+                        <thead><tr><th>Date</th><th class="num">Billable</th><th class="num">Billed</th><th class="num">Unbilled</th><th class="num">Billing %</th><th class="num">Δ</th></tr></thead>
+                        <tbody>${list.map((d, i) => {
+                            const prev = list[i + 1];
+                            const diff = prev ? (d.pct - prev.pct) : null;
+                            const diffHtml = diff == null ? '—' : `<span class="${diff >= 0 ? 'txt-ok' : 'txt-bad'}">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%</span>`;
+                            return `<tr><td><strong>${esc(d.date)}</strong></td><td class="num">${fmtInt(d.b)}</td><td class="num txt-ok">${fmtInt(d.bd)}</td><td class="num txt-bad">${fmtInt(d.u)}</td><td class="num"><strong>${d.pct.toFixed(1)}%</strong></td><td class="num">${diffHtml}</td></tr>`;
+                        }).join('')}</tbody>
+                    </table>`;
+                }
+                document.getElementById('bpTrendModal').classList.add('open');
             }
 
             function renderHeaderPills() {
@@ -627,7 +698,7 @@
                     const barCol = bPct >= 80 ? '#10b981' : (bPct >= 50 ? '#f59e0b' : '#ef4444');
                     const dtList = [...g.dates].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
                     const dtText = !dtList.length ? '—' : (dtList.length === 1 ? dtList[0] : `${dtList[0].slice(0, 5)}–${dtList[dtList.length - 1]}`);
-                    const spark = mode !== 'class' ? sparkSvg(mode, g.trendKey) : '';
+                    const spark = sparkSvg(mode, g.trendKey, g.label);
                     return `<tr class="clickable" data-gkey="${esc(g.label)}">
                         <td>
                             <strong>${esc(g.label)}</strong>${spark}
@@ -693,7 +764,6 @@
                     <th>MRU</th>
                     <th>Office / CCC</th>
                     <th>Cycle</th>
-                    <th>Class</th>
                     <th class="num">Billable</th>
                     <th class="num">Billed</th>
                     <th class="num">Unbilled</th>
@@ -711,7 +781,6 @@
                         <td><strong style="font-family:monospace;">${esc(r.mru)}</strong></td>
                         <td>${esc(r.cccName)} <span class="bp-sub">(${esc(r.reportDate || '—')})</span></td>
                         <td><span class="bp-cycle-badge ${cycCls}">${esc(r.cycle)}</span></td>
-                        <td>${esc(r.cls)}</td>
                         <td class="num"><strong>${fmtInt(r.billableCon)}</strong></td>
                         <td class="num txt-ok">${fmtInt(r.billedTotal)}</td>
                         <td class="num txt-bad">${fmtInt(r.unbilledTotal)}</td>
@@ -729,8 +798,8 @@
                 nextBtn.disabled = mruPage >= totalPages;
 
                 lastExportTable = {
-                    headers: ['MRU', 'CCC_CODE', 'CCC', 'Data Date', 'Cycle', 'Class', 'Billable', 'Billed', 'Unbilled', 'Open Order', 'Billable Order', 'Outsorting', 'Billing %', 'Unbilled %'],
-                    rows: sorted.map((r) => [r.mru, r.cccCode, r.cccName, r.reportDate, r.cycle, r.cls, r.billableCon, r.billedTotal, r.unbilledTotal, r.openOrder, r.billableOrder, r.outsorting, fmtPct(r.billedTotal, r.billableCon), fmtPct(r.unbilledTotal, r.billableCon)])
+                    headers: ['MRU', 'CCC_CODE', 'CCC', 'Data Date', 'Cycle', 'Billable', 'Billed', 'Unbilled', 'Open Order', 'Billable Order', 'Outsorting', 'Billing %', 'Unbilled %'],
+                    rows: sorted.map((r) => [r.mru, r.cccCode, r.cccName, r.reportDate, r.cycle, r.billableCon, r.billedTotal, r.unbilledTotal, r.openOrder, r.billableOrder, r.outsorting, fmtPct(r.billedTotal, r.billableCon), fmtPct(r.unbilledTotal, r.billableCon)])
                 };
             }
 
@@ -759,25 +828,29 @@
                 const zoneB = empty();
                 for (const [regName, divMap] of regMap.entries()) {
                     const regB = empty();
+                    let regKey = '';
                     for (const [divName, cccMap] of divMap.entries()) {
                         const divB = empty();
                         const cccs = [...cccMap.values()].sort((a, b) => (parseInt(a.code, 10) || 99999999) - (parseInt(b.code, 10) || 99999999));
+                        let divKey = '';
                         for (const c of cccs) {
+                            if (!divKey && c.code) divKey = String(c.code).slice(0, 4);
+                            if (!regKey && c.code) regKey = String(c.code).slice(0, 3);
                             merge(divB, c.b);
-                            flat.push({ type: 'ccc', code: c.code, label: c.name, b: c.b });
+                            flat.push({ type: 'ccc', code: c.code, trendKey: c.code, label: c.name, b: c.b });
                         }
                         merge(regB, divB);
-                        flat.push({ type: 'division', code: '', label: divName.toUpperCase() + ' DIVISION', b: divB });
+                        flat.push({ type: 'division', code: '', trendKey: divKey, label: divName.toUpperCase() + ' DIVISION', b: divB });
                     }
                     merge(zoneB, regB);
                     if (divMap.size > 1 || regMap.size > 1) {
-                        flat.push({ type: 'region', code: '', label: regName.toUpperCase() + ' REGION', b: regB });
+                        flat.push({ type: 'region', code: '', trendKey: regKey, label: regName.toUpperCase() + ' REGION', b: regB });
                     }
                 }
                 if (regMap.size > 1) {
                     const zLbl = (window.MzoScope && typeof window.MzoScope.getZoneLabel === 'function')
                         ? window.MzoScope.getZoneLabel().toUpperCase() : 'ZONE TOTAL';
-                    flat.push({ type: 'zone', code: '', label: zLbl, b: zoneB });
+                    flat.push({ type: 'zone', code: '', trendKey: 'total', label: zLbl, b: zoneB });
                 }
                 return { flat, zoneB };
             }
@@ -823,9 +896,10 @@
                     const tB = b.qB + b.mB, tC = b.qC + b.mC;
                     const qP = pctPair(b.qC, b.qB), mP = pctPair(b.mC, b.mB), tP = pctPair(tC, tB);
                     const cls = r.type === 'division' ? 'bp-row-div' : (r.type === 'region' ? 'bp-row-reg' : (r.type === 'zone' ? 'bp-row-zone' : ''));
+                    const chip = r.trendKey ? sparkSvg(r.type, r.trendKey, r.label) : '';
                     const nameCells = r.type === 'ccc'
-                        ? `<td style="text-align:center;font-family:monospace;color:var(--mzo-text-2);">${esc(r.code)}</td><td><strong>${esc(r.label)}</strong></td>`
-                        : `<td colspan="2" style="text-align:center;letter-spacing:0.03em;">${esc(r.label)}</td>`;
+                        ? `<td style="text-align:center;font-family:monospace;color:var(--mzo-text-2);">${esc(r.code)}</td><td><strong>${esc(r.label)}</strong>${chip}</td>`
+                        : `<td colspan="2" style="text-align:center;letter-spacing:0.03em;">${esc(r.label)}${chip}</td>`;
                     return `<tr class="${cls}">
                         ${nameCells}
                         <td style="text-align:center;"><span class="bp-date-badge">${esc(fmtDates(b.dates))}</span></td>
@@ -1080,9 +1154,14 @@
                 const filtered = getFilteredRows();
                 renderKpis(filtered);
 
+                const zHost = document.getElementById('bpZoneTrendHost');
+                if (zHost) {
+                    const zLbl = (window.MzoScope && typeof window.MzoScope.getZoneLabel === 'function') ? window.MzoScope.getZoneLabel() : 'Zone';
+                    zHost.innerHTML = sparkSvg('zone', 'total', zLbl);
+                }
                 const hasCustom = !!(
                     (!regionSel.disabled && regionSel.value) || (!divSel.disabled && divSel.value) ||
-                    (!cccSel.disabled && cccSel.value) || cycleFilter !== 'ALL' || classSel.value || searchQuery.trim()
+                    (!cccSel.disabled && cccSel.value) || cycleFilter !== 'ALL' || searchQuery.trim()
                 );
                 clearBtn.hidden = !hasCustom;
                 tableMeta.textContent = `${fmtInt(filtered.length)} MRU${filtered.length === 1 ? '' : 's'} · ${cycleFilter === 'ALL' ? 'Monthly + Quarterly' : (cycleFilter === 'MPR' ? 'Monthly (MPR)' : 'Quarterly (QPR)')}`;
@@ -1126,8 +1205,16 @@
             regionSel.addEventListener('change', () => { populateFilters(); mruPage = 1; renderAll(); });
             divSel.addEventListener('change', () => { populateFilters(); mruPage = 1; renderAll(); });
             cccSel.addEventListener('change', () => { mruPage = 1; renderAll(); });
-            classSel.addEventListener('change', () => { mruPage = 1; renderAll(); });
             searchEl.addEventListener('input', () => { searchQuery = searchEl.value; mruPage = 1; renderAll(); });
+
+            document.addEventListener('click', (e) => {
+                const chip = e.target.closest('button.bp-trend-chip');
+                if (!chip) return;
+                e.stopPropagation();
+                openTrendModal(chip.getAttribute('data-t-lvl'), chip.getAttribute('data-t-key'), chip.getAttribute('data-t-lbl'));
+            });
+            document.getElementById('bpTrendClose').onclick = () => document.getElementById('bpTrendModal').classList.remove('open');
+            document.getElementById('bpTrendModal').addEventListener('click', (e) => { if (e.target.id === 'bpTrendModal') e.target.classList.remove('open'); });
 
             document.getElementById('bpFilterToggle').addEventListener('click', () => {
                 const open = topEl.classList.toggle('filters-open');
@@ -1150,7 +1237,7 @@
                 if (!regionSel.disabled) regionSel.value = '';
                 if (!divSel.disabled) divSel.value = '';
                 if (!cccSel.disabled) cccSel.value = '';
-                classSel.value = ''; cycleFilter = 'ALL'; searchQuery = ''; searchEl.value = '';
+                cycleFilter = 'ALL'; searchQuery = ''; searchEl.value = '';
                 document.querySelectorAll('#bpCycleSeg button').forEach((b) => b.classList.toggle('active', b.getAttribute('data-cycle') === 'ALL'));
                 populateFilters(); mruPage = 1; renderAll();
             });
