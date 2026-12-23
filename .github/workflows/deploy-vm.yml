@@ -1,0 +1,40 @@
+name: Deploy VM Services
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'vm/icds_vm.js'
+      - 'vm/stock_allotment_vm.js'
+      - 'vm/nsc_snapshots_vm.js'
+      - 'vm/unbilled_mru_vm.js'
+      - 'vm/loss_vm.js'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VM_SSH_KEY }}" > ~/.ssh/mzo_vm
+          chmod 600 ~/.ssh/mzo_vm
+
+      - name: Copy VM scripts and restart services
+        run: |
+          scp -i ~/.ssh/mzo_vm -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+            vm/icds_vm.js vm/stock_allotment_vm.js vm/nsc_snapshots_vm.js \
+            opc@130.210.43.11:/opt/mzo/app/vm/
+
+          ssh -i ~/.ssh/mzo_vm -o IdentitiesOnly=yes -o StrictHostKeyChecking=no opc@130.210.43.11 '
+            grep -q "/api/icds-vm/" /etc/caddy/Caddyfile || sudo sed -i "/handle \/api\/loss-vm\/\*/i \    handle /api/icds-vm/* {\n        reverse_proxy 127.0.0.1:3817\n    }" /etc/caddy/Caddyfile
+            sudo systemctl restart stock-allotment-vm.service
+            sudo systemctl reload caddy
+            sleep 1
+            sudo systemctl is-active stock-allotment-vm.service caddy
+            node -e "const fs=require(\"fs\"),zlib=require(\"zlib\"),S=require(\"/opt/mzo/app/vm/nsc_snapshots_vm.js\"); const gz=\"/opt/mzo/data/zones/malda/capex.csv.gz\"; if(fs.existsSync(gz)){ console.log(\"CAPEX snapshot:\", JSON.stringify(S.recordSnapshot(\"malda\",\"capex\",\"\",zlib.gunzipSync(fs.readFileSync(gz)).toString(\"utf8\")))); }"
+          '
