@@ -13,14 +13,15 @@ const ZONES_CONFIG_PATHS = [
 
 const ZONE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const VALID_DATASETS = new Set(['nsc', 'pending_mc', 'defective', 'cmo', 'docket']);
+const VALID_DATASETS = new Set(['nsc', 'pending_mc', 'defective', 'cmo', 'docket', 'capex']);
 
 const DATASET_META = {
   nsc: { label: 'Pending NSC', secondaryLabel: '>30 Days' },
   pending_mc: { label: 'Pending Master Card', secondaryLabel: '>3 Months' },
   defective: { label: 'Defective Meter', secondaryLabel: '>10 Years' },
   cmo: { label: 'CMO Grievances', secondaryLabel: '>15 Days' },
-  docket: { label: 'Open Dockets', secondaryLabel: '>48h Overdue' }
+  docket: { label: 'Open Dockets', secondaryLabel: '>48h Overdue' },
+  capex: { label: 'Advance to Vendor (₹ Cr)', secondaryLabel: 'Items >180d' }
 };
 
 // Keep these sets aligned with docket.html (Critical / Technical fault classification).
@@ -534,6 +535,49 @@ function summarizeDatasetCsv(dataset, csvText, zoneId, explicitReportDate) {
         offices: Object.values(byKey)
       }
     };
+  } else if (dataset === 'capex') {
+    const iDt = idx(['REPORTING DATE', 'REPORTING_DATE']);
+    const iCc = idx(['COST CENTRE', 'COST CENTER', 'COST_CENTRE', 'COST_CENTER']);
+    const iVal = idx(['NET BALANCE VALUE', 'NET_BALANCE_VALUE']);
+    const iAge = idx(['AGEING IN DAYS', 'AGEING_IN_DAYS', 'AGING_IN_DAYS']);
+    let ccMap = null;
+    try {
+      const ccPath = path.join(__dirname, '..', 'costcenter.json');
+      if (fs.existsSync(ccPath)) {
+        const arr = JSON.parse(fs.readFileSync(ccPath, 'utf8'));
+        if (Array.isArray(arr)) {
+          ccMap = Object.create(null);
+          arr.forEach((x) => {
+            const k = String(x.costCenter || x.COST_CENTER || x.code || '').trim();
+            if (k) ccMap[k] = { division: String(x.division || x.DIVISION || '').trim(), unit: String(x.unit || x.UNIT || x.name || '').trim() };
+          });
+        }
+      }
+    } catch (_) {}
+    let totalRupees = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const c = rows[i];
+      if (!detectedDate && iDt >= 0 && c[iDt]) detectedDate = String(c[iDt]).trim();
+      const rawVal = iVal >= 0 ? Number(String(c[iVal] || '0').replace(/,/g, '')) : 0;
+      if (!isFinite(rawVal) || rawVal === 0) continue;
+      const cc = iCc >= 0 ? String(c[iCc] || '').trim() : '';
+      const mapped = mapOfficeRow({ ccc: cc, supp: cc }, lookup);
+      const fromCc = ccMap && cc ? ccMap[cc] : null;
+      const region = (mapped && mapped.region) || '';
+      const division = (mapped && mapped.division) || (fromCc && fromCc.division) || cc || 'Other';
+      const supp = (mapped && mapped.name) || (fromCc && fromCc.unit) || cc || 'Other';
+      const code = (mapped && mapped.code) || cc;
+      const age = iAge >= 0 ? (Number(String(c[iAge] || '0').replace(/,/g, '')) || 0) : 0;
+      totalRupees += rawVal;
+      const aged = age > 180 ? 1 : 0;
+      over30 += aged;
+      const k = code || supp;
+      if (!byKey[k]) byKey[k] = { ccc: code, region, division, supp, total: 0, over30: 0 };
+      byKey[k].total += rawVal;
+      byKey[k].over30 += aged;
+    }
+    total = Math.round((totalRupees / 1e7) * 100) / 100;
+    Object.values(byKey).forEach((o) => { o.total = Math.round((o.total / 1e7) * 100) / 100; });
   }
 
   return {

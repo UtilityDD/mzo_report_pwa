@@ -7,7 +7,8 @@
     mc90: { url: '/api/trend/pending_mc', title: 'Pending Master Card', better: 'low' },
     def10: { url: '/api/trend/defective', title: 'Defective Meters', better: 'low' },
     cmo: { url: '/api/trend/cmo', title: 'CMO Grievances Pending', better: 'low' },
-    docket: { url: '/api/trend/docket', title: 'Docket Calls Pending', better: 'low' }
+    docket: { url: '/api/trend/docket', title: 'Docket Calls Pending', better: 'low' },
+    capex: { url: '/api/trend/capex', title: 'Advance to Vendor', better: 'low', moneyCr: true }
   };
 
   var REGION_ALIASES = {
@@ -209,11 +210,12 @@
     var good = modalState.better === 'low' ? (dayDiff <= 0) : (dayDiff >= 0);
     var tone = vals.length < 2 || dayDiff === 0 ? 'flat' : (good ? 'good' : 'bad');
     var stroke = tone === 'good' ? '#10b981' : (tone === 'bad' ? '#ef4444' : '#3b82f6');
-    var fmtD = function (d) { return (d > 0 ? '+' : '') + fmtInt(d); };
+    var fmtV = function (v) { return modalState.moneyCr ? ('₹' + Number(v || 0).toFixed(2) + ' Cr') : fmtInt(v); };
+    var fmtD = function (d) { return modalState.moneyCr ? ((d > 0 ? '+' : '') + Number(d || 0).toFixed(2) + ' Cr') : ((d > 0 ? '+' : '') + fmtInt(d)); };
 
     body.innerHTML =
       '<div class="mht-top">' +
-      '<span class="mht-big">' + fmtInt(cur) + '</span>' +
+      '<span class="mht-big">' + fmtV(cur) + '</span>' +
       '<span class="mht-badge ' + tone + '">' + (vals.length >= 2 ? fmtD(dayDiff) + ' vs prev' : '1st snapshot') + '</span>' +
       '<span style="font-size:.76rem;opacity:.7;">' + pts.length + ' day' + (pts.length === 1 ? '' : 's') + '</span>' +
       '</div>' +
@@ -225,14 +227,14 @@
       '<div class="mht-chart"><canvas id="mhtCanvas"></canvas></div>' +
       '<div class="mht-stats">' +
       '<div class="mht-stat"><div class="mht-stat-l">Period Change</div><div class="mht-stat-v">' + (vals.length >= 2 ? fmtD(perDiff) : '—') + '</div></div>' +
-      '<div class="mht-stat"><div class="mht-stat-l">High</div><div class="mht-stat-v">' + fmtInt(hi) + '</div></div>' +
-      '<div class="mht-stat"><div class="mht-stat-l">Low</div><div class="mht-stat-v">' + fmtInt(lo) + '</div></div>' +
-      '<div class="mht-stat"><div class="mht-stat-l">Average</div><div class="mht-stat-v">' + fmtInt(avg) + '</div></div>' +
+      '<div class="mht-stat"><div class="mht-stat-l">High</div><div class="mht-stat-v">' + fmtV(hi) + '</div></div>' +
+      '<div class="mht-stat"><div class="mht-stat-l">Low</div><div class="mht-stat-v">' + fmtV(lo) + '</div></div>' +
+      '<div class="mht-stat"><div class="mht-stat-l">Average</div><div class="mht-stat-v">' + fmtV(avg) + '</div></div>' +
       '</div>' +
       '<details><summary style="cursor:pointer;font-size:.76rem;font-weight:700;opacity:.75;">Day-by-day history (' + pts.length + ')</summary>' +
-      '<table class="mht-tbl"><thead><tr><th>Date</th><th class="num">Total</th></tr></thead><tbody>' +
+      '<table class="mht-tbl"><thead><tr><th>Date</th><th class="num">' + (modalState.moneyCr ? 'Balance (Cr)' : 'Total') + '</th></tr></thead><tbody>' +
       pts.slice().reverse().map(function (p) {
-        return '<tr><td><strong>' + esc(p.date) + '</strong></td><td class="num">' + fmtInt(p.val) + '</td></tr>';
+        return '<tr><td><strong>' + esc(p.date) + '</strong></td><td class="num">' + fmtV(p.val) + '</td></tr>';
       }).join('') +
       '</tbody></table></details>';
 
@@ -278,7 +280,7 @@
               grid: { color: isLight ? 'rgba(15,23,42,.08)' : 'rgba(148,163,184,.14)' },
               suggestedMin: Math.max(0, Math.floor(lo * 0.9)),
               suggestedMax: Math.ceil(hi * 1.1 + 1),
-              ticks: { color: isLight ? '#475569' : '#94a3b8', font: { size: 11 }, precision: 0, callback: function (v) { return fmtInt(v); } }
+              ticks: { color: isLight ? '#475569' : '#94a3b8', font: { size: 11 }, precision: modalState.moneyCr ? 2 : 0, callback: function (v) { return modalState.moneyCr ? ((+Number(v).toFixed(2)) + ' Cr') : fmtInt(v); } }
             }
           }
         }
@@ -310,7 +312,9 @@
         var bad = cfg.better === 'low' ? (diff > 0) : (diff < 0);
         var cls = prev == null || diff === 0 ? 'ds-trend-flat' : (good ? 'ds-trend-good' : (bad ? 'ds-trend-bad' : 'ds-trend-flat'));
         var col = cls === 'ds-trend-good' ? '#10b981' : (cls === 'ds-trend-bad' ? '#ef4444' : '#60a5fa');
-        var dTxt = prev == null ? (pts.length + 'd') : (diff < 0 ? ('▼ ' + fmtInt(Math.abs(diff))) : (diff > 0 ? ('▲ +' + fmtInt(diff)) : '— 0'));
+        var dTxt = prev == null ? (pts.length + 'd') : (cfg.moneyCr
+          ? (diff < 0 ? ('▼ ' + Math.abs(diff).toFixed(2) + ' Cr') : (diff > 0 ? ('▲ +' + diff.toFixed(2) + ' Cr') : '— 0'))
+          : (diff < 0 ? ('▼ ' + fmtInt(Math.abs(diff))) : (diff > 0 ? ('▲ +' + fmtInt(diff)) : '— 0')));
 
         var row = document.createElement('div');
         row.className = 'ds-trend-row';
@@ -323,7 +327,7 @@
         var openChart = function (ev) {
           ev.stopPropagation();
           ev.preventDefault();
-          modalState = { key: key, title: cfg.title, unitLabel: unitLabel, pts: pts, better: cfg.better, range: '30' };
+          modalState = { key: key, title: cfg.title, unitLabel: unitLabel, pts: pts, better: cfg.better, moneyCr: !!cfg.moneyCr, range: '30' };
           renderModal();
         };
         btn.addEventListener('click', openChart);
