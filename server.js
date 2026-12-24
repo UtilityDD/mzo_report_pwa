@@ -468,6 +468,8 @@ function portalUserToClient(row) {
         'docket-upload-autho': row.docket_upload_autho || '',
         'pending-mc-sync-autho': row.pending_mc_sync_autho || '',
         'capex-upload-autho': row.capex_upload_autho || '',
+        'eoffice-upload-autho': row.eoffice_upload_autho || '',
+        'unbilled-upload-autho': row.unbilled_upload_autho || '',
         'load-ext-sync-autho': row.load_ext_sync_autho || '',
         'si-autho': row.si_autho || '',
         'si-divisions': row.si_divisions || '',
@@ -516,6 +518,12 @@ function clientUserToPortal(user) {
         ).trim(),
         capex_upload_autho: String(
             user['capex-upload-autho'] != null ? user['capex-upload-autho'] : (user.capex_upload_autho || '')
+        ).trim(),
+        eoffice_upload_autho: String(
+            user['eoffice-upload-autho'] != null ? user['eoffice-upload-autho'] : (user.eoffice_upload_autho || '')
+        ).trim(),
+        unbilled_upload_autho: String(
+            user['unbilled-upload-autho'] != null ? user['unbilled-upload-autho'] : (user.unbilled_upload_autho || '')
         ).trim(),
         load_ext_sync_autho: String(
             user['load-ext-sync-autho'] != null ? user['load-ext-sync-autho'] : (user.load_ext_sync_autho || '')
@@ -1678,6 +1686,8 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
             'disconnection-sync-autho': '',
             'pending-mc-sync-autho': '',
             'capex-upload-autho': '',
+            'eoffice-upload-autho': '',
+            'unbilled-upload-autho': '',
             'load-ext-sync-autho': '',
             'si-autho': '',
             'si-divisions': '',
