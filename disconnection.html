@@ -1259,6 +1259,9 @@
                             <button class="nav-link" id="level-ccc-tab" data-level="ccc" onclick="switchLevelTab('ccc')" type="button" role="tab"><i class="bi bi-house me-1"></i><span class="level-long">CCC-wise</span><span class="level-short">CCC</span></button>
                         </li>
                         <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="level-mru-tab" data-level="mru" onclick="switchLevelTab('mru')" type="button" role="tab"><i class="bi bi-grid-3x3-gap me-1"></i><span class="level-long">MRU-wise</span><span class="level-short">MRU</span></button>
+                        </li>
+                        <li class="nav-item" role="presentation">
                             <button class="nav-link" id="level-consumer-tab" data-level="consumer" onclick="switchLevelTab('consumer')" type="button" role="tab"><i class="bi bi-people me-1"></i><span class="level-long">Consumer-wise</span><span class="level-short">Consumer</span></button>
                         </li>
                     </ul>
@@ -1318,8 +1321,11 @@
                         <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2 fw-medium" id="offReportToggleCccs" title="Collapse or expand individual CCC rows">
                             <i class="bi bi-arrows-collapse me-1"></i><span>Divisions Only</span>
                         </button>
-                        <button type="button" class="btn btn-success btn-sm py-1 px-3 fw-semibold d-inline-flex align-items-center gap-1 shadow-sm" id="offReportDownloadBtn">
-                            <i class="bi bi-file-earmark-excel-fill"></i><span>Download Official Excel (.xlsx)</span>
+                        <button type="button" class="btn btn-success btn-sm py-1 px-2 d-inline-flex align-items-center justify-content-center shadow-sm" id="offReportDownloadBtn" title="Download Official Excel (.xlsx)" aria-label="Download Official Excel">
+                            <i class="bi bi-file-earmark-excel-fill"></i>
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm py-1 px-2 d-inline-flex align-items-center justify-content-center shadow-sm" id="offReportPdfBtn" title="Download Official PDF (.pdf)" aria-label="Download Official PDF">
+                            <i class="bi bi-file-earmark-pdf-fill"></i>
                         </button>
                     </div>
                 </div>
@@ -2091,6 +2097,8 @@
                 const cl = (row['CLASS_DESC'] || '').trim();
                 if (cl) uniqueClasses.add(cl);
                 const tf = (row['TARIFF CLASS'] || '').trim();
+                const mruVal = String(row['MRU'] || row['PORTION'] || row['MRU_CODE'] || '').trim();
+                const meterVal = String(row['METER_NO'] || row['METER NUMBER'] || row['MTR_NO'] || row['METER_SL_NO'] || '').trim();
 
                 const disconDateRaw = (row['DISCONNECTION DATE'] || '').trim();
                 const hasDisconDate = (disconDateRaw !== '' && disconDateRaw.toLowerCase() !== '#n/a' && disconDateRaw !== '0');
@@ -2131,7 +2139,9 @@
                     remarks: (row['REMARKS'] || '').trim(),
                     status: status,
                     classDesc: cl,
-                    tariffClass: tf
+                    tariffClass: tf,
+                    mru: mruVal,
+                    meterNo: meterVal
                 });
             });
 
@@ -2719,6 +2729,8 @@
                 renderGroupedTable(headerRow, bodyRow, filteredConsumers, 'divisionName', 'Division');
             } else if (currentTabLevel === 'ccc') {
                 renderGroupedTable(headerRow, bodyRow, filteredConsumers, 'cccName', 'Customer Care Center (CCC)');
+            } else if (currentTabLevel === 'mru') {
+                renderGroupedTable(headerRow, bodyRow, filteredConsumers, 'mru', 'MRU');
             } else {
                 pagControls.classList.remove('d-none');
                 renderConsumerTable(headerRow, bodyRow, filteredConsumers);
@@ -2732,8 +2744,13 @@
             consumers.forEach(c => {
                 const grp = c[groupKey] || 'UNKNOWN';
                 if (!groupedSummaries[grp]) {
+                    const cleanCode = String(c.cccCode || '').replace(/\D+/g, '');
+                    const sCode = currentTabLevel === 'region' ? cleanCode.slice(0, 3)
+                        : (currentTabLevel === 'division' ? cleanCode.slice(0, 4)
+                        : (currentTabLevel === 'ccc' ? cleanCode : grp));
                     groupedSummaries[grp] = {
                         name: grp,
+                        sortCode: sCode || grp,
                         totalConsumers: 0,
                         outstandingOSD: 0,
                         fullyPaidCount: 0,
@@ -2766,16 +2783,18 @@
                 }
             });
 
-            // Sort logic
+            // Sort logic (default by office code ascending if not explicitly sorted)
             const dataArr = Object.values(groupedSummaries);
+            const sortCol = (activeSort.column === 'outstandingOSD' && !activeSort.userTouched) ? 'sortCode' : activeSort.column;
+            const sortDir = (sortCol === 'sortCode' && !activeSort.userTouched) ? 'asc' : activeSort.direction;
             dataArr.sort((a, b) => {
-                let valA = a[activeSort.column] !== undefined ? a[activeSort.column] : a.name;
-                let valB = b[activeSort.column] !== undefined ? b[activeSort.column] : b.name;
+                let valA = a[sortCol] !== undefined ? a[sortCol] : a.name;
+                let valB = b[sortCol] !== undefined ? b[sortCol] : b.name;
 
                 if (typeof valA === 'string') {
-                    return activeSort.direction === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+                    return sortDir === 'asc' ? valA.localeCompare(valB, undefined, { numeric: true }) : valB.localeCompare(valA, undefined, { numeric: true });
                 } else {
-                    return activeSort.direction === 'asc' ? valA - valB : valB - valA;
+                    return sortDir === 'asc' ? valA - valB : valB - valA;
                 }
             });
 
@@ -2783,7 +2802,7 @@
             headerEl.innerHTML = `
                 <th onclick="toggleSort('name')">${groupLabel} ${getSortIcon('name')}</th>
                 <th class="text-end" onclick="toggleSort('totalConsumers')">Consumers ${getSortIcon('totalConsumers')}</th>
-                <th class="text-end" onclick="toggleSort('outstandingOSD')">Outstanding OSD ${getSortIcon('outstandingOSD')}</th>
+                <th class="text-end" onclick="toggleSort('outstandingOSD')">OSD ${getSortIcon('outstandingOSD')}</th>
                 <th class="text-end text-success" onclick="toggleSort('fullyPaidCount')">Fully Paid ${getSortIcon('fullyPaidCount')}</th>
                 <th class="text-end text-cyan" onclick="toggleSort('partiallyPaidCount')">Partially Paid ${getSortIcon('partiallyPaidCount')}</th>
                 <th class="text-end text-danger" onclick="toggleSort('disconnectedCount')">Disconnected ${getSortIcon('disconnectedCount')}</th>
@@ -2902,9 +2921,10 @@
                 <th onclick="toggleSort('id')">Consumer ID ${getSortIcon('id')}</th>
                 <th onclick="toggleSort('name')">Name ${getSortIcon('name')}</th>
                 <th onclick="toggleSort('cccName')">CCC ${getSortIcon('cccName')}</th>
+                <th onclick="toggleSort('mru')">MRU ${getSortIcon('mru')}</th>
+                <th onclick="toggleSort('meterNo')">Meter ${getSortIcon('meterNo')}</th>
                 <th onclick="toggleSort('classDesc')">Class ${getSortIcon('classDesc')}</th>
-                <th onclick="toggleSort('tariffClass')">Tariff ${getSortIcon('tariffClass')}</th>
-                <th class="text-end" onclick="toggleSort('outstandingOSD')">Outstanding OSD ${getSortIcon('outstandingOSD')}</th>
+                <th class="text-end" onclick="toggleSort('outstandingOSD')">OSD ${getSortIcon('outstandingOSD')}</th>
                 <th class="text-end" onclick="toggleSort('finalPaidAmount')">Paid Amount ${getSortIcon('finalPaidAmount')}</th>
                 <th onclick="toggleSort('dateStr')">Paid/Discon Date ${getSortIcon('dateStr')}</th>
                 <th class="text-center">Status</th>
@@ -2951,9 +2971,10 @@
                     <td data-label="Consumer ID" class="fw-semibold text-indigo font-monospace">${c.id}</td>
                     <td data-label="Name" class="fw-medium">${c.name}</td>
                     <td data-label="CCC">${escapeHtml(c.cccName || '-')}</td>
+                    <td data-label="MRU" class="font-monospace small">${escapeHtml(c.mru || '—')}</td>
+                    <td data-label="Meter" class="font-monospace small">${escapeHtml(c.meterNo || '—')}</td>
                     <td data-label="Class"><span class="small text-secondary">${c.classDesc}</span></td>
-                    <td data-label="Tariff"><span class="small text-secondary font-monospace">${c.tariffClass}</span></td>
-                    <td data-label="OSD Dues" class="text-end fw-semibold">₹${formatCurrency(c.outstandingOSD)}</td>
+                    <td data-label="OSD" class="text-end fw-semibold">₹${formatCurrency(c.outstandingOSD)}</td>
                     <td data-label="Paid Amount" class="text-end text-success fw-semibold">${c.finalPaidAmount > 0 ? '₹' + formatCurrency(c.finalPaidAmount) : '-'}</td>
                     <td data-label="Action Date" class="font-monospace small">${c.dateStr || '-'}</td>
                     <td data-label="Status" class="text-center">
@@ -5915,6 +5936,81 @@
                 const dlBtn = document.getElementById('offReportDownloadBtn');
                 if (dlBtn) {
                     dlBtn.addEventListener('click', downloadOfficialExcel);
+                }
+                const pdfBtn = document.getElementById('offReportPdfBtn');
+                if (pdfBtn) {
+                    pdfBtn.addEventListener('click', async () => {
+                        if (!lastOfficialModel || !lastOfficialModel.flatRows || !lastOfficialModel.flatRows.length) return;
+                        pdfBtn.disabled = true;
+                        try {
+                            const loadS = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+                            if (!(window.jspdf && window.jspdf.jsPDF)) await loadS('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+                            if (!(window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable)) await loadS('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js');
+                            const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+                            const pageW = doc.internal.pageSize.getWidth();
+                            const b = lastOfficialModel.banner;
+                            doc.setFillColor(15, 23, 42);
+                            doc.rect(0, 0, pageW, 48, 'F');
+                            doc.setTextColor(255, 255, 255);
+                            doc.setFontSize(13); doc.setFont(undefined, 'bold');
+                            doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper}`, 24, 21);
+                            doc.setFontSize(8.5); doc.setFont(undefined, 'normal');
+                            doc.setTextColor(203, 213, 225);
+                            doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'} · ${b.shortClsStr}${b.osdThresholdStr} · Amounts in Rs. Lakhs`, 24, 36);
+
+                            const body = lastOfficialModel.flatRows
+                                .filter((r) => !(collapseOfficialCccs && r.type === 'ccc'))
+                                .map((r) => {
+                                    const m = r.metrics;
+                                    return [
+                                        r.type === 'ccc' ? r.code : '',
+                                        r.label,
+                                        m.targetNos.toLocaleString('en-IN'), fmtLac(m.targetLac),
+                                        m.cndNos > 0 ? m.cndNos.toLocaleString('en-IN') : '', m.cndNos > 0 ? fmtLac(m.cndLac) : '',
+                                        m.disconNos.toLocaleString('en-IN'), fmtLac(m.disconLac),
+                                        m.paidNos.toLocaleString('en-IN'), fmtLac(m.paidLac),
+                                        m.yetNos.toLocaleString('en-IN'), fmtLac(m.yetLac),
+                                        (m.targetNos > 0 ? m.pendingPct.toFixed(1) : '0.0') + '%'
+                                    ];
+                                });
+
+                            doc.autoTable({
+                                startY: 56,
+                                head: [
+                                    [
+                                        { content: 'Code', rowSpan: 2 },
+                                        { content: 'Office / CCC', rowSpan: 2 },
+                                        { content: 'TARGET SET', colSpan: 2 },
+                                        { content: 'COULD NOT BE DISCON.', colSpan: 2 },
+                                        { content: 'DISCONNECTED', colSpan: 2 },
+                                        { content: 'PAYMENT REALIZED', colSpan: 2 },
+                                        { content: 'YET TO BE DISCON.', colSpan: 2 },
+                                        { content: 'Pend %', rowSpan: 2 }
+                                    ],
+                                    ['NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)']
+                                ],
+                                body,
+                                margin: { left: 20, right: 20, bottom: 24 },
+                                styles: { fontSize: 7.2, cellPadding: 3, lineColor: [203, 213, 225], lineWidth: 0.4 },
+                                headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center', fontSize: 7 },
+                                columnStyles: { 0: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' }, 10: { halign: 'right' }, 11: { halign: 'right' }, 12: { halign: 'right', fontStyle: 'bold' } },
+                                didParseCell: (data) => {
+                                    if (data.section === 'body') {
+                                        const visible = lastOfficialModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
+                                        const rowObj = visible[data.row.index];
+                                        if (rowObj && rowObj.type === 'division') { data.cell.styles.fillColor = [241, 245, 249]; data.cell.styles.fontStyle = 'bold'; }
+                                        else if (rowObj && rowObj.type === 'region') { data.cell.styles.fillColor = [226, 232, 240]; data.cell.styles.fontStyle = 'bold'; }
+                                        else if (rowObj && rowObj.type === 'zone') { data.cell.styles.fillColor = [15, 23, 42]; data.cell.styles.textColor = [255, 255, 255]; data.cell.styles.fontStyle = 'bold'; }
+                                    }
+                                }
+                            });
+                            doc.save(`DAILY_DISCONNECTION_REPORT_${b.reportDateStr.replace(/[^0-9.]+/g, '_')}.pdf`);
+                        } catch (e) {
+                            alert('PDF export failed: ' + (e.message || e));
+                        } finally {
+                            pdfBtn.disabled = false;
+                        }
+                    });
                 }
             });
         })();
