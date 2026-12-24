@@ -5955,7 +5955,8 @@
                 const pdfBtn = document.getElementById('offReportPdfBtn');
                 if (pdfBtn) {
                     pdfBtn.addEventListener('click', async () => {
-                        if (!lastOfficialModel || !lastOfficialModel.flatRows || !lastOfficialModel.flatRows.length) return;
+                        const pdfModel = lastRenderedModel;
+                        if (!pdfModel || !pdfModel.flatRows || !pdfModel.flatRows.length) return;
                         pdfBtn.disabled = true;
                         try {
                             const loadS = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
@@ -5963,7 +5964,7 @@
                             if (!(window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable)) await loadS('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js');
                             const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
                             const pageW = doc.internal.pageSize.getWidth();
-                            const b = lastOfficialModel.banner;
+                            const b = pdfModel.banner;
                             doc.setFillColor(15, 23, 42);
                             doc.rect(0, 0, pageW, 48, 'F');
                             doc.setTextColor(255, 255, 255);
@@ -5973,21 +5974,20 @@
                             doc.setTextColor(203, 213, 225);
                             doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'} · ${b.shortClsStr}${b.osdThresholdStr} · Amounts in Rs. Lakhs`, 24, 36);
 
-                            const body = lastOfficialModel.flatRows
-                                .filter((r) => !(collapseOfficialCccs && r.type === 'ccc'))
-                                .map((r) => {
-                                    const m = r.metrics;
-                                    return [
-                                        r.type === 'ccc' ? r.code : '',
-                                        r.label,
-                                        m.targetNos.toLocaleString('en-IN'), fmtLac(m.targetLac),
-                                        m.cndNos > 0 ? m.cndNos.toLocaleString('en-IN') : '', m.cndNos > 0 ? fmtLac(m.cndLac) : '',
-                                        m.disconNos.toLocaleString('en-IN'), fmtLac(m.disconLac),
-                                        m.paidNos.toLocaleString('en-IN'), fmtLac(m.paidLac),
-                                        m.yetNos.toLocaleString('en-IN'), fmtLac(m.yetLac),
-                                        (m.targetNos > 0 ? m.pendingPct.toFixed(1) : '0.0') + '%'
-                                    ];
-                                });
+                            const visibleRows = pdfModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
+                            const body = visibleRows.map((r) => {
+                                const m = r.metrics;
+                                return [
+                                    r.type === 'ccc' ? r.code : '',
+                                    r.label,
+                                    m.targetNos.toLocaleString('en-IN'), fmtLac(m.targetLac),
+                                    m.cndNos > 0 ? m.cndNos.toLocaleString('en-IN') : '', m.cndNos > 0 ? fmtLac(m.cndLac) : '',
+                                    m.disconNos.toLocaleString('en-IN'), fmtLac(m.disconLac),
+                                    m.paidNos.toLocaleString('en-IN'), fmtLac(m.paidLac),
+                                    m.yetNos.toLocaleString('en-IN'), fmtLac(m.yetLac),
+                                    (m.targetNos > 0 ? m.pendingPct.toFixed(1) : '0.0') + '%'
+                                ];
+                            });
 
                             doc.autoTable({
                                 startY: 56,
@@ -6011,8 +6011,7 @@
                                 columnStyles: { 0: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' }, 10: { halign: 'right' }, 11: { halign: 'right' }, 12: { halign: 'right', fontStyle: 'bold' } },
                                 didParseCell: (data) => {
                                     if (data.section === 'body') {
-                                        const visible = lastOfficialModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
-                                        const rowObj = visible[data.row.index];
+                                        const rowObj = visibleRows[data.row.index];
                                         if (rowObj && rowObj.type === 'division') { data.cell.styles.fillColor = [241, 245, 249]; data.cell.styles.fontStyle = 'bold'; }
                                         else if (rowObj && rowObj.type === 'region') { data.cell.styles.fillColor = [226, 232, 240]; data.cell.styles.fontStyle = 'bold'; }
                                         else if (rowObj && rowObj.type === 'zone') { data.cell.styles.fillColor = [15, 23, 42]; data.cell.styles.textColor = [255, 255, 255]; data.cell.styles.fontStyle = 'bold'; }
