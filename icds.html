@@ -354,14 +354,9 @@
                 return !s || /^(-+|na|n\/a|nil|none|null)$/i.test(s);
             };
             const pick = (row, keys) => {
-                for (const k of keys) {
-                    if (row[k] != null && String(row[k]).trim() !== '') return String(row[k]).trim();
-                }
-                const normMap = {};
-                Object.keys(row).forEach((rk) => { normMap[rk.trim().toUpperCase()] = row[rk]; });
-                for (const k of keys) {
-                    const v = normMap[k.toUpperCase()];
-                    if (v != null && String(v).trim() !== '') return String(v).trim();
+                for (let i = 0; i < keys.length; i++) {
+                    const v = row[keys[i]];
+                    if (v != null && v !== '') return v;
                 }
                 return '';
             };
@@ -402,12 +397,15 @@
                 }
                 if (field !== '' || row.length) { row.push(field); if (row.length > 1 || row[0] !== '') rows.push(row); }
                 if (rows.length < 2) return [];
-                const headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, ''));
+                const headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, '').toUpperCase());
                 const out = [];
                 for (let r = 1; r < rows.length; r++) {
                     const obj = {};
                     const cols = rows[r];
-                    for (let c = 0; c < headers.length; c++) obj[headers[c]] = cols[c] != null ? cols[c] : '';
+                    for (let c = 0; c < headers.length; c++) {
+                        const v = cols[c];
+                        obj[headers[c]] = v != null ? v.trim() : '';
+                    }
                     out.push(obj);
                 }
                 return out;
@@ -834,26 +832,30 @@
                         const r2 = (Array.isArray(a) ? a : parseCsv(a || '')).map((x) => ({ ...x, __cat: 'A' }));
                         return r1.concat(r2);
                     };
+                    let paintedLen = 0;
                     if (!forceRefresh) {
                         const cached = await loadPair();
                         if (cached.length) {
+                            paintedLen = cached.length;
                             rawCombined = cached; buildRows(); populateFilters(); renderAll();
                             document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
                         }
                     }
                     if (forceRefresh && hub && hub.refresh) {
                         await Promise.all([hub.refresh('CACHE_ICDS_APLUS'), hub.refresh('CACHE_ICDS_A')]);
-                    } else if (hub && hub.waitForDataset) {
+                    } else if (!paintedLen && hub && hub.waitForDataset) {
                         await Promise.all([hub.waitForDataset('CACHE_ICDS_APLUS'), hub.waitForDataset('CACHE_ICDS_A')]);
                     }
-                    rawCombined = await loadPair();
-                    if (!rawCombined.length && hub && hub.refresh) {
-                        await Promise.all([hub.refresh('CACHE_ICDS_APLUS'), hub.refresh('CACHE_ICDS_A')]);
+                    if (!paintedLen || forceRefresh) {
                         rawCombined = await loadPair();
+                        if (!rawCombined.length && hub && hub.refresh) {
+                            await Promise.all([hub.refresh('CACHE_ICDS_APLUS'), hub.refresh('CACHE_ICDS_A')]);
+                            rawCombined = await loadPair();
+                        }
+                        buildRows();
+                        document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
+                        populateFilters(); renderAll();
                     }
-                    buildRows();
-                    document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
-                    populateFilters(); renderAll();
                 } catch (e) { statusEl.hidden = false; statusEl.textContent = 'Failed to load: ' + (e.message || e); }
             }
 
