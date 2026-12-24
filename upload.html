@@ -602,7 +602,8 @@
           const pubMsg = it.publishMsg ? '<p class="reason ' + (it.publishOk ? 'ok' : 'bad') + '" style="' + (it.publishOk ? 'color:var(--ok);font-weight:600;' : '') + '">' + esc(it.publishMsg) + '</p>' : '';
           const review = it.review;
           const confirm = review?.confirmOmitted.length > 0;
-          const disabled = navigator.onLine === false || it.busy || (confirm && !it.confirmed);
+          const anyChecking = items.some((x) => x.status === 'checking');
+          const disabled = navigator.onLine === false || it.busy || (confirm && !it.confirmed) || ((src && (src.key === 'accident' || src.key === 'eoffice' || src.key === 'unbilled_detail')) && anyChecking);
           const progHtml = (it.status === 'checking' && it.progress != null)
             ? '<div style="margin:6px 0 4px;"><div style="display:flex;justify-content:space-between;font-size:0.75rem;color:var(--muted);margin-bottom:3px;"><span>' + esc(it.progressLabel || 'Checking…') + '</span><strong style="font-variant-numeric:tabular-nums;">' + Math.round(it.progress) + '%</strong></div><div style="height:6px;border-radius:999px;background:var(--line);overflow:hidden;"><div style="height:100%;width:' + Math.min(100, Math.max(0, Math.round(it.progress))) + '%;background:var(--brand);transition:width 0.15s ease;"></div></div></div>'
             : '';
@@ -945,6 +946,10 @@
       async function publishAccidentItems(it, btn) {
         if (!window.MzoAccidentUpload) {
           showError('Accident parser not loaded. Reload and try again.');
+          return;
+        }
+        if (items.some((x) => x.status === 'checking')) {
+          showError('Please wait until all queued files finish checking before publishing.');
           return;
         }
         const batch = items.filter((x) => x.det && x.det.source === 'accident' && !x.publishOk);
