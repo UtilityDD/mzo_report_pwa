@@ -413,6 +413,49 @@
                 return out;
             }
 
+            function resolveIcdsOffice(cccCode, cccRaw, divRaw, regRaw) {
+                const scope = window.MzoScope;
+                let ccc = '';
+                if (scope && typeof scope.cccNameOf === 'function') {
+                    ccc = scope.cccNameOf(cccCode) || scope.cccNameOf(cccRaw) || '';
+                }
+                let region = '', division = '';
+                if (scope && typeof scope.parentOfCcc === 'function') {
+                    const p = (ccc && scope.parentOfCcc(ccc)) || (cccCode && scope.parentOfCcc(cccCode)) || (cccRaw && scope.parentOfCcc(cccRaw));
+                    if (p) {
+                        region = p.region || '';
+                        division = p.division || '';
+                        if (!ccc && p.ccc) ccc = p.ccc;
+                    }
+                }
+                if ((!region || !division) && scope && scope.HIERARCHY) {
+                    const clean = String(cccCode || '').replace(/\D+/g, '');
+                    const p3 = clean.slice(0, 3), p4 = clean.slice(0, 4);
+                    for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
+                        if (!region && rObj && String(rObj.prefix || '') === p3 && p3.length === 3) region = rName;
+                        const divs = (rObj && rObj.divisions) || {};
+                        for (const [dName, dObj] of Object.entries(divs)) {
+                            if (!division && dObj && String(dObj.prefix || '') === p4 && p4.length === 4) {
+                                division = dName;
+                                if (!region) region = rName;
+                            }
+                        }
+                    }
+                }
+                if (!region && regRaw) {
+                    const rr = String(regRaw).trim();
+                    if (/raiganj|uttar/i.test(rr)) region = 'Uttar Dinajpur';
+                    else if (/balurghat|dakshin/i.test(rr)) region = 'Dakshin Dinajpur';
+                    else if (/malda/i.test(rr)) region = 'Malda';
+                    else region = rr;
+                }
+                return {
+                    ccc: ccc || cccRaw || cccCode || 'Other',
+                    division: division || divRaw || 'Other Division',
+                    region: region || 'Other Region'
+                };
+            }
+
             function buildRows() {
                 const scoped = (window.MzoScope && typeof window.MzoScope.filterRows === 'function')
                     ? window.MzoScope.filterRows(rawCombined) : rawCombined;
@@ -421,10 +464,12 @@
                     const cat = row.__cat || 'A';
                     const awc = pick(row, ['AWC NAME', 'AWC', 'NAME OF AWC', 'AWC_NAME']) || ('AWC-' + (idx + 1));
                     const project = pick(row, ['PROJECT', 'ICDS PROJECT', 'BLOCK']);
-                    const ccc = pick(row, ['CCC', 'CCC NAME', 'CCC_NAME', 'SUPP_OFF']);
+                    const cccRaw = pick(row, ['CCC', 'CCC NAME', 'CCC_NAME', 'SUPP_OFF']);
                     const cccCode = pick(row, ['CCC_CODE', 'CCC CODE']);
-                    const division = pick(row, ['DIVISION', 'DIV']);
-                    const region = pick(row, ['REGION', 'DISTRICT']);
+                    const divRaw = pick(row, ['DIVISION', 'DIV']);
+                    const regRaw = pick(row, ['REGION', 'DISTRICT']);
+                    const off = resolveIcdsOffice(cccCode, cccRaw, divRaw, regRaw);
+                    const ccc = off.ccc, division = off.division, region = off.region;
                     const sl = pick(row, ['SL NO', 'SL. NO.', 'SL_NO', 'S.NO']);
                     const awcKey = [cat, cccCode || ccc, project, awc, sl].map((x) => String(x || '').trim().toUpperCase()).filter(Boolean).join('|');
 
@@ -766,7 +811,19 @@
 
             async function loadData(forceRefresh) {
                 try {
-                    const uProm = fetch('/api/icds/updates', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.ok ? r.json() : null).catch(() => null);
+                    // Fire VM updates overlay non-blocking in background so table paints immediately
+                    fetch('/api/icds/updates', { credentials: 'same-origin', cache: 'no-store' })
+                        .then((r) => r.ok ? r.json() : null)
+                        .then((uRes) => {
+                            if (!uRes || uRes.status !== 'success') return;
+                            vmUpdates = uRes.records || {};
+                            isAdmin = !!uRes.isAdmin;
+                            const rp = document.getElementById('icRolePill');
+                            rp.textContent = isAdmin ? 'Admin Edit' : 'CCC Update';
+                            rp.hidden = false;
+                            if (rawCombined.length) { buildRows(); renderAll(); }
+                        }).catch(() => {});
+
                     const hub = window.mzoDataHub;
                     const loadPair = async () => {
                         const [ap, a] = await Promise.all([
@@ -784,15 +841,10 @@
                             document.getElementById('icCountPill').textContent = fmtInt(allRows.length) + ' AWCs';
                         }
                     }
-                    const [uRes] = await Promise.all([
-                        uProm,
-                        forceRefresh && hub && hub.refresh ? Promise.all([hub.refresh('CACHE_ICDS_APLUS'), hub.refresh('CACHE_ICDS_A')]) :
-                            (hub && hub.waitForDataset ? Promise.all([hub.waitForDataset('CACHE_ICDS_APLUS'), hub.waitForDataset('CACHE_ICDS_A')]) : Promise.resolve())
-                    ]);
-                    if (uRes && uRes.status === 'success') {
-                        vmUpdates = uRes.records || {}; isAdmin = !!uRes.isAdmin;
-                        const rp = document.getElementById('icRolePill');
-                        rp.textContent = isAdmin ? 'Admin Edit' : 'CCC Update'; rp.hidden = false;
+                    if (forceRefresh && hub && hub.refresh) {
+                        await Promise.all([hub.refresh('CACHE_ICDS_APLUS'), hub.refresh('CACHE_ICDS_A')]);
+                    } else if (hub && hub.waitForDataset) {
+                        await Promise.all([hub.waitForDataset('CACHE_ICDS_APLUS'), hub.waitForDataset('CACHE_ICDS_A')]);
                     }
                     rawCombined = await loadPair();
                     if (!rawCombined.length && hub && hub.refresh) {

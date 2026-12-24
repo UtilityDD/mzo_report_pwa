@@ -102,6 +102,8 @@ const VM_DATASET_SLUGS = {
     CACHE_EOFFICE: 'eoffice',
     CACHE_UNBILLED_DETAIL_SUMMARY: 'unbilled_detail_summary',
     CACHE_UNBILLED_DETAIL_CONSUMERS: 'unbilled_detail_consumers',
+    CACHE_ICDS_APLUS: 'icds_aplus',
+    CACHE_ICDS_A: 'icds_a',
     CACHE_VENDORS: 'vendors',
     CACHE_COSTCENTER: 'costcenter'
 };
