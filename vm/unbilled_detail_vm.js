@@ -3,6 +3,20 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const mruLib = require('../lib/mzo_unbilled_mru');
+
+const PORTION_TO_CCC = (mruLib && mruLib.PORTION_TO_CCC) || {};
+
+function canonCcc(rawCcc, rawPortion, rawMru) {
+  const c = String(rawCcc || '').replace(/^"|"$/g, '').trim().toUpperCase();
+  if (/^\d{7}$/.test(c)) return c;
+  if (c && PORTION_TO_CCC[c]) return PORTION_TO_CCC[c];
+  const p = String(rawPortion || '').replace(/^"|"$/g, '').trim().toUpperCase();
+  if (p && PORTION_TO_CCC[p]) return PORTION_TO_CCC[p];
+  const m = String(rawMru || '').replace(/^"|"$/g, '').trim().toUpperCase();
+  if (m.length >= 2 && PORTION_TO_CCC[m.slice(0, 2)]) return PORTION_TO_CCC[m.slice(0, 2)];
+  return c;
+}
 
 const DATA_ROOT = String(process.env.MZO_ZONES_DATA_DIR || '/opt/mzo/data/zones');
 const ZONE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -57,6 +71,21 @@ function firstCol(line) {
   return (idx === -1 ? line : line.slice(0, idx)).replace(/^"|"$/g, '').trim();
 }
 
+// Resolves canonical 7-digit CCC code from a CSV row regardless of whether it was saved as 2-letter Portion or 7-digit code.
+// Summary header: CCC_CODE,PORTION,MRU,...  |  Consumer header: CCC_CODE,MRU,...
+function rowCccCode(line, isSummary) {
+  const parts = line.split(',');
+  const col0 = (parts[0] || '').replace(/^"|"$/g, '').trim();
+  const col1 = (parts[1] || '').replace(/^"|"$/g, '').trim();
+  const col2 = (parts[2] || '').replace(/^"|"$/g, '').trim();
+  return isSummary ? canonCcc(col0, col1, col2) : canonCcc(col0, '', col1);
+}
+
+function replaceFirstCol(line, newCcc) {
+  const idx = line.indexOf(',');
+  return idx === -1 ? newCcc : (newCcc + line.slice(idx));
+}
+
 function updateManifest(dir, slug, rows, bytes, reportDate, version) {
   const fp = path.join(dir, 'manifest.json');
   let mf = { zone: path.basename(dir), datasets: {} };
@@ -97,12 +126,12 @@ function recordDailyTrend(dir, summaryLines, reportDate) {
 
   for (let i = 0; i < summaryLines.length; i++) {
     const parts = summaryLines[i].split(',');
-    const ccc = (parts[0] || '').replace(/^"|"$/g, '').trim();
+    const ccc = rowCccCode(summaryLines[i], true);
     const unb = Number(parts[5]) || 0;
     if (!ccc || !unb) continue;
     zone += unb;
-    const reg = ccc.slice(0, 3);
-    const div = ccc.slice(0, 4);
+    const reg = /^\d{7}$/.test(ccc) ? ccc.slice(0, 3) : ccc;
+    const div = /^\d{7}$/.test(ccc) ? ccc.slice(0, 4) : ccc;
     if (reg) regions[reg] = (regions[reg] || 0) + unb;
     if (div) divisions[div] = (divisions[div] || 0) + unb;
     cccs[ccc] = (cccs[ccc] || 0) + unb;
@@ -150,7 +179,11 @@ async function handle(req, res, url) {
     let body;
     try { body = await readBody(req); } catch (e) { return sendJson(res, 400, { status: 'error', message: e.message }); }
 
-    const cccSet = new Set((Array.isArray(body.cccCodes) ? body.cccCodes : []).map((x) => String(x || '').trim()).filter(Boolean));
+    const cccSet = new Set(
+      (Array.isArray(body.cccCodes) ? body.cccCodes : [])
+        .map((x) => canonCcc(x, '', ''))
+        .filter(Boolean)
+    );
     if (!cccSet.size) return sendJson(res, 400, { status: 'error', message: 'cccCodes is required.' });
 
     const sumCsv = body.summaryGzipBase64
@@ -163,11 +196,21 @@ async function handle(req, res, url) {
     const sumRaw = sumCsv.split(/\r?\n/).filter((l) => l.trim());
     if (sumRaw.length < 2) return sendJson(res, 400, { status: 'error', message: 'Empty summary CSV.' });
     const sumHeader = sumRaw[0];
-    const sumIncoming = sumRaw.slice(1);
+    const sumIncoming = sumRaw.slice(1).map((l) => {
+      const code = rowCccCode(l, true);
+      if (code) cccSet.add(code);
+      return code ? replaceFirstCol(l, code) : l;
+    });
 
     const sumPath = path.join(dir, 'unbilled_detail_summary.csv.gz');
     const prevSum = readGzCsvLines(sumPath);
-    const keptSum = prevSum.lines.filter((l) => !cccSet.has(firstCol(l)));
+    // Normalize legacy 2-letter Portion keys on existing rows so re-uploading a CCC always replaces cleanly.
+    const keptSum = prevSum.lines
+      .map((l) => {
+        const code = rowCccCode(l, true);
+        return code ? replaceFirstCol(l, code) : l;
+      })
+      .filter((l) => !cccSet.has(rowCccCode(l, true)));
     const nextSum = keptSum.concat(sumIncoming);
     const version = String(Date.now());
     const reportDate = String(body.reportDate || '').trim();
@@ -176,10 +219,18 @@ async function handle(req, res, url) {
 
     const conRaw = conCsv.split(/\r?\n/).filter((l) => l.trim());
     const conHeader = conRaw[0] || 'CCC_CODE,MRU,CYCLE,CLASS,CA_NO,INST_NO,NAME,METER_NO,MR_STATUS,PLANNED_MR_DATE,OUTSORT,SBM_UPLOAD,MR_NOTE,REPORT_DATE';
-    const conIncoming = conRaw.slice(1);
+    const conIncoming = conRaw.slice(1).map((l) => {
+      const code = rowCccCode(l, false);
+      return code ? replaceFirstCol(l, code) : l;
+    });
     const conPath = path.join(dir, 'unbilled_detail_consumers.csv.gz');
     const prevCon = readGzCsvLines(conPath);
-    const keptCon = prevCon.lines.filter((l) => !cccSet.has(firstCol(l)));
+    const keptCon = prevCon.lines
+      .map((l) => {
+        const code = rowCccCode(l, false);
+        return code ? replaceFirstCol(l, code) : l;
+      })
+      .filter((l) => !cccSet.has(rowCccCode(l, false)));
     const nextCon = keptCon.concat(conIncoming);
     const conBytes = writeGzCsv(conPath, conHeader, nextCon);
     updateManifest(dir, 'unbilled_detail_consumers', nextCon.length, conBytes, reportDate, version);
