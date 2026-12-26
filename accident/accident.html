@@ -198,7 +198,8 @@
                 <div class="ac-brand">
                     <h1>Accident Analysis &amp; Pending Enquiry</h1>
                     <span class="ac-pill" id="acCountPill">Loading…</span>
-                    <span class="ac-pill ac-pill--muted" id="acOldMapPill" hidden>Old &amp; New Codes Unified</span>
+                    <span class="ac-pill ac-pill--muted" id="acRangePill" hidden></span>
+                    <span class="ac-pill ac-pill--muted" id="acUpdatedPill" hidden></span>
                 </div>
                 <div class="ac-actions">
                     <button type="button" class="ac-btn ac-filter-toggle" id="acFilterToggle" title="Filters"><i class="fas fa-filter"></i></button>
@@ -593,11 +594,28 @@
                 });
             }
 
+            function fmtDateNice(iso) {
+                const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+                if (!m) return iso || '';
+                const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                return `${Number(m[3])} ${mon[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+            }
+
+            function updateRangePill(rows) {
+                const el = document.getElementById('acRangePill');
+                if (!el) return;
+                const dates = rows.map((r) => String(r.accDate || '')).filter((d) => /^\d{4}-\d{2}-\d{2}/.test(d)).map((d) => d.slice(0, 10)).sort();
+                if (!dates.length) { el.hidden = true; return; }
+                el.textContent = `Period: ${fmtDateNice(dates[0])} – ${fmtDateNice(dates[dates.length - 1])}`;
+                el.hidden = false;
+            }
+
             function renderAll() {
                 document.querySelectorAll('.ac-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
                 const baseRows = getBaseFiltered();
                 renderKpis(baseRows);
                 const rows = applyKpiAndStage(baseRows);
+                updateRangePill(rows.length ? rows : allRows);
 
                 if (!allRows.length) {
                     statusEl.hidden = false; statusEl.textContent = 'No accident report records found. Upload Excel files in Upload Data.';
@@ -756,6 +774,17 @@
 
             async function loadData(forceRefresh) {
                 try {
+                    fetch('/api/accident/meta', { credentials: 'same-origin', cache: 'no-store' })
+                        .then((r) => r.ok ? r.json() : null)
+                        .then((m) => {
+                            if (!m) return;
+                            const rawDt = m.updatedAt || m.reportDate || '';
+                            if (!rawDt) return;
+                            const el = document.getElementById('acUpdatedPill');
+                            const iso = String(rawDt).slice(0, 10);
+                            if (el) { el.textContent = `Updated: ${fmtDateNice(iso)}`; el.hidden = false; }
+                        }).catch(() => {});
+
                     const hub = window.mzoDataHub;
                     if (!forceRefresh && hub && hub.get) {
                         const cached = await hub.get('CACHE_ACCIDENT');
@@ -763,7 +792,6 @@
                             allRows = normalizeRows(Array.isArray(cached) ? cached : parseCsv(cached));
                             if (allRows.length) {
                                 document.getElementById('acCountPill').textContent = fmtInt(allRows.length) + ' victims';
-                                document.getElementById('acOldMapPill').hidden = false;
                                 populateFilters(); renderAll();
                             }
                         }
@@ -774,7 +802,6 @@
                     if (live) {
                         allRows = normalizeRows(Array.isArray(live) ? live : parseCsv(live));
                         document.getElementById('acCountPill').textContent = fmtInt(allRows.length) + ' victims';
-                        document.getElementById('acOldMapPill').hidden = false;
                         populateFilters(); renderAll();
                     }
                 } catch (e) { statusEl.hidden = false; statusEl.textContent = 'Failed to load: ' + (e.message || e); }
