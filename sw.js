@@ -137,7 +137,8 @@
 // v513: Show entire Loss timeline markers and x-axis labels on homepage chart
 // v514: Merge North Malda -> Chanchal Div Total and South Malda -> Malda Div Total
 // v515: Disconnection per-sheet Official PDF export & full Consumer CSV export
-const CACHE_NAME = 'mzo-reports-cache-v515';
+// v516: Include class-wise Min OSD range in Official Report PDF header
+const CACHE_NAME = 'mzo-reports-cache-v516';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

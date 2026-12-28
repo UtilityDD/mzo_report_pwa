@@ -6005,14 +6005,38 @@
                                 const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
                                 const pageW = doc.internal.pageSize.getWidth();
                                 const b = pdfModel.banner;
+                                const vmFilters = (window._disconVmMeta && window._disconVmMeta.meta && window._disconVmMeta.meta.filtersUsed) || {};
+                                const slRows = sl.key === 'ALL' ? scopedRows : scopedRows.filter(sl.match);
+                                const classMinActual = {};
+                                slRows.forEach((row) => {
+                                    const cls = String(row.classDesc || '').trim().toUpperCase();
+                                    const osd = Number(row.outstandingOSD) || 0;
+                                    if (!cls || osd <= 0) return;
+                                    if (classMinActual[cls] == null || osd < classMinActual[cls]) classMinActual[cls] = osd;
+                                });
+                                const classMinMeta = {};
+                                Object.keys(vmFilters).forEach((k) => {
+                                    const parts = k.split(':');
+                                    const cls = String(parts[parts.length - 1] || '').trim().toUpperCase();
+                                    const v = Number(vmFilters[k] && vmFilters[k].minOsd) || 0;
+                                    if (!cls || v <= 0) return;
+                                    if (classMinMeta[cls] == null || v < classMinMeta[cls]) classMinMeta[cls] = v;
+                                });
+                                const presentClasses = Object.keys(classMinActual).sort();
+                                const minOsdParts = presentClasses.map((cls) => {
+                                    const val = classMinMeta[cls] != null ? classMinMeta[cls] : Math.round(classMinActual[cls]);
+                                    const tag = shortClassTag(cls) || cls;
+                                    return `${tag} >= Rs.${val.toLocaleString('en-IN')}`;
+                                });
+                                const minOsdLabel = minOsdParts.length ? minOsdParts.join(', ') : (b.osdThresholdStr ? `${b.shortClsStr}${b.osdThresholdStr}` : '');
                                 doc.setFillColor(15, 23, 42);
-                                doc.rect(0, 0, pageW, 48, 'F');
+                                doc.rect(0, 0, pageW, 50, 'F');
                                 doc.setTextColor(255, 255, 255);
                                 doc.setFontSize(13); doc.setFont(undefined, 'bold');
                                 doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper} (${sl.sheetName})`, 24, 21);
-                                doc.setFontSize(8.5); doc.setFont(undefined, 'normal');
+                                doc.setFontSize(8.2); doc.setFont(undefined, 'normal');
                                 doc.setTextColor(203, 213, 225);
-                                doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'} · ${b.shortClsStr}${b.osdThresholdStr} · Amounts in Rs. Lakhs`, 24, 36);
+                                doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'}${minOsdLabel ? ' · Min OSD: ' + minOsdLabel : ''} · Amounts in Rs. Lakhs`, 24, 37);
 
                                 const visibleRows = pdfModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
                                 const body = visibleRows.map((r) => {
