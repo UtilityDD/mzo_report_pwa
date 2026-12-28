@@ -4226,8 +4226,14 @@
 
             let csvRows = [];
             
-            // Header columns
-            const headers = ['Consumer ID', 'Name', 'Address', 'Region', 'Division', 'CCC Code', 'CCC Name', 'Class Desc', 'Tariff Class', 'Outstanding OSD', 'Paid Amount', 'PAID/DISCON DATE', 'Status', 'Remarks'];
+            // Header columns (all visible columns + full consumer data)
+            const headers = [
+                'Consumer ID', 'Name', 'Address', 'Region', 'Division',
+                'CCC Code', 'CCC Name', 'MRU', 'Meter No', 'Class Desc',
+                'OSD', 'Paid Amount', 'Recovered Amount',
+                'PAID/DISCON DATE', 'Paid Date', 'Discon Date', 'Base Date',
+                'Status', 'Reconnect Needed', 'Remarks'
+            ];
             csvRows.push(headers.map(h => `"${h}"`).join(','));
 
             filtered.forEach(c => {
@@ -4239,12 +4245,18 @@
                     c.divisionName,
                     c.cccCode,
                     c.cccName,
+                    c.mru || '',
+                    c.meterNo || '',
                     c.classDesc,
-                    c.tariffClass,
                     c.outstandingOSD,
                     c.finalPaidAmount,
+                    c.recoveredAmount != null ? c.recoveredAmount : '',
                     c.dateStr,
+                    c.paidDate || '',
+                    c.disconDate || '',
+                    c.baseDate || '',
                     c.status,
+                    c.reconnectNeeded ? 'Yes' : 'No',
                     c.remarks
                 ];
                 csvRows.push(values.map(v => {
@@ -4262,7 +4274,9 @@
             
             // Create descriptive name based on current drilldown
             let filename = "disconnection_activity_all.csv";
-            if (currentHierarchyPath.ccc) {
+            if (currentHierarchyPath.mru) {
+                filename = `disconnection_${currentHierarchyPath.mru}_mru.csv`;
+            } else if (currentHierarchyPath.ccc) {
                 filename = `disconnection_${currentHierarchyPath.ccc}_ccc.csv`;
             } else if (currentHierarchyPath.division) {
                 filename = `disconnection_${currentHierarchyPath.division}_division.csv`;
@@ -5955,74 +5969,112 @@
                 const pdfBtn = document.getElementById('offReportPdfBtn');
                 if (pdfBtn) {
                     pdfBtn.addEventListener('click', async () => {
-                        const pdfModel = lastRenderedModel;
-                        if (!pdfModel || !pdfModel.flatRows || !pdfModel.flatRows.length) return;
+                        const scopedRows = getScopedBaseRows();
+                        if (!scopedRows.length) {
+                            alert('No data available to export.');
+                            return;
+                        }
+                        const origHtml = pdfBtn.innerHTML;
                         pdfBtn.disabled = true;
+                        pdfBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
                         try {
                             const loadS = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
                             if (!(window.jspdf && window.jspdf.jsPDF)) await loadS('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
                             if (!(window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable)) await loadS('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js');
-                            const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-                            const pageW = doc.internal.pageSize.getWidth();
-                            const b = pdfModel.banner;
-                            doc.setFillColor(15, 23, 42);
-                            doc.rect(0, 0, pageW, 48, 'F');
-                            doc.setTextColor(255, 255, 255);
-                            doc.setFontSize(13); doc.setFont(undefined, 'bold');
-                            doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper}`, 24, 21);
-                            doc.setFontSize(8.5); doc.setFont(undefined, 'normal');
-                            doc.setTextColor(203, 213, 225);
-                            doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'} · ${b.shortClsStr}${b.osdThresholdStr} · Amounts in Rs. Lakhs`, 24, 36);
 
-                            const visibleRows = pdfModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
-                            const body = visibleRows.map((r) => {
-                                const m = r.metrics;
-                                return [
-                                    r.type === 'ccc' ? r.code : '',
-                                    r.label,
-                                    m.targetNos.toLocaleString('en-IN'), fmtLac(m.targetLac),
-                                    m.cndNos > 0 ? m.cndNos.toLocaleString('en-IN') : '', m.cndNos > 0 ? fmtLac(m.cndLac) : '',
-                                    m.disconNos.toLocaleString('en-IN'), fmtLac(m.disconLac),
-                                    m.paidNos.toLocaleString('en-IN'), fmtLac(m.paidLac),
-                                    m.yetNos.toLocaleString('en-IN'), fmtLac(m.yetLac),
-                                    (m.targetNos > 0 ? m.pendingPct.toFixed(1) : '0.0') + '%'
-                                ];
-                            });
+                            const toShortDateTag = (raw) => {
+                                const s = String(raw || '').trim();
+                                let m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/.exec(s);
+                                if (m) return `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}-${m[3].slice(-2)}`;
+                                m = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/.exec(s);
+                                if (m) return `${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}-${m[1].slice(-2)}`;
+                                return s.replace(/[^0-9A-Za-z-]+/g, '_').replace(/^_+|_+$/g, '') || 'DATE';
+                            };
 
-                            doc.autoTable({
-                                startY: 56,
-                                head: [
-                                    [
-                                        { content: 'Code', rowSpan: 2 },
-                                        { content: 'Office / CCC', rowSpan: 2 },
-                                        { content: 'TARGET SET', colSpan: 2 },
-                                        { content: 'COULD NOT BE DISCON.', colSpan: 2 },
-                                        { content: 'DISCONNECTED', colSpan: 2 },
-                                        { content: 'PAYMENT REALIZED', colSpan: 2 },
-                                        { content: 'YET TO BE DISCON.', colSpan: 2 },
-                                        { content: 'Pend %', rowSpan: 2 }
+                            const rawSlices = getOfficialSlices(scopedRows);
+                            const fixedSlices = rawSlices.filter((s) => s.key === 'ALL' || s.key === 'IND_COM');
+                            const clsSlices = rawSlices.filter((s) => s.key !== 'ALL' && s.key !== 'IND_COM')
+                                .sort((a, b) => (a._sheetSort || 0) - (b._sheetSort || 0));
+                            const orderedSlices = fixedSlices.concat(clsSlices);
+
+                            for (let idx = 0; idx < orderedSlices.length; idx++) {
+                                const sl = orderedSlices[idx];
+                                const pdfModel = buildOfficialModel(sl, scopedRows);
+                                if (!pdfModel || !pdfModel.flatRows || !pdfModel.flatRows.length) continue;
+
+                                const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+                                const pageW = doc.internal.pageSize.getWidth();
+                                const b = pdfModel.banner;
+                                doc.setFillColor(15, 23, 42);
+                                doc.rect(0, 0, pageW, 48, 'F');
+                                doc.setTextColor(255, 255, 255);
+                                doc.setFontSize(13); doc.setFont(undefined, 'bold');
+                                doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper} (${sl.sheetName})`, 24, 21);
+                                doc.setFontSize(8.5); doc.setFont(undefined, 'normal');
+                                doc.setTextColor(203, 213, 225);
+                                doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'} · ${b.shortClsStr}${b.osdThresholdStr} · Amounts in Rs. Lakhs`, 24, 36);
+
+                                const visibleRows = pdfModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
+                                const body = visibleRows.map((r) => {
+                                    const m = r.metrics;
+                                    return [
+                                        r.type === 'ccc' ? r.code : '',
+                                        r.label,
+                                        m.targetNos.toLocaleString('en-IN'), fmtLac(m.targetLac),
+                                        m.cndNos > 0 ? m.cndNos.toLocaleString('en-IN') : '', m.cndNos > 0 ? fmtLac(m.cndLac) : '',
+                                        m.disconNos.toLocaleString('en-IN'), fmtLac(m.disconLac),
+                                        m.paidNos.toLocaleString('en-IN'), fmtLac(m.paidLac),
+                                        m.yetNos.toLocaleString('en-IN'), fmtLac(m.yetLac),
+                                        (m.targetNos > 0 ? m.pendingPct.toFixed(1) : '0.0') + '%'
+                                    ];
+                                });
+
+                                doc.autoTable({
+                                    startY: 56,
+                                    head: [
+                                        [
+                                            { content: 'Code', rowSpan: 2 },
+                                            { content: 'Office / CCC', rowSpan: 2 },
+                                            { content: 'TARGET SET', colSpan: 2 },
+                                            { content: 'COULD NOT BE DISCON.', colSpan: 2 },
+                                            { content: 'DISCONNECTED', colSpan: 2 },
+                                            { content: 'PAYMENT REALIZED', colSpan: 2 },
+                                            { content: 'YET TO BE DISCON.', colSpan: 2 },
+                                            { content: 'Pend %', rowSpan: 2 }
+                                        ],
+                                        ['NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)']
                                     ],
-                                    ['NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)']
-                                ],
-                                body,
-                                margin: { left: 20, right: 20, bottom: 24 },
-                                styles: { fontSize: 7.2, cellPadding: 3, lineColor: [203, 213, 225], lineWidth: 0.4 },
-                                headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center', fontSize: 7 },
-                                columnStyles: { 0: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' }, 10: { halign: 'right' }, 11: { halign: 'right' }, 12: { halign: 'right', fontStyle: 'bold' } },
-                                didParseCell: (data) => {
-                                    if (data.section === 'body') {
-                                        const rowObj = visibleRows[data.row.index];
-                                        if (rowObj && rowObj.type === 'division') { data.cell.styles.fillColor = [241, 245, 249]; data.cell.styles.fontStyle = 'bold'; }
-                                        else if (rowObj && rowObj.type === 'region') { data.cell.styles.fillColor = [226, 232, 240]; data.cell.styles.fontStyle = 'bold'; }
-                                        else if (rowObj && rowObj.type === 'zone') { data.cell.styles.fillColor = [15, 23, 42]; data.cell.styles.textColor = [255, 255, 255]; data.cell.styles.fontStyle = 'bold'; }
+                                    body,
+                                    margin: { left: 20, right: 20, bottom: 24 },
+                                    styles: { fontSize: 7.2, cellPadding: 3, lineColor: [203, 213, 225], lineWidth: 0.4 },
+                                    headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center', fontSize: 7 },
+                                    columnStyles: { 0: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' }, 10: { halign: 'right' }, 11: { halign: 'right' }, 12: { halign: 'right', fontStyle: 'bold' } },
+                                    didParseCell: (data) => {
+                                        if (data.section === 'body') {
+                                            const rowObj = visibleRows[data.row.index];
+                                            if (rowObj && rowObj.type === 'division') { data.cell.styles.fillColor = [241, 245, 249]; data.cell.styles.fontStyle = 'bold'; }
+                                            else if (rowObj && rowObj.type === 'region') { data.cell.styles.fillColor = [226, 232, 240]; data.cell.styles.fontStyle = 'bold'; }
+                                            else if (rowObj && rowObj.type === 'zone') { data.cell.styles.fillColor = [15, 23, 42]; data.cell.styles.textColor = [255, 255, 255]; data.cell.styles.fontStyle = 'bold'; }
+                                        }
                                     }
+                                });
+
+                                const sheetTag = String(sl.sheetName || sl.key || 'REPORT')
+                                    .toUpperCase()
+                                    .replace(/\+/g, '_')
+                                    .replace(/[^A-Z0-9]+/g, '_')
+                                    .replace(/^_+|_+$/g, '');
+                                const shortDt = toShortDateTag(b.reportDateStr);
+                                doc.save(`DISCON_${sheetTag}_${shortDt}.pdf`);
+                                if (idx < orderedSlices.length - 1) {
+                                    await new Promise((res) => setTimeout(res, 350));
                                 }
-                            });
-                            doc.save(`DAILY_DISCONNECTION_REPORT_${b.reportDateStr.replace(/[^0-9.]+/g, '_')}.pdf`);
+                            }
                         } catch (e) {
                             alert('PDF export failed: ' + (e.message || e));
                         } finally {
                             pdfBtn.disabled = false;
+                            pdfBtn.innerHTML = origHtml;
                         }
                     });
                 }
