@@ -8365,7 +8365,7 @@
     const lossParams = ["CUM. INPUT (MU)", "CUM. DEMAND(MU)", "CUM. COLLEC. (MU)", "CUM. AT&C LOSS", "CUM. DIST. LOSS", "COLL. EFF."];
     const lossParamMap = { "CUM. AT&C LOSS": "AT&C Loss" };
 
-    const LOSS_CHART_CACHE_KEY = 'mzo_home_loss_cache_v1';
+    const LOSS_CHART_CACHE_KEY = 'mzo_home_loss_cache_v2';
     window._homepageLossData = null;
     let _silentLossRefreshScheduled = false;
 
@@ -8439,17 +8439,36 @@
       });
     }
 
+    function lossCsvSignature(csv) {
+      if (!csv) return '';
+      return csv.length + ':' + csv.slice(-400);
+    }
+
     function scheduleSilentLossRefresh() {
       if (_silentLossRefreshScheduled) return;
       _silentLossRefreshScheduled = true;
-      const idleCallback = window.requestIdleCallback || ((cb) => setTimeout(cb, 3500));
+      const idleCallback = window.requestIdleCallback || ((cb) => setTimeout(cb, 2500));
       idleCallback(async () => {
         try {
-          if (!window.mzoDataHub || typeof window.mzoDataHub._peek !== 'function') return;
-          const peeked = await window.mzoDataHub._peek('CACHE_LOSS');
-          if (peeked && (!window._lastLossCsvLen || peeked.length !== window._lastLossCsvLen)) {
-            window._lastLossCsvLen = peeked.length;
-            parseAndRenderLossCsv(peeked);
+          if (!window.mzoDataHub) return;
+          if (typeof window.mzoDataHub._peek === 'function') {
+            const peeked = await window.mzoDataHub._peek('CACHE_LOSS');
+            const pSig = lossCsvSignature(peeked);
+            if (peeked && pSig !== window._lastLossCsvSig) {
+              window._lastLossCsvSig = pSig;
+              parseAndRenderLossCsv(peeked);
+            }
+          }
+          if (navigator.onLine !== false && typeof window.mzoDataHub.get === 'function') {
+            if (typeof window.mzoDataHub.waitForDataset === 'function') {
+              await window.mzoDataHub.waitForDataset('CACHE_LOSS');
+            }
+            const fresh = await window.mzoDataHub.get('CACHE_LOSS');
+            const fSig = lossCsvSignature(fresh);
+            if (fresh && fSig !== window._lastLossCsvSig) {
+              window._lastLossCsvSig = fSig;
+              parseAndRenderLossCsv(fresh);
+            }
           }
         } catch (_) {}
       });
@@ -8496,7 +8515,7 @@
       }
 
       if (csvData) {
-        window._lastLossCsvLen = csvData.length;
+        window._lastLossCsvSig = lossCsvSignature(csvData);
         parseAndRenderLossCsv(csvData);
         if (!isBackground) {
           scheduleSilentLossRefresh();
