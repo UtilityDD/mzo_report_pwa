@@ -140,7 +140,8 @@
 // v516: Include class-wise Min OSD range in Official Report PDF header
 // v517: Billing Progress Agency-wise highlighted tab & compact PDF summary
 // v518: Disconnection Official PDF executive design with KPI strip and Top/Bottom 3 performers
-const CACHE_NAME = 'mzo-reports-cache-v518';
+// v519: Remove SBM Upload column from Unbilled Consumers report table
+const CACHE_NAME = 'mzo-reports-cache-v519';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
