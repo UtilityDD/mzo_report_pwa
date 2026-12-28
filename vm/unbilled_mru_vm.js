@@ -85,6 +85,128 @@ function loadExistingRows(zoneId) {
   }
 }
 
+function rowCcc(row) {
+  return mruParser.canonCcc(row && row.CCC_CODE, row && row.PORTION, row && row.MRU);
+}
+
+function sortMruRows(rows) {
+  return rows.slice().sort((a, b) => {
+    const ca = String(a.CCC_CODE || ''), cb = String(b.CCC_CODE || '');
+    if (ca !== cb) return ca.localeCompare(cb);
+    return String(a.MRU || '').localeCompare(String(b.MRU || ''));
+  });
+}
+
+function latestReportDateIso(rows) {
+  let latestDateIso = '';
+  for (const r of rows) {
+    const iso = mruParser.dotToIso(r.REPORT_DATE) || '';
+    if (iso > latestDateIso) latestDateIso = iso;
+  }
+  return latestDateIso;
+}
+
+function rebuildMetaFromRows(zoneId, rows, prevMeta, uploadedBy, nowIso, incomingCccs) {
+  const meta = prevMeta && typeof prevMeta === 'object' ? prevMeta : { zoneId, cccs: {} };
+  if (!meta.cccs || typeof meta.cccs !== 'object') meta.cccs = {};
+  const byCcc = {};
+  for (const r of rows) {
+    const ccc = rowCcc(r);
+    if (!ccc) continue;
+    if (!byCcc[ccc]) byCcc[ccc] = [];
+    byCcc[ccc].push(r);
+  }
+  const nextCccs = {};
+  for (const ccc of Object.keys(byCcc).sort()) {
+    const rowsForCcc = byCcc[ccc];
+    const prev = meta.cccs[ccc] || meta.cccs[rowsForCcc[0] && rowsForCcc[0].PORTION] || {};
+    const incoming = incomingCccs && incomingCccs.has(ccc);
+    const repDt = (rowsForCcc[0] && rowsForCcc[0].REPORT_DATE) || prev.reportDate || '';
+    nextCccs[ccc] = {
+      portion: (rowsForCcc[0] && rowsForCcc[0].PORTION) || prev.portion || '',
+      reportDate: repDt,
+      reportDateIso: mruParser.dotToIso(repDt) || prev.reportDateIso || todayIstIso(),
+      mrSchedule: (rowsForCcc[0] && rowsForCcc[0].MR_SCHEDULE) || prev.mrSchedule || '',
+      mruCount: rowsForCcc.length,
+      billableCon: rowsForCcc.reduce((s, r) => s + (Number(r.BILLABLE_CON) || 0), 0),
+      billedTotal: rowsForCcc.reduce((s, r) => s + (Number(r.BILLED_TOTAL) || 0), 0),
+      unbilledTotal: rowsForCcc.reduce((s, r) => s + (Number(r.UNBILLED_TOTAL) || 0), 0),
+      uploadedBy: incoming ? uploadedBy : (prev.uploadedBy || uploadedBy || ''),
+      uploadedAt: incoming ? nowIso : (prev.uploadedAt || nowIso)
+    };
+  }
+  meta.zoneId = zoneId;
+  meta.cccs = nextCccs;
+  meta.updatedAt = nowIso;
+  meta.totalCccs = Object.keys(nextCccs).length;
+  meta.totalMrus = rows.length;
+  return meta;
+}
+
+function writeUnbilledSnapshot(zoneId, rows, opts) {
+  const z = String(zoneId || 'malda').trim().toLowerCase();
+  const nowIso = (opts && opts.nowIso) || new Date().toISOString();
+  const uploadedBy = String((opts && opts.uploadedBy) || 'repair').trim();
+  const incomingCccs = (opts && opts.incomingCccs) || new Set();
+  const zoneDir = path.join(ZONES_DIR(), z);
+  fs.mkdirSync(zoneDir, { recursive: true });
+
+  const merged = sortMruRows(mruParser.dedupeMruRows(rows));
+  const csvText = mruParser.rowsToCsv(merged);
+  const gzBuf = zlib.gzipSync(Buffer.from(csvText, 'utf8'));
+  const sha256 = crypto.createHash('sha256').update(gzBuf).digest('hex');
+  const version = 'z:' + sha256.slice(0, 16);
+  writeAtomic(path.join(zoneDir, 'unbilled.csv.gz'), gzBuf);
+
+  const metaPath = path.join(zoneDir, 'unbilled_meta.json');
+  const prevMeta = readJson(metaPath, { zoneId: z, cccs: {}, updatedAt: nowIso });
+  const meta = rebuildMetaFromRows(z, merged, prevMeta, uploadedBy, nowIso, incomingCccs);
+  meta.version = version;
+  writeAtomic(metaPath, JSON.stringify(meta, null, 2));
+
+  const latestDateIso = latestReportDateIso(merged) || todayIstIso();
+  const manifestPath = path.join(zoneDir, 'manifest.json');
+  const manifest = readJson(manifestPath, { zoneId: z, updatedAt: nowIso, datasets: {} });
+  if (!manifest.datasets) manifest.datasets = {};
+  manifest.updatedAt = nowIso;
+  manifest.datasets.unbilled = {
+    file: 'unbilled.csv.gz',
+    version,
+    sha256,
+    rows: merged.length,
+    bytes: gzBuf.length,
+    reportDate: latestDateIso,
+    lastScope: 'ccc',
+    updatedAt: nowIso
+  };
+  writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
+
+  const trendDays = recordDailyTrend(zoneDir, merged, latestDateIso);
+  return { merged, version, meta, latestDateIso, trendDays, sha256, gzBuf };
+}
+
+function repairStoredUnbilled(zoneId) {
+  const z = String(zoneId || 'malda').trim().toLowerCase();
+  if (!ZONE_RE.test(z)) return { repaired: false, rows: 0 };
+  const existing = loadExistingRows(z);
+  if (!existing.length) return { repaired: false, rows: 0 };
+  const clean = mruParser.dedupeMruRows(existing);
+  let dirty = existing.length !== clean.length;
+  if (!dirty) {
+    for (let i = 0; i < existing.length; i++) {
+      const raw = existing[i];
+      const norm = mruParser.normalizeMruRow(raw);
+      if (String(raw.CCC_CODE || '').trim() !== norm.CCC_CODE || String(raw.MRU || '').trim().toUpperCase() !== norm.MRU) {
+        dirty = true;
+        break;
+      }
+    }
+  }
+  if (!dirty) return { repaired: false, rows: clean.length };
+  const written = writeUnbilledSnapshot(z, clean, { uploadedBy: 'repair' });
+  return { repaired: true, rows: written.merged.length, version: written.version };
+}
+
 function recordDailyTrend(zoneDir, allRows, dayIso) {
   const trendPath = path.join(zoneDir, 'unbilled_trends.json');
   const store = readJson(trendPath, { days: [] });
@@ -99,8 +221,8 @@ function recordDailyTrend(zoneDir, allRows, dayIso) {
     map[key].u += u;
   };
 
-  for (const r of allRows) {
-    const code = String(r.CCC_CODE || '').trim();
+  for (const r of mruParser.dedupeMruRows(allRows)) {
+    const code = rowCcc(r);
     const b = Number(r.BILLABLE_CON) || 0;
     const bd = Number(r.BILLED_TOTAL) || 0;
     const u = Number(r.UNBILLED_TOTAL) || 0;
@@ -125,8 +247,11 @@ function recordDailyTrend(zoneDir, allRows, dayIso) {
 function publishScopedMru(zoneId, payload) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
   if (!ZONE_RE.test(z)) throw Object.assign(new Error('Invalid zoneId'), { status: 400 });
-  const incomingRows = Array.isArray(payload.rows) ? payload.rows : [];
-  if (!incomingRows.length) throw Object.assign(new Error('No MRU rows provided.'), { status: 400 });
+  const rawIncoming = Array.isArray(payload.rows) ? payload.rows : [];
+  if (!rawIncoming.length) throw Object.assign(new Error('No MRU rows provided.'), { status: 400 });
+
+  const incomingRows = mruParser.dedupeMruRows(rawIncoming);
+  if (!incomingRows.length) throw Object.assign(new Error('No valid MRU rows provided.'), { status: 400 });
 
   const uploadedBy = String(payload.uploadedBy || 'user').trim();
   const nowIso = new Date().toISOString();
@@ -135,88 +260,30 @@ function publishScopedMru(zoneId, payload) {
 
   const incomingCccs = new Set();
   for (const r of incomingRows) {
-    const c = String(r.CCC_CODE || '').trim();
+    const c = rowCcc(r);
     if (c) incomingCccs.add(c);
   }
   if (!incomingCccs.size) throw Object.assign(new Error('No valid CCC_CODE in rows.'), { status: 400 });
 
-  // Scoped Upsert: keep all other CCCs untouched, replace only CCCs in this upload
-  const existing = loadExistingRows(z);
-  const kept = existing.filter((r) => !incomingCccs.has(String(r.CCC_CODE || '').trim()));
-  const merged = kept.concat(incomingRows);
-  merged.sort((a, b) => {
-    const ca = String(a.CCC_CODE || ''), cb = String(b.CCC_CODE || '');
-    if (ca !== cb) return ca.localeCompare(cb);
-    return String(a.MRU || '').localeCompare(String(b.MRU || ''));
+  // Scoped upsert: drop every stored row for an incoming CCC, including legacy
+  // 2-letter Portion keys, then keep one row per canonical CCC + MRU.
+  const existing = mruParser.dedupeMruRows(loadExistingRows(z));
+  const kept = existing.filter((r) => !incomingCccs.has(rowCcc(r)));
+  const written = writeUnbilledSnapshot(z, kept.concat(incomingRows), {
+    uploadedBy,
+    nowIso,
+    incomingCccs
   });
-
-  const csvText = mruParser.rowsToCsv(merged);
-  const gzBuf = zlib.gzipSync(Buffer.from(csvText, 'utf8'));
-  const sha256 = crypto.createHash('sha256').update(gzBuf).digest('hex');
-  const version = 'z:' + sha256.slice(0, 16);
-
-  writeAtomic(path.join(zoneDir, 'unbilled.csv.gz'), gzBuf);
-
-  // Per-CCC date & stats metadata
-  const metaPath = path.join(zoneDir, 'unbilled_meta.json');
-  const meta = readJson(metaPath, { zoneId: z, cccs: {}, updatedAt: nowIso });
-  if (!meta.cccs || typeof meta.cccs !== 'object') meta.cccs = {};
-
-  let latestDateIso = '';
-  for (const ccc of incomingCccs) {
-    const rowsForCcc = incomingRows.filter((r) => String(r.CCC_CODE || '').trim() === ccc);
-    const repDt = (rowsForCcc[0] && rowsForCcc[0].REPORT_DATE) || '';
-    const mrSched = (rowsForCcc[0] && rowsForCcc[0].MR_SCHEDULE) || '';
-    const iso = mruParser.dotToIso(repDt) || todayIstIso();
-    if (iso > latestDateIso) latestDateIso = iso;
-    meta.cccs[ccc] = {
-      portion: (rowsForCcc[0] && rowsForCcc[0].PORTION) || '',
-      reportDate: repDt,
-      reportDateIso: iso,
-      mrSchedule: mrSched,
-      mruCount: rowsForCcc.length,
-      billableCon: rowsForCcc.reduce((s, r) => s + (Number(r.BILLABLE_CON) || 0), 0),
-      billedTotal: rowsForCcc.reduce((s, r) => s + (Number(r.BILLED_TOTAL) || 0), 0),
-      unbilledTotal: rowsForCcc.reduce((s, r) => s + (Number(r.UNBILLED_TOTAL) || 0), 0),
-      uploadedBy,
-      uploadedAt: nowIso
-    };
-  }
-  meta.updatedAt = nowIso;
-  meta.version = version;
-  meta.totalCccs = Object.keys(meta.cccs).length;
-  meta.totalMrus = merged.length;
-  writeAtomic(metaPath, JSON.stringify(meta, null, 2));
-
-  // Update zone manifest.json atomically so DataHub picks up the new version
-  const manifestPath = path.join(zoneDir, 'manifest.json');
-  const manifest = readJson(manifestPath, { zoneId: z, updatedAt: nowIso, datasets: {} });
-  if (!manifest.datasets) manifest.datasets = {};
-  manifest.updatedAt = nowIso;
-  manifest.datasets.unbilled = {
-    file: 'unbilled.csv.gz',
-    version,
-    sha256,
-    rows: merged.length,
-    bytes: gzBuf.length,
-    reportDate: latestDateIso || todayIstIso(),
-    lastScope: 'ccc',
-    updatedAt: nowIso
-  };
-  writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
-
-  // Record 1 daily snapshot per calendar day (latest wins)
-  const trendDays = recordDailyTrend(zoneDir, merged, latestDateIso || todayIstIso());
 
   return {
     status: 'success',
-    version,
+    version: written.version,
     updatedCccs: [...incomingCccs].sort(),
     rowsIncoming: incomingRows.length,
-    rowsTotal: merged.length,
-    totalCccs: meta.totalCccs,
-    reportDate: latestDateIso || todayIstIso(),
-    trendDays,
+    rowsTotal: written.merged.length,
+    totalCccs: written.meta.totalCccs,
+    reportDate: written.latestDateIso || todayIstIso(),
+    trendDays: written.trendDays,
     updatedAt: nowIso
   };
 }
@@ -240,10 +307,12 @@ async function handle(req, res, url) {
     const zoneDir = path.join(ZONES_DIR(), zoneId);
 
     if (req.method === 'GET' && pathname === '/api/unbilled-vm/meta') {
+      repairStoredUnbilled(zoneId);
       const meta = readJson(path.join(zoneDir, 'unbilled_meta.json'), { zoneId, cccs: {}, totalCccs: 0, totalMrus: 0 });
       return jsonOut(res, 200, { status: 'success', meta });
     }
     if (req.method === 'GET' && pathname === '/api/unbilled-vm/trends') {
+      repairStoredUnbilled(zoneId);
       const trends = readJson(path.join(zoneDir, 'unbilled_trends.json'), { days: [] });
       return jsonOut(res, 200, { status: 'success', zoneId, days: trends.days || [] });
     }
@@ -258,4 +327,4 @@ async function handle(req, res, url) {
   }
 }
 
-module.exports = { handle, publishScopedMru };
+module.exports = { handle, publishScopedMru, repairStoredUnbilled };

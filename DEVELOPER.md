@@ -401,6 +401,12 @@ Malda, Chanchal, Gazole, Islampur, Raiganj, and Balurghat keep the shared sheet 
 
 `advance_division.html` and `advance_division.js` are in `PRECACHE_ASSETS`. Those two, plus `/adv_malda.html`, `/adv_chanchal.html`, `/adv_gazole.html`, `/adv_islampur.html`, `/adv_raiganj.html`, `/adv_balurghat.html`, `/adv_buniadpur.html`, and `/advance_divsion.html`, are network-first.
 
+## Billing Progress
+
+Page: `billing/unbilled.html` (DataHub `CACHE_UNBILLED` → VM dataset `unbilled`). Authorized users upload SAP Summary Order/Bill Status `WP*.TXT` files from the report page or Upload Center. The browser parses them with `lib/mzo_unbilled_mru.js` and posts MRU rows to `POST /api/unbilled/publish-mru-vm`. The VM writes `/opt/mzo/data/zones/<zone>/unbilled.csv.gz` and `unbilled_trends.json`.
+
+Keep one row per canonical 7-digit CCC + MRU. `canonCcc` maps a 2-letter Portion (`CG`) to the office code (`6611101`). Publish replaces every stored row for an incoming CCC, including legacy Portion keys, then drops duplicate MRUs. The same uniqueness runs in the parser, Vercel publish route, VM upsert, `rowsToCsv`, and the report page before KPI totals. A stored snapshot that already has duplicate MRU rows is rewritten on the next VM meta/trends read or publish. Do not ingest the older Google Sheet CCC summary into this MRU file (`mzo-zones-sync` excludes `unbilled`). Tests: `node scripts/test_unbilled_mru.js`.
+
 ## Keep this guide current
 
 When a change affects how the next developer (or agent) should work, update **this file in the same PR/change**:

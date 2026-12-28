@@ -8,6 +8,9 @@ const mruLib = require('../lib/mzo_unbilled_mru');
 const PORTION_TO_CCC = (mruLib && mruLib.PORTION_TO_CCC) || {};
 
 function canonCcc(rawCcc, rawPortion, rawMru) {
+  if (mruLib && typeof mruLib.canonCcc === 'function') {
+    return mruLib.canonCcc(rawCcc, rawPortion, rawMru);
+  }
   const c = String(rawCcc || '').replace(/^"|"$/g, '').trim().toUpperCase();
   if (/^\d{7}$/.test(c)) return c;
   if (c && PORTION_TO_CCC[c]) return PORTION_TO_CCC[c];

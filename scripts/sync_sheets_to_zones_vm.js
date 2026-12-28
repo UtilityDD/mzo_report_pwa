@@ -15,7 +15,8 @@ const path = require('path');
 const { fetchSmart, detectProxyUrl } = require('./lib_http_proxy');
 
 const DATASETS = [
-  { slug: 'unbilled', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQw4ZHZXq2QUdLR4U0Khh7JEa99IeRzFBbrHWu-EhImdNM3nCtJZo6uwqItxqtwjeegXRC7IOV3a_dF/pub?output=csv' },
+  // Billing Progress MRU snapshots are published by /api/unbilled-vm/publish.
+  // The Google Sheet is the older CCC summary and must not overwrite unbilled.csv.gz.
   { slug: 'docket', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTT56PULgjKw_-wu8lmMWNE6SC1KBDyAKxeHaMloZJWUQ9HQsJoqosYF33DrQK3NX9Bvfn0mjfx-dkP/pub?gid=1059428699&single=true&output=csv' },
   { slug: 'load_ext', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQP_B-Zl5XhnYkmJiDXKB7B8ksrRRezuLrRqTzEPz4lEw_yDcpGOTnmm0oI8dW9apwuHg9yGqaAqjDS/pub?gid=0&single=true&output=csv' },
   { slug: 'collection', url: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ2S20QZ57pQpdawzKFHAIqD_OpCNmbmMbYlttluLVA0JZpVK405pS0-2ZIqm-X9jAA8ZB1XwF2serr/pub?gid=1977250749&single=true&output=csv' },

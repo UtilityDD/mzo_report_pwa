@@ -141,6 +141,7 @@ Rules for any upload change:
 - Show a clear result: rows read, rows accepted, rows rejected, and the new
   dataset version. Never a bare "Done".
 - After success, call `mzoDataHub.refresh(KEY)` so pages pick up the new version.
+- Billing Progress (`unbilled.csv.gz`) keeps one MRU row per canonical CCC. Duplicate rows in a file, a repeated CCC in one batch, or a 2-letter Portion key must not be written or counted twice. Tests: `node scripts/test_unbilled_mru.js`.
 - Never store uploaded dumps in git or in `data/`.
 - Formula-bearing raw sheets need a dedicated writer. For CMO, use
   `lib/cmo_grievance_upload.gs` and replace only `Sheet1!A2:L`; ignore the source

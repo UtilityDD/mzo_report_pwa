@@ -3963,8 +3963,11 @@ app.post('/api/unbilled/publish-mru-vm', async (req, res) => {
     }
     try {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const rows = Array.isArray(body.rows) ? body.rows : [];
-        if (!rows.length) return res.status(400).json({ status: 'error', message: 'No MRU rows provided.' });
+        const rawRows = Array.isArray(body.rows) ? body.rows : [];
+        if (!rawRows.length) return res.status(400).json({ status: 'error', message: 'No MRU rows provided.' });
+        const mruLib = require('./lib/mzo_unbilled_mru');
+        const rows = typeof mruLib.dedupeMruRows === 'function' ? mruLib.dedupeMruRows(rawRows) : rawRows;
+        if (!rows.length) return res.status(400).json({ status: 'error', message: 'No valid MRU rows provided.' });
 
         // Enforce uploader office scope so CCC/Division uploaders can only update their own offices
         const zoneId = userZoneId_(user) || 'malda';
@@ -4148,8 +4151,11 @@ app.post('/api/unbilled/publish', async (req, res) => {
             return res.status(502).json({ status: 'error', message: data.error || 'Apps Script publish failed.' });
         }
         const version = (target === 'detail' ? 'ud:' : 'u:') + Date.now();
-        // Best-effort dual-publish to Oracle VM per-zone .csv.gz store
-        dualPublishZoneSnapshot_(target === 'detail' ? 'unbilled_detail' : 'unbilled', csv, '').catch(() => {});
+        // Billing Progress now stores MRU rows at zones/<zone>/unbilled.csv.gz.
+        // Do not zone-replace that snapshot with the older CCC summary sheet.
+        if (target === 'detail') {
+            dualPublishZoneSnapshot_('unbilled_detail', csv, '').catch(() => {});
+        }
         await logActivity({
             username: req.user.Username || req.user.username || 'user',
             name: req.user.Name || req.user.name || '',
