@@ -131,7 +131,8 @@
 // v507: Upload Center AT&C / T&D Loss entry with meta status
 // v508: Fix 1.1B Loss two-row header parsing & dedupe batch uploads
 // v509: Fix Upload Center detection for 1.1A and 1.1B Loss Excel headers
-const CACHE_NAME = 'mzo-reports-cache-v509';
+// v510: Allow non-row-1 headers for Loss Excel files in Upload Center
+const CACHE_NAME = 'mzo-reports-cache-v510';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
