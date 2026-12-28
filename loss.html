@@ -549,8 +549,10 @@
                     parsedList.sort((a, b) => (a.format === '1.1B' ? 1 : 0) - (b.format === '1.1B' ? 1 : 0));
                     const lossByKey = new Map();
                     const tgtByOffice = new Map();
-                    const combined = { lossRows: [], targetRows: [], month: 0, year: 0, updateOn: '', targetFy: '' };
+                    const combined = { lossRows: [], targetRows: [], month: 0, year: 0, updateOn: '', targetFy: '', formats: [] };
+                    const fmtSet = new Set();
                     for (const r of parsedList) {
+                        if (r.format) fmtSet.add(r.format);
                         for (const row of r.lossRows) {
                             lossByKey.set(`${row.YEAR}|${row.MONTH}|${String(row.CCC || '').toUpperCase()}`, row);
                         }
@@ -562,10 +564,18 @@
                         if (r.updateOn) combined.updateOn = r.updateOn;
                         if (r.targetFy) combined.targetFy = r.targetFy;
                     }
+                    combined.formats = Array.from(fmtSet);
                     combined.lossRows = Array.from(lossByKey.values());
                     combined.targetRows = Array.from(tgtByOffice.values());
                     parsedUpload = combined;
-                    upStat.textContent = `Ready: ${MON_NAMES[combined.month] || combined.month} ${combined.year} · ${combined.lossRows.length} offices · ${combined.targetRows.length} targets (FY ${combined.targetFy})`;
+                    const zoneRow = combined.lossRows.find((r) => String(r.CCC || '').toUpperCase() === 'MALDA ZONE');
+                    const zoneMsg = zoneRow
+                        ? ` · Zone: Inp ${zoneRow['CUM. INPUT (MU)']}, AT&C ${zoneRow['CUM. AT&C LOSS']}`
+                        : '';
+                    const fmtHint = (fmtSet.has('1.1A') && !fmtSet.has('1.1B'))
+                        ? ' (1.1A L&MV only — add 1.1B for official Zone/Reg/Div totals)'
+                        : '';
+                    upStat.textContent = `Ready: ${MON_NAMES[combined.month] || combined.month} ${combined.year} · ${combined.lossRows.length} offices [${combined.formats.join(' + ')}] · ${combined.targetRows.length} targets (FY ${combined.targetFy})${zoneMsg}${fmtHint}`;
                     pubBtn.disabled = !combined.lossRows.length;
                 } catch (err) {
                     upStat.textContent = 'Error: ' + (err.message || String(err));

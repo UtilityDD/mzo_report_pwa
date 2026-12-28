@@ -91,6 +91,11 @@ function upsertTargets(zoneDir, fy, targetRows, updatedBy) {
   return count;
 }
 
+function isSummaryOffice(name) {
+  const s = String(name || '').trim().toUpperCase();
+  return s === 'MALDA ZONE' || /\bREGION\b/.test(s) || /\bDIV\s+TOTAL\b/.test(s);
+}
+
 function publishMonthlyLoss(zoneId, payload) {
   const z = String(zoneId || 'malda').trim().toLowerCase();
   if (!ZONE_RE.test(z)) throw Object.assign(new Error('Invalid zoneId'), { status: 400 });
@@ -108,11 +113,21 @@ function publishMonthlyLoss(zoneId, payload) {
   }
 
   // Month + Office scoped upsert: deduplicate both existing & incoming by (YEAR, MONTH, CCC).
-  // Last write wins so uploading 1.1B after 1.1A cleanly overwrites Division/Region/Zone totals.
+  // Never let a 1.1A (L&MV-only) summary row overwrite an existing 1.1B (L&MV+Bulk) Division/Region/Zone row.
+  const formats = Array.isArray(payload.formats) ? payload.formats : [];
+  const only11A = formats.includes('1.1A') && !formats.includes('1.1B');
   const keyOf = (r) => `${String(r.YEAR || '').trim()}|${String(r.MONTH || '').trim()}|${String(r.CCC || '').trim().toUpperCase()}`;
   const byKey = new Map();
   for (const r of existing) byKey.set(keyOf(r), r);
-  for (const r of incoming) byKey.set(keyOf(r), r);
+  for (const r of incoming) {
+    const k = keyOf(r);
+    if (only11A && isSummaryOffice(r.CCC) && byKey.has(k)) {
+      const prevIn = parseFloat(byKey.get(k)['CUM. INPUT (MU)']) || 0;
+      const nextIn = parseFloat(r['CUM. INPUT (MU)']) || 0;
+      if (prevIn > nextIn) continue;
+    }
+    byKey.set(k, r);
+  }
   const merged = Array.from(byKey.values());
 
   // Sort chronologically (YEAR asc, MONTH asc) while keeping office order stable
