@@ -204,6 +204,39 @@ function byCode(result, code) {
   assert.strictEqual(zone.progressUnbilled, 200);
   assert.strictEqual(zone.detailUnbilled, 222);
   assert.strictEqual(zone.variance, 22);
+  assert.strictEqual(zone.progressDateText, '28.12.2026');
+  assert.strictEqual(zone.detailDateText, '28.12.2026');
+  assert.strictEqual(zone.dateGap, false);
+}
+
+// Rollup keeps Progress / Detail date range and flags a date gap.
+{
+  const result = mismatch.buildComparison(
+    [
+      progressRow('6611101', 'CGA01MPR', 10, '28.12.2026'),
+      progressRow('6611101', 'CGA01QPR', 4, '28.12.2026'),
+      progressRow('6612101', '6EA01MPR', 40, '27.12.2026'),
+      progressRow('6612101', '6EA01QPR', 10, '27.12.2026')
+    ],
+    [
+      detailRow('6611101', 'CGA01MPR', 10, '24.12.2026'),
+      detailRow('6611101', 'CGA01QPR', 4, '24.12.2026'),
+      detailRow('6612101', '6EA01MPR', 40, '28.12.2026'),
+      detailRow('6612101', '6EA01QPR', 10, '28.12.2026')
+    ]
+  );
+  result.cccs.forEach((r) => { r.region = 'Malda'; r.division = r.cccCode === '6611101' ? 'Malda' : 'Chanchal'; });
+  const regions = mismatch.rollup(result.cccs, (r) => r.region, (r) => r.region);
+  assert.strictEqual(regions.length, 1);
+  assert.strictEqual(regions[0].progressDateText, '27.12–28.12.2026');
+  assert.strictEqual(regions[0].detailDateText, '24.12–28.12.2026');
+  assert.strictEqual(regions[0].dateGap, true);
+  assert.strictEqual(regions[0].staleProgress, true);
+  assert.strictEqual(regions[0].staleDetail, true);
+  const zone = mismatch.zoneTotals(result.cccs);
+  assert.strictEqual(zone.progressDateText, '27.12–28.12.2026');
+  assert.strictEqual(zone.detailDateText, '24.12–28.12.2026');
+  assert.strictEqual(zone.dateGap, true);
 }
 
 // Scoped login keeps only the allowed office rows before comparison.

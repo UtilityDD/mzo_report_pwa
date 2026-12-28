@@ -127,7 +127,8 @@
 // v388: remove local CSV picker from Unbilled consumer drill-down modal
 // v389: tabbed Unbilled Summary (Region, Division, CCC, Class, MRU/Portion)
 // v505: Unbilled Mismatch comparison of Billing Progress vs Unbilled Detail
-const CACHE_NAME = 'mzo-reports-cache-v505';
+// v506: Data Date on Unbilled Consumers; Progress/Detail dates on Unbilled Mismatch
+const CACHE_NAME = 'mzo-reports-cache-v506';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

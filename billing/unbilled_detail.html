@@ -95,7 +95,7 @@
             border-bottom: 1px solid var(--mzo-line, #334155); color: var(--mzo-text-2, #94a3b8);
         }
         .ud-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 68vh; }
-        .ud-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; min-width: 720px; }
+        .ud-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; min-width: 820px; }
         .ud-table th {
             position: sticky; top: 0; z-index: 4;
             background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
@@ -116,6 +116,12 @@
         .ud-sort-ico { margin-left: 4px; font-size: 0.66rem; opacity: 0.45; }
         .ud-sort.is-active .ud-sort-ico { opacity: 1; color: var(--mzo-brand, #60a5fa); }
         .ud-sub { font-size: 0.74rem; color: var(--mzo-text-2, #94a3b8); }
+        .ud-date-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 999px;
+            font-size: 0.69rem; font-weight: 600; font-variant-numeric: tabular-nums;
+            background: rgba(148,163,184,0.14); color: var(--mzo-text-2, #94a3b8); white-space: nowrap;
+        }
+        .ud-date-badge.stale { background: rgba(239,68,68,0.16); color: #ef4444; font-weight: 700; }
         .txt-ok { color: #10b981; } .txt-warn { color: #f59e0b; } .txt-bad { color: #ef4444; }
         .ud-trend-chip {
             display: inline-flex; align-items: center; gap: 5px;
@@ -359,6 +365,33 @@
                 };
             }
 
+            function dateIso(raw) {
+                const s = String(raw || '').trim();
+                if (window.MzoUnbilledMru && typeof window.MzoUnbilledMru.dotToIso === 'function') {
+                    const iso = window.MzoUnbilledMru.dotToIso(s);
+                    if (iso) return iso;
+                }
+                const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(s);
+                return m ? (m[3] + '-' + m[2] + '-' + m[1]) : (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '');
+            }
+
+            function summarizeDates(dates) {
+                const uniq = [...new Set((dates || []).map((d) => String(d || '').trim()).filter(Boolean))];
+                if (!uniq.length) return '—';
+                uniq.sort((a, b) => dateIso(a).localeCompare(dateIso(b)));
+                if (uniq.length === 1) return uniq[0];
+                return uniq[0].slice(0, 5) + '–' + uniq[uniq.length - 1];
+            }
+
+            function latestDateIso(rows) {
+                let best = '';
+                (rows || []).forEach((r) => {
+                    const iso = dateIso(r.reportDate);
+                    if (iso && iso > best) best = iso;
+                });
+                return best;
+            }
+
             function classBucket(cls) {
                 const s = String(cls || '').toUpperCase();
                 if (/DOM/.test(s)) return 'dom';
@@ -496,32 +529,46 @@
                     const key = activeTab === 'region' ? r.region : (activeTab === 'division' ? r.division : (activeTab === 'ccc' ? r.cccCode : (activeTab === 'mru' ? r.mru : r.cls)));
                     const label = activeTab === 'ccc' ? r.cccName : key;
                     const tKey = activeTab === 'region' ? r.cccCode.slice(0, 3) : (activeTab === 'division' ? r.cccCode.slice(0, 4) : (activeTab === 'ccc' ? r.cccCode : ''));
-                    if (!map.has(key)) map.set(key, { key, label, sub: activeTab === 'mru' ? r.cccName : (activeTab === 'ccc' ? r.division : ''), tKey, date: r.reportDate, dom: 0, com: 0, ind: 0, agr: 0, oth: 0, unbilled: 0, sbm: 0 });
+                    if (!map.has(key)) map.set(key, { key, label, sub: activeTab === 'mru' ? r.cccName : (activeTab === 'ccc' ? r.division : ''), tKey, dates: new Set(), dtIso: '', dtText: '—', stale: false, dom: 0, com: 0, ind: 0, agr: 0, oth: 0, unbilled: 0, sbm: 0 });
                     const g = map.get(key);
+                    if (r.reportDate) g.dates.add(r.reportDate);
                     g.unbilled += r.unbilled; g.sbm += r.sbm;
                     g[classBucket(r.cls)] += r.unbilled;
                 });
-                const list = [...map.values()];
+                const latestIso = latestDateIso(summaryRows);
+                const list = [...map.values()].map((g) => {
+                    const dtList = [...g.dates].sort((a, b) => dateIso(a).localeCompare(dateIso(b)));
+                    g.dtIso = dtList.length ? dateIso(dtList[dtList.length - 1]) : '';
+                    g.dtText = summarizeDates(dtList);
+                    g.stale = !!(latestIso && g.dtIso && g.dtIso < latestIso);
+                    return g;
+                });
                 const mul = sortState.dir === 'asc' ? 1 : -1;
-                list.sort((a, b) => sortState.col === 'label' ? a.label.localeCompare(b.label) * mul : ((a[sortState.col] || 0) - (b[sortState.col] || 0)) * mul);
+                list.sort((a, b) => {
+                    if (sortState.col === 'label') return a.label.localeCompare(b.label) * mul;
+                    if (sortState.col === 'date') return String(a.dtIso || '').localeCompare(String(b.dtIso || '')) * mul;
+                    return ((a[sortState.col] || 0) - (b[sortState.col] || 0)) * mul;
+                });
 
                 const th = (c, l, num) => `<th class="${num ? 'num ' : ''}ud-sort${sortState.col === c ? ' is-active' : ''}" data-s="${c}">${l}<span class="ud-sort-ico">${sortState.col === c ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
                 const title = activeTab === 'region' ? 'Region' : (activeTab === 'division' ? 'Division' : (activeTab === 'ccc' ? 'CCC / Office' : (activeTab === 'mru' ? 'MRU' : 'Class (Tariff Type)')));
                 const isClassTab = activeTab === 'class';
+                const showDate = !isClassTab;
                 theadEl.innerHTML = isClassTab
                     ? `<tr>${th('label', title, false)}${th('unbilled', 'Total Unbilled', true)}${th('sbm', 'SBM Upload', true)}</tr>`
-                    : `<tr>${th('label', title, false)}${th('dom', 'Domestic', true)}${th('com', 'Commercial', true)}${th('ind', 'Industrial', true)}${th('agr', 'Agri', true)}${th('oth', 'Others', true)}${th('unbilled', 'Total Unbilled', true)}${th('sbm', 'SBM Upload', true)}</tr>`;
+                    : `<tr>${th('label', title, false)}${th('date', 'Data Date', false)}${th('dom', 'Domestic', true)}${th('com', 'Commercial', true)}${th('ind', 'Industrial', true)}${th('agr', 'Agri', true)}${th('oth', 'Others', true)}${th('unbilled', 'Total Unbilled', true)}${th('sbm', 'SBM Upload', true)}</tr>`;
                 theadEl.querySelectorAll('th[data-s]').forEach((el) => {
                     el.onclick = () => {
                         const c = el.getAttribute('data-s');
                         if (sortState.col === c) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
-                        else sortState = { col: c, dir: c === 'label' ? 'asc' : 'desc' };
+                        else sortState = { col: c, dir: (c === 'label' || c === 'date') ? 'asc' : 'desc' };
                         renderAll();
                     };
                 });
 
                 tbodyEl.innerHTML = list.map((g) => {
                     const chip = g.tKey ? sparkHtml(activeTab, g.tKey, g.label) : '';
+                    const dateCell = showDate ? `<td><span class="ud-date-badge${g.stale ? ' stale' : ''}">${esc(g.dtText)}</span></td>` : '';
                     if (isClassTab) {
                         return `<tr class="clickable" data-k="${esc(g.label)}">
                             <td><strong>${esc(g.label)}</strong></td>
@@ -531,6 +578,7 @@
                     }
                     return `<tr class="clickable" data-k="${esc(g.label)}">
                         <td><strong>${esc(g.label)}</strong>${chip}${g.sub ? `<div class="ud-sub">${esc(g.sub)}</div>` : ''}</td>
+                        ${dateCell}
                         <td class="num">${fmtInt(g.dom)}</td>
                         <td class="num">${fmtInt(g.com)}</td>
                         <td class="num txt-warn">${fmtInt(g.ind)}</td>
@@ -542,7 +590,7 @@
                 }).join('');
                 tfootEl.innerHTML = isClassTab
                     ? `<tr><td>Total (${list.length})</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`
-                    : `<tr><td>Total (${list.length})</td><td class="num">${fmtInt(dom)}</td><td class="num">${fmtInt(com)}</td><td class="num txt-warn">${fmtInt(ind)}</td><td class="num">${fmtInt(agr)}</td><td class="num">${fmtInt(oth)}</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`;
+                    : `<tr><td>Total (${list.length})</td><td></td><td class="num">${fmtInt(dom)}</td><td class="num">${fmtInt(com)}</td><td class="num txt-warn">${fmtInt(ind)}</td><td class="num">${fmtInt(agr)}</td><td class="num">${fmtInt(oth)}</td><td class="num txt-bad">${fmtInt(unb)}</td><td class="num txt-ok">${fmtInt(sb)}</td></tr>`;
 
                 tbodyEl.querySelectorAll('button[data-tlvl]').forEach((b) => {
                     b.onclick = (e) => { e.stopPropagation(); openTrend(b.dataset.tlvl, b.dataset.tkey, b.dataset.tlbl); };
@@ -561,7 +609,7 @@
                 document.getElementById('udTableMeta').textContent = `${fmtInt(list.length)} rows`;
                 lastExport = isClassTab
                     ? { headers: [title, 'Total Unbilled', 'SBM Upload'], rows: list.map((g) => [g.label, g.unbilled, g.sbm]) }
-                    : { headers: [title, 'Domestic', 'Commercial', 'Industrial', 'Agri', 'Others', 'Total Unbilled', 'SBM Upload'], rows: list.map((g) => [g.label, g.dom, g.com, g.ind, g.agr, g.oth, g.unbilled, g.sbm]) };
+                    : { headers: [title, 'Data Date', 'Domestic', 'Commercial', 'Industrial', 'Agri', 'Others', 'Total Unbilled', 'SBM Upload'], rows: list.map((g) => [g.label, g.dtText, g.dom, g.com, g.ind, g.agr, g.oth, g.unbilled, g.sbm]) };
             }
 
             async function renderConsumersTab() {
@@ -654,8 +702,7 @@
                             sbm: Number(r.SBM_UPLOAD) || 0, reportDate: r.REPORT_DATE || '', mrSchedule: r.MR_SCHEDULE || ''
                         };
                     });
-                    const dt = summaryRows[0]?.reportDate || '—';
-                    document.getElementById('udDatePill').textContent = 'As on: ' + dt;
+                    document.getElementById('udDatePill').textContent = 'As on: ' + summarizeDates(summaryRows.map((r) => r.reportDate));
                     if (summaryRows[0]?.mrSchedule) {
                         const sp = document.getElementById('udSchedPill');
                         sp.textContent = 'MR: ' + summaryRows[0].mrSchedule; sp.hidden = false;

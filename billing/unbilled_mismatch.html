@@ -11,7 +11,7 @@
     <script src="/mzo_data_hub.js"></script>
     <script src="/mzo_scope.js?v=13"></script>
     <script src="/lib/mzo_unbilled_mru.js?v=2"></script>
-    <script src="/lib/mzo_unbilled_mismatch.js?v=1"></script>
+    <script src="/lib/mzo_unbilled_mismatch.js?v=2"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         html, body {
@@ -119,7 +119,7 @@
             border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
         }
         .um-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 70vh; }
-        .um-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.84rem; min-width: 980px; }
+        .um-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.84rem; min-width: 1080px; }
         .um-table th {
             position: sticky; top: 0; z-index: 4;
             background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
@@ -150,7 +150,14 @@
         .um-badge.bad { background: rgba(239,68,68,0.16); color: #ef4444; }
         .um-badge.warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
         .um-badge.ok { background: rgba(16,185,129,0.16); color: #10b981; }
-        .um-date-stale { color: #ef4444; font-weight: 700; }
+        .um-date-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 999px;
+            font-size: 0.69rem; font-weight: 600; font-variant-numeric: tabular-nums;
+            background: rgba(148,163,184,0.14); color: var(--mzo-text-2, #94a3b8); white-space: nowrap;
+        }
+        .um-date-badge.stale { background: rgba(239,68,68,0.16); color: #ef4444; font-weight: 700; }
+        .um-date-badge.gap { background: rgba(245,158,11,0.18); color: #f59e0b; font-weight: 700; }
+        .um-table td.um-date-gap { background: rgba(245,158,11,0.12); }
         .txt-ok { color: var(--mzo-ok, #10b981); }
         .txt-warn { color: var(--mzo-warn, #f59e0b); }
         .txt-bad { color: var(--mzo-bad, #ef4444); }
@@ -395,13 +402,13 @@
                 const bits = [];
                 if (row.flags.missingProgress) bits.push('<span class="um-badge bad">No Progress</span>');
                 if (row.flags.missingDetail) bits.push('<span class="um-badge bad">No Detail</span>');
-                if (row.flags.staleProgress) bits.push('<span class="um-badge bad">P stale</span>');
-                if (row.flags.staleDetail) bits.push('<span class="um-badge bad">D stale</span>');
-                if (row.flags.dateGap) bits.push('<span class="um-badge warn">Date</span>');
-                if (row.flags.missingPMpr) bits.push('<span class="um-badge bad">P MPR</span>');
-                if (row.flags.missingPQpr) bits.push('<span class="um-badge bad">P QPR</span>');
-                if (row.flags.missingDMpr) bits.push('<span class="um-badge bad">D MPR</span>');
-                if (row.flags.missingDQpr) bits.push('<span class="um-badge bad">D QPR</span>');
+                if (row.flags.staleProgress) bits.push('<span class="um-badge bad">Progress stale</span>');
+                if (row.flags.staleDetail) bits.push('<span class="um-badge bad">Detail stale</span>');
+                if (row.flags.dateGap) bits.push('<span class="um-badge warn">Date gap</span>');
+                if (row.flags.missingPMpr) bits.push('<span class="um-badge bad">Progress MPR</span>');
+                if (row.flags.missingPQpr) bits.push('<span class="um-badge bad">Progress QPR</span>');
+                if (row.flags.missingDMpr) bits.push('<span class="um-badge bad">Detail MPR</span>');
+                if (row.flags.missingDQpr) bits.push('<span class="um-badge bad">Detail QPR</span>');
                 if (row.flags.highVariance) bits.push('<span class="um-badge bad">High</span>');
                 else if (row.flags.moderateVariance) bits.push('<span class="um-badge warn">Var</span>');
                 if (row.flags.matched) bits.push('<span class="um-badge ok">Matched</span>');
@@ -436,6 +443,11 @@
                 list.sort((a, b) => {
                     if (col === 'label' || col === 'cccName') return String(a.label || a.cccName).localeCompare(String(b.label || b.cccName)) * mul;
                     if (col === 'tone') return (toneRank(a.tone) - toneRank(b.tone)) * mul || String(a.cccCode || a.key).localeCompare(String(b.cccCode || b.key));
+                    if (col === 'progressDate' || col === 'detailDate') {
+                        const isoA = col === 'progressDate' ? (a.progressDateIso || a.progressDate || '') : (a.detailDateIso || a.detailDate || '');
+                        const isoB = col === 'progressDate' ? (b.progressDateIso || b.progressDate || '') : (b.detailDateIso || b.detailDate || '');
+                        return String(isoA).localeCompare(String(isoB)) * mul;
+                    }
                     if (numericCols.indexOf(col) !== -1) return ((Number(a[col]) || 0) - (Number(b[col]) || 0)) * mul;
                     return String(a[col] || '').localeCompare(String(b[col] || '')) * mul;
                 });
@@ -445,12 +457,17 @@
                 return `<th class="${num ? 'num ' : ''}um-sort${sortState.col === col ? ' is-active' : ''}" data-s="${col}">${label}<span class="um-sort-ico">${sortState.col === col ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
             }
 
+            function dateBadge(text, stale, gap) {
+                const cls = stale ? ' stale' : (gap ? ' gap' : '');
+                return `<span class="um-date-badge${cls}">${esc(text || '—')}</span>`;
+            }
+
             function bindSort() {
                 theadEl.querySelectorAll('th[data-s]').forEach((el) => {
                     el.onclick = () => {
                         const c = el.getAttribute('data-s');
                         if (sortState.col === c) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
-                        else sortState = { col: c, dir: (c === 'label' || c === 'cccName') ? 'asc' : 'desc' };
+                        else sortState = { col: c, dir: (c === 'label' || c === 'cccName' || c === 'progressDate' || c === 'detailDate') ? 'asc' : 'desc' };
                         renderAll();
                     };
                 });
@@ -473,12 +490,12 @@
                 sortList(list, ['progressUnbilled', 'detailUnbilled', 'progressBillable', 'progressBilled', 'variance', 'variancePct', 'progressMpr', 'progressQpr', 'detailMpr', 'detailQpr', 'tone']);
                 theadEl.innerHTML = `<tr>
                     ${th('label', 'CCC', false)}
-                    ${th('progressDate', 'P Date', false)}
-                    ${th('detailDate', 'D Date', false)}
+                    ${th('progressDate', 'Progress Date', false)}
+                    ${th('detailDate', 'Detail Date', false)}
                     ${th('progressBillable', 'Billable', true)}
                     ${th('progressBilled', 'Billed', true)}
-                    ${th('progressUnbilled', 'P Unbilled', true)}
-                    ${th('detailUnbilled', 'D Unbilled', true)}
+                    ${th('progressUnbilled', 'Progress', true)}
+                    ${th('detailUnbilled', 'Detail', true)}
                     ${th('variance', 'Var', true)}
                     ${th('variancePct', 'Var %', true)}
                     ${th('progressMpr', 'P MPR', true)}
@@ -489,12 +506,14 @@
                 </tr>`;
                 bindSort();
                 tbodyEl.innerHTML = list.map((r) => {
-                    const pDateCls = r.flags.staleProgress || r.flags.missingProgress ? 'um-date-stale' : '';
-                    const dDateCls = r.flags.staleDetail || r.flags.missingDetail || r.flags.dateGap ? 'um-date-stale' : '';
+                    const pStale = r.flags.staleProgress || r.flags.missingProgress;
+                    const dStale = r.flags.staleDetail || r.flags.missingDetail;
+                    const gap = !!r.flags.dateGap;
+                    const dateTd = gap ? 'um-date-gap' : '';
                     return `<tr class="clickable tone-${r.tone}" data-ccc="${esc(r.cccName)}">
                         <td><strong>${esc(r.cccName)}</strong><div class="um-sub">${esc(r.cccCode)} · ${esc(r.division)}</div></td>
-                        <td class="${pDateCls}">${esc(r.progress.present ? r.progress.dateText : '—')}</td>
-                        <td class="${dDateCls}">${esc(r.detail.present ? r.detail.dateText : '—')}</td>
+                        <td class="${dateTd}">${dateBadge(r.progress.present ? r.progress.dateText : '—', pStale, gap)}</td>
+                        <td class="${dateTd}">${dateBadge(r.detail.present ? r.detail.dateText : '—', dStale, gap)}</td>
                         <td class="num">${r.progress.present ? fmtInt(r.progress.billable) : '—'}</td>
                         <td class="num">${r.progress.present ? fmtInt(r.progress.billed) : '—'}</td>
                         <td class="num">${r.progress.present ? fmtInt(r.progress.unbilled) : '—'}</td>
@@ -510,7 +529,9 @@
                 }).join('');
                 const z = MM.zoneTotals(rows);
                 tfootEl.innerHTML = `<tr>
-                    <td>Total (${fmtInt(rows.length)})</td><td></td><td></td>
+                    <td>Total (${fmtInt(rows.length)})</td>
+                    <td>${dateBadge(z.progressDateText, z.staleProgress, z.dateGap)}</td>
+                    <td>${dateBadge(z.detailDateText, z.staleDetail, z.dateGap)}</td>
                     <td class="num">${fmtInt(z.progressBillable)}</td>
                     <td class="num">${fmtInt(z.progressBilled)}</td>
                     <td class="num">${fmtInt(z.progressUnbilled)}</td>
@@ -524,7 +545,7 @@
                     <td></td>
                 </tr>`;
                 lastExport = {
-                    headers: ['CCC', 'CCC Code', 'Division', 'Region', 'P Date', 'D Date', 'Billable', 'Billed', 'P Unbilled', 'D Unbilled', 'Variance', 'Var %', 'P MPR', 'P QPR', 'D MPR', 'D QPR', 'Status'],
+                    headers: ['CCC', 'CCC Code', 'Division', 'Region', 'Progress Date', 'Detail Date', 'Billable', 'Billed', 'Progress', 'Detail', 'Variance', 'Var %', 'P MPR', 'P QPR', 'D MPR', 'D QPR', 'Status'],
                     rows: list.map((r) => [r.cccName, r.cccCode, r.division, r.region, r.progress.dateText, r.detail.dateText, r.progress.billable, r.progress.billed, r.progress.unbilled, r.detail.unbilled, r.variance, r.variancePct == null ? '' : r.variancePct.toFixed(1), r.progress.mprUnbilled, r.progress.qprUnbilled, r.detail.mprUnbilled, r.detail.qprUnbilled, r.status])
                 };
                 tbodyEl.querySelectorAll('tr[data-ccc]').forEach((tr) => {
@@ -553,22 +574,33 @@
                         return g;
                     });
                 }
+                list.forEach((g) => {
+                    g.progressDate = g.progressDateIso || '';
+                    g.detailDate = g.detailDateIso || '';
+                });
                 sortList(list, ['cccCount', 'missingUpdate', 'missingGroup', 'progressUnbilled', 'detailUnbilled', 'variance', 'variancePct', 'tone']);
                 const name = level === 'zone' ? 'Zone' : (level === 'region' ? 'Region' : 'Division');
                 theadEl.innerHTML = `<tr>
                     ${th('label', name, false)}
+                    ${th('progressDate', 'Progress Date', false)}
+                    ${th('detailDate', 'Detail Date', false)}
                     ${th('cccCount', 'CCCs', true)}
                     ${th('missingUpdate', 'Missing', true)}
                     ${th('missingGroup', 'MPR/QPR', true)}
-                    ${th('progressUnbilled', 'P Unbilled', true)}
-                    ${th('detailUnbilled', 'D Unbilled', true)}
+                    ${th('progressUnbilled', 'Progress', true)}
+                    ${th('detailUnbilled', 'Detail', true)}
                     ${th('variance', 'Var', true)}
                     ${th('variancePct', 'Var %', true)}
                     ${th('tone', 'Status', false)}
                 </tr>`;
                 bindSort();
-                tbodyEl.innerHTML = list.map((g) => `<tr class="${level === 'zone' ? '' : 'clickable'} tone-${g.tone}" data-k="${esc(g.label)}">
+                tbodyEl.innerHTML = list.map((g) => {
+                    const gap = !!g.dateGap;
+                    const dateTd = gap ? 'um-date-gap' : '';
+                    return `<tr class="${level === 'zone' ? '' : 'clickable'} tone-${g.tone}" data-k="${esc(g.label)}">
                     <td><strong>${esc(g.label)}</strong>${g.sub ? `<div class="um-sub">${esc(g.sub)}</div>` : ''}</td>
+                    <td class="${dateTd}">${dateBadge(g.progressDateText, g.staleProgress, gap)}</td>
+                    <td class="${dateTd}">${dateBadge(g.detailDateText, g.staleDetail, gap)}</td>
                     <td class="num">${fmtInt(g.cccCount)}</td>
                     <td class="num ${g.missingUpdate ? 'txt-bad' : ''}">${fmtInt(g.missingUpdate)}</td>
                     <td class="num ${g.missingGroup ? 'txt-bad' : ''}">${fmtInt(g.missingGroup)}</td>
@@ -577,10 +609,13 @@
                     <td class="num ${g.variance === 0 ? 'txt-ok' : 'txt-warn'}"><strong>${fmtVar(g.variance)}</strong></td>
                     <td class="num">${fmtPct(g.variancePct)}</td>
                     <td>${g.tone === 'ok' ? '<span class="um-badge ok">Matched</span>' : (g.tone === 'warn' ? '<span class="um-badge warn">Var</span>' : '<span class="um-badge bad">Check</span>')}</td>
-                </tr>`).join('');
+                </tr>`;
+                }).join('');
                 const z = MM.zoneTotals(rows);
                 tfootEl.innerHTML = `<tr>
                     <td>Total (${fmtInt(list.length)})</td>
+                    <td>${dateBadge(z.progressDateText, z.staleProgress, z.dateGap)}</td>
+                    <td>${dateBadge(z.detailDateText, z.staleDetail, z.dateGap)}</td>
                     <td class="num">${fmtInt(z.cccCount)}</td>
                     <td class="num">${fmtInt(z.missingUpdate)}</td>
                     <td class="num">${fmtInt(z.missingGroup)}</td>
@@ -591,8 +626,8 @@
                     <td></td>
                 </tr>`;
                 lastExport = {
-                    headers: [name, 'CCCs', 'Missing Update', 'Missing MPR/QPR', 'P Unbilled', 'D Unbilled', 'Variance', 'Var %'],
-                    rows: list.map((g) => [g.label, g.cccCount, g.missingUpdate, g.missingGroup, g.progressUnbilled, g.detailUnbilled, g.variance, g.variancePct == null ? '' : g.variancePct.toFixed(1)])
+                    headers: [name, 'Progress Date', 'Detail Date', 'CCCs', 'Missing Update', 'Missing MPR/QPR', 'Progress', 'Detail', 'Variance', 'Var %'],
+                    rows: list.map((g) => [g.label, g.progressDateText, g.detailDateText, g.cccCount, g.missingUpdate, g.missingGroup, g.progressUnbilled, g.detailUnbilled, g.variance, g.variancePct == null ? '' : g.variancePct.toFixed(1)])
                 };
                 tbodyEl.querySelectorAll('tr[data-k]').forEach((tr) => {
                     tr.onclick = () => {
