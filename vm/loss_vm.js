@@ -72,8 +72,9 @@ function upsertTargets(zoneDir, fy, targetRows, updatedBy) {
   if (!store.years[fy]) store.years[fy] = {};
 
   let count = 0;
+  const normOffice = (raw) => (typeof lossParser.normalizeOfficeName === 'function' ? lossParser.normalizeOfficeName(raw) : String(raw || '').trim());
   for (const t of targetRows) {
-    const office = String(t.office || '').trim();
+    const office = normOffice(t.office);
     if (!office) continue;
     const atc = Number(t.atcTarget);
     const td = t.tdTarget != null && t.tdTarget !== '' ? Number(t.tdTarget) : null;
@@ -117,16 +118,21 @@ function publishMonthlyLoss(zoneId, payload) {
   const formats = Array.isArray(payload.formats) ? payload.formats : [];
   const only11A = formats.includes('1.1A') && !formats.includes('1.1B');
   const keyOf = (r) => `${String(r.YEAR || '').trim()}|${String(r.MONTH || '').trim()}|${String(r.CCC || '').trim().toUpperCase()}`;
+  const normOffice = (raw) => (typeof lossParser.normalizeOfficeName === 'function' ? lossParser.normalizeOfficeName(raw) : String(raw || '').trim());
   const byKey = new Map();
-  for (const r of existing) byKey.set(keyOf(r), r);
+  for (const r of existing) {
+    const nr = { ...r, CCC: normOffice(r.CCC) };
+    byKey.set(keyOf(nr), nr);
+  }
   for (const r of incoming) {
-    const k = keyOf(r);
-    if (only11A && isSummaryOffice(r.CCC) && byKey.has(k)) {
+    const nr = { ...r, CCC: normOffice(r.CCC) };
+    const k = keyOf(nr);
+    if (only11A && isSummaryOffice(nr.CCC) && byKey.has(k)) {
       const prevIn = parseFloat(byKey.get(k)['CUM. INPUT (MU)']) || 0;
-      const nextIn = parseFloat(r['CUM. INPUT (MU)']) || 0;
+      const nextIn = parseFloat(nr['CUM. INPUT (MU)']) || 0;
       if (prevIn > nextIn) continue;
     }
-    byKey.set(k, r);
+    byKey.set(k, nr);
   }
   const merged = Array.from(byKey.values());
 

@@ -333,7 +333,14 @@
                 const lines = String(text || '').trim().split(/\r?\n/);
                 if (lines.length < 2) return [];
                 const hdr = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
-                const out = [];
+                const outMap = new Map();
+                const normOffice = (raw) => {
+                    const s = String(raw || '').trim();
+                    const up = s.toUpperCase();
+                    if (up === 'NORTH MALDA DIV TOTAL' || up === 'NORTH MALDA DIVISION' || up === 'NORTH MALDA DIV' || up === 'NORTH MALDA') return 'Chanchal Div Total';
+                    if (up === 'SOUTH MALDA DIV TOTAL' || up === 'SOUTH MALDA DIVISION' || up === 'SOUTH MALDA DIV' || up === 'SOUTH MALDA') return 'Malda Div Total';
+                    return s;
+                };
                 for (let i = 1; i < lines.length; i++) {
                     const ln = lines[i];
                     if (!ln) continue;
@@ -343,9 +350,10 @@
                     for (let k = 0; k < hdr.length; k++) o[hdr[k]] = vals[k] || '';
                     const y = Number(o.YEAR), m = Number(o.MONTH);
                     if (!y || !m || !o.CCC) continue;
-                    out.push({
-                        office: o.CCC.trim(),
-                        level: classifyOffice(o.CCC),
+                    const office = normOffice(o.CCC);
+                    const rec = {
+                        office,
+                        level: classifyOffice(office),
                         ym: ymKey(y, m),
                         year: y, month: m,
                         input: toNum(o['CUM. INPUT (MU)']),
@@ -355,9 +363,10 @@
                         td: toNum(o['CUM. DIST. LOSS']),
                         eff: toNum(o['COLL. EFF.']),
                         updateOn: o['Update On'] || ''
-                    });
+                    };
+                    outMap.set(rec.ym + '|' + rec.office.toUpperCase(), rec);
                 }
-                return out;
+                return Array.from(outMap.values());
             }
 
             function getTarget(office, fy) {
@@ -596,7 +605,7 @@
                     upStat.textContent = `Published ${MON_NAMES[d.month] || d.month} ${d.year}: ${d.rowsIncoming} offices updated (${d.rowsTotal} total rows, ${d.targetsUpdated || 0} FY targets saved) · ver ${d.version}`;
                     fileIn.value = ''; parsedUpload = null;
                     if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
-                        try { localStorage.removeItem('mzo_home_loss_cache_v1'); localStorage.removeItem('mzo_home_loss_cache_v2'); } catch (_) {}
+                        try { localStorage.removeItem('mzo_home_loss_cache_v1'); localStorage.removeItem('mzo_home_loss_cache_v2'); localStorage.removeItem('mzo_home_loss_cache_v3'); } catch (_) {}
                         await window.mzoDataHub.refresh('CACHE_LOSS');
                         const fresh = await window.mzoDataHub.get('CACHE_LOSS');
                         if (fresh) { allRows = parseCsv(fresh); populateSelectors(); renderAll(); }

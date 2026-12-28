@@ -135,7 +135,8 @@
 // v511: Protect 1.1B Zone/Region/Div totals from 1.1A overwrite and show Zone preview
 // v512: Refresh homepage AT&C Loss chart from latest VM data & content signature
 // v513: Show entire Loss timeline markers and x-axis labels on homepage chart
-const CACHE_NAME = 'mzo-reports-cache-v513';
+// v514: Merge North Malda -> Chanchal Div Total and South Malda -> Malda Div Total
+const CACHE_NAME = 'mzo-reports-cache-v514';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
