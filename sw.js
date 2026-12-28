@@ -134,7 +134,8 @@
 // v510: Allow non-row-1 headers for Loss Excel files in Upload Center
 // v511: Protect 1.1B Zone/Region/Div totals from 1.1A overwrite and show Zone preview
 // v512: Refresh homepage AT&C Loss chart from latest VM data & content signature
-const CACHE_NAME = 'mzo-reports-cache-v512';
+// v513: Show entire Loss timeline markers and x-axis labels on homepage chart
+const CACHE_NAME = 'mzo-reports-cache-v513';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
