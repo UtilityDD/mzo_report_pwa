@@ -130,7 +130,8 @@
 // v506: Data Date on Unbilled Consumers; Progress/Detail dates on Unbilled Mismatch
 // v507: Upload Center AT&C / T&D Loss entry with meta status
 // v508: Fix 1.1B Loss two-row header parsing & dedupe batch uploads
-const CACHE_NAME = 'mzo-reports-cache-v508';
+// v509: Fix Upload Center detection for 1.1A and 1.1B Loss Excel headers
+const CACHE_NAME = 'mzo-reports-cache-v509';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
