@@ -128,7 +128,8 @@
 // v389: tabbed Unbilled Summary (Region, Division, CCC, Class, MRU/Portion)
 // v505: Unbilled Mismatch comparison of Billing Progress vs Unbilled Detail
 // v506: Data Date on Unbilled Consumers; Progress/Detail dates on Unbilled Mismatch
-const CACHE_NAME = 'mzo-reports-cache-v506';
+// v507: Upload Center AT&C / T&D Loss entry with meta status
+const CACHE_NAME = 'mzo-reports-cache-v507';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

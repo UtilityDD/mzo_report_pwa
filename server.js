@@ -4044,11 +4044,32 @@ app.get('/api/loss/meta', async (req, res) => {
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     const user = await resolveDisconnectionUser_(req);
     const admin = isPortalAdmin_(user);
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(user) || 'malda';
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.loss) info = ds.loss;
+            }
+        } catch (_) {}
+    }
     return res.json({
         status: 'success',
         canUpload: canUploadLoss_(user),
         canEditTargets: admin,
-        vmConfigured: stockAllotmentVmConfigured_()
+        vmConfigured: stockAllotmentVmConfigured_(),
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null
     });
 });
 
