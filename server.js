@@ -470,6 +470,8 @@ function portalUserToClient(row) {
         'capex-upload-autho': row.capex_upload_autho || '',
         'eoffice-upload-autho': row.eoffice_upload_autho || '',
         'unbilled-upload-autho': row.unbilled_upload_autho || '',
+        'cmo-upload-autho': row.cmo_upload_autho || '',
+        'loss-upload-autho': row.loss_upload_autho || '',
         'load-ext-sync-autho': row.load_ext_sync_autho || '',
         'si-autho': row.si_autho || '',
         'si-divisions': row.si_divisions || '',
@@ -524,6 +526,12 @@ function clientUserToPortal(user) {
         ).trim(),
         unbilled_upload_autho: String(
             user['unbilled-upload-autho'] != null ? user['unbilled-upload-autho'] : (user.unbilled_upload_autho || '')
+        ).trim(),
+        cmo_upload_autho: String(
+            user['cmo-upload-autho'] != null ? user['cmo-upload-autho'] : (user.cmo_upload_autho || '')
+        ).trim(),
+        loss_upload_autho: String(
+            user['loss-upload-autho'] != null ? user['loss-upload-autho'] : (user.loss_upload_autho || '')
         ).trim(),
         load_ext_sync_autho: String(
             user['load-ext-sync-autho'] != null ? user['load-ext-sync-autho'] : (user.load_ext_sync_autho || '')
@@ -1688,6 +1696,8 @@ app.post('/api/admin/users/create', requireAdmin, async (req, res) => {
             'capex-upload-autho': '',
             'eoffice-upload-autho': '',
             'unbilled-upload-autho': '',
+            'cmo-upload-autho': '',
+            'loss-upload-autho': '',
             'load-ext-sync-autho': '',
             'si-autho': '',
             'si-divisions': '',
@@ -3842,9 +3852,25 @@ function cmoUploadScriptUrl_() {
 }
 
 function canUploadCmo_(user) {
+    if (!user) return false;
     if (isPortalAdmin_(user)) return true;
-    const username = String((user && (user.Username || user.username)) || '').trim().toLowerCase();
-    return username === 'dm1';
+    const username = String((user.Username || user.username) || '').trim().toLowerCase();
+    if (username === 'dm1') return true;
+    if (hasSheetsToken_(user, 'cmo_upload')) return true;
+    return flagAuthoYes_(
+        user['cmo-upload-autho'] != null ? user['cmo-upload-autho'] : user.cmo_upload_autho
+    );
+}
+
+function canUploadLoss_(user) {
+    if (!user) return false;
+    if (isPortalAdmin_(user)) return true;
+    const username = String((user.Username || user.username) || '').trim().toLowerCase();
+    if (username === 'dm1') return true;
+    if (hasSheetsToken_(user, 'loss_upload')) return true;
+    return flagAuthoYes_(
+        user['loss-upload-autho'] != null ? user['loss-upload-autho'] : user.loss_upload_autho
+    );
 }
 
 const UNBILLED_SHEET_SCRIPT_URL = String(process.env.UNBILLED_SHEET_SCRIPT_URL || '').trim();
@@ -4020,7 +4046,7 @@ app.get('/api/loss/meta', async (req, res) => {
     const admin = isPortalAdmin_(user);
     return res.json({
         status: 'success',
-        canUpload: admin,
+        canUpload: canUploadLoss_(user),
         canEditTargets: admin,
         vmConfigured: stockAllotmentVmConfigured_()
     });
@@ -4075,7 +4101,7 @@ app.post('/api/loss/publish-vm', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     const user = await resolveDisconnectionUser_(req);
-    if (!isPortalAdmin_(user)) return res.status(403).json({ status: 'error', message: 'Admin permission required.' });
+    if (!canUploadLoss_(user)) return res.status(403).json({ status: 'error', message: 'Forbidden: Loss upload access required.' });
     if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'VM not configured' });
     try {
         const zoneId = userZoneId_(user) || 'malda';
