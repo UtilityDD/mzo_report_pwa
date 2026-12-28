@@ -12,7 +12,7 @@
     <script src="/auth.js?v=429"></script>
     <script src="/mzo_data_hub.js"></script>
     <script src="/mzo_scope.js?v=3"></script>
-    <script src="/lib/mzo_loss_upload.js?v=1"></script>
+    <script src="/lib/mzo_loss_upload.js?v=2"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         html, body {
@@ -540,17 +540,30 @@
                 const files = Array.from(fileIn.files || []);
                 if (!files.length) return;
                 try {
-                    const combined = { lossRows: [], targetRows: [], month: 0, year: 0, updateOn: '', targetFy: '' };
+                    const parsedList = [];
                     for (const f of files) {
                         const buf = await f.arrayBuffer();
-                        const r = window.MzoLossUpload.parseLossWorkbook(XLSX, buf, f.name, '66');
-                        combined.lossRows.push(...r.lossRows);
-                        combined.targetRows.push(...r.targetRows);
+                        parsedList.push(window.MzoLossUpload.parseLossWorkbook(XLSX, buf, f.name, '66'));
+                    }
+                    // Apply 1.1A first, then 1.1B so official Division/Region/Zone totals overwrite cleanly.
+                    parsedList.sort((a, b) => (a.format === '1.1B' ? 1 : 0) - (b.format === '1.1B' ? 1 : 0));
+                    const lossByKey = new Map();
+                    const tgtByOffice = new Map();
+                    const combined = { lossRows: [], targetRows: [], month: 0, year: 0, updateOn: '', targetFy: '' };
+                    for (const r of parsedList) {
+                        for (const row of r.lossRows) {
+                            lossByKey.set(`${row.YEAR}|${row.MONTH}|${String(row.CCC || '').toUpperCase()}`, row);
+                        }
+                        for (const t of r.targetRows) {
+                            tgtByOffice.set(String(t.office || '').toUpperCase(), t);
+                        }
                         if (r.month) combined.month = r.month;
                         if (r.year) combined.year = r.year;
                         if (r.updateOn) combined.updateOn = r.updateOn;
                         if (r.targetFy) combined.targetFy = r.targetFy;
                     }
+                    combined.lossRows = Array.from(lossByKey.values());
+                    combined.targetRows = Array.from(tgtByOffice.values());
                     parsedUpload = combined;
                     upStat.textContent = `Ready: ${MON_NAMES[combined.month] || combined.month} ${combined.year} · ${combined.lossRows.length} offices · ${combined.targetRows.length} targets (FY ${combined.targetFy})`;
                     pubBtn.disabled = !combined.lossRows.length;

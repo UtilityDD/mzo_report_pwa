@@ -107,11 +107,13 @@ function publishMonthlyLoss(zoneId, payload) {
     try { existing = parseCsvRows(zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8')); } catch (_) {}
   }
 
-  // Month + Office scoped upsert: replace only matching (YEAR, MONTH, CCC)
+  // Month + Office scoped upsert: deduplicate both existing & incoming by (YEAR, MONTH, CCC).
+  // Last write wins so uploading 1.1B after 1.1A cleanly overwrites Division/Region/Zone totals.
   const keyOf = (r) => `${String(r.YEAR || '').trim()}|${String(r.MONTH || '').trim()}|${String(r.CCC || '').trim().toUpperCase()}`;
-  const incomingKeys = new Set(incoming.map(keyOf));
-  const kept = existing.filter((r) => !incomingKeys.has(keyOf(r)));
-  const merged = kept.concat(incoming);
+  const byKey = new Map();
+  for (const r of existing) byKey.set(keyOf(r), r);
+  for (const r of incoming) byKey.set(keyOf(r), r);
+  const merged = Array.from(byKey.values());
 
   // Sort chronologically (YEAR asc, MONTH asc) while keeping office order stable
   merged.sort((a, b) => {
