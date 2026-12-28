@@ -5,41 +5,167 @@ on:
   push:
     branches: [main]
     paths:
-      - 'vm/icds_vm.js'
+      - 'vm/activity_logs_vm.js'
       - 'vm/disconnection_disputes_vm.js'
-      - 'vm/unbilled_detail_vm.js'
+      - 'vm/disconnection_vm.js'
+      - 'vm/docket_vm.js'
+      - 'vm/followups_vm.js'
+      - 'vm/icds_vm.js'
+      - 'vm/live_sheets_vm.js'
+      - 'vm/loss_vm.js'
+      - 'vm/nsc_snapshots_vm.js'
       - 'vm/portal_login_vm.js'
       - 'vm/stock_allotment_vm.js'
-      - 'vm/nsc_snapshots_vm.js'
+      - 'vm/unbilled_detail_vm.js'
       - 'vm/unbilled_mru_vm.js'
-      - 'vm/loss_vm.js'
+      - 'vm/zone_snapshot_engine.js'
+      - 'lib/mzo_docket_upload.js'
+      - 'lib/mzo_loss_upload.js'
+      - 'lib/mzo_unbilled_mru.js'
+      - '.github/workflows/deploy-vm.yml'
 
 jobs:
   deploy:
+    # Mirror pushes must not deploy or fail this workflow.
+    if: github.repository == 'smartlinemanapp/mzo-reports'
     runs-on: ubuntu-latest
+    env:
+      VM_HOST: opc@130.210.43.11
+      VM_SSH_KEY_FILE: /home/runner/.ssh/mzo_vm
+      VM_TMP: /tmp/mzo-vm-deploy
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate VM_SSH_KEY
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VM_SSH_KEY}" ]; then
+            echo "::error::secrets.VM_SSH_KEY is missing or empty. Add the Oracle VM private key as an Actions secret on smartlinemanapp/mzo-reports before deploying."
+            exit 1
+          fi
+
       - name: Setup SSH key
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.VM_SSH_KEY }}" > ~/.ssh/mzo_vm
-          chmod 600 ~/.ssh/mzo_vm
+          # Accept keys stored with real or escaped newlines.
+          if printf '%s' "${VM_SSH_KEY}" | grep -q '\\n'; then
+            printf '%b\n' "${VM_SSH_KEY}" > "${VM_SSH_KEY_FILE}"
+          else
+            printf '%s\n' "${VM_SSH_KEY}" > "${VM_SSH_KEY_FILE}"
+          fi
+          chmod 600 "${VM_SSH_KEY_FILE}"
+          if ! ssh-keygen -y -f "${VM_SSH_KEY_FILE}" >/dev/null; then
+            echo "::error::secrets.VM_SSH_KEY is set but is not a usable private key."
+            exit 1
+          fi
 
-      - name: Copy VM scripts and restart services
+      - name: Copy VM scripts to a writable temp directory
         run: |
-          scp -i ~/.ssh/mzo_vm -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
-            vm/icds_vm.js vm/disconnection_disputes_vm.js vm/unbilled_detail_vm.js vm/portal_login_vm.js vm/stock_allotment_vm.js vm/nsc_snapshots_vm.js \
-            opc@130.210.43.11:/opt/mzo/app/vm/
+          set -euo pipefail
+          SSH_OPTS=(-i "${VM_SSH_KEY_FILE}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=15)
+          ssh "${SSH_OPTS[@]}" "${VM_HOST}" "rm -rf '${VM_TMP}' && mkdir -p '${VM_TMP}/bin' '${VM_TMP}/lib'"
+          scp "${SSH_OPTS[@]}" \
+            vm/activity_logs_vm.js \
+            vm/disconnection_disputes_vm.js \
+            vm/disconnection_vm.js \
+            vm/docket_vm.js \
+            vm/followups_vm.js \
+            vm/icds_vm.js \
+            vm/live_sheets_vm.js \
+            vm/loss_vm.js \
+            vm/nsc_snapshots_vm.js \
+            vm/portal_login_vm.js \
+            vm/stock_allotment_vm.js \
+            vm/unbilled_detail_vm.js \
+            vm/unbilled_mru_vm.js \
+            vm/zone_snapshot_engine.js \
+            "${VM_HOST}:${VM_TMP}/bin/"
+          scp "${SSH_OPTS[@]}" \
+            lib/mzo_docket_upload.js \
+            lib/mzo_loss_upload.js \
+            lib/mzo_unbilled_mru.js \
+            "${VM_HOST}:${VM_TMP}/lib/"
 
-          ssh -i ~/.ssh/mzo_vm -o IdentitiesOnly=yes -o StrictHostKeyChecking=no opc@130.210.43.11 '
-            grep -q "/api/icds-vm/" /etc/caddy/Caddyfile || sudo sed -i "/handle \/api\/loss-vm\/\*/i \    handle /api/icds-vm/* {\n        reverse_proxy 127.0.0.1:3817\n    }" /etc/caddy/Caddyfile
-            grep -q "/api/discon-disputes-vm/" /etc/caddy/Caddyfile || sudo sed -i "/handle \/api\/loss-vm\/\*/i \    handle /api/discon-disputes-vm/* {\n        reverse_proxy 127.0.0.1:3817\n    }" /etc/caddy/Caddyfile
-            grep -q "/api/unbilled-detail-vm/" /etc/caddy/Caddyfile || sudo sed -i "/handle \/api\/loss-vm\/\*/i \    handle /api/unbilled-detail-vm/* {\n        reverse_proxy 127.0.0.1:3817\n    }" /etc/caddy/Caddyfile
-            sudo systemctl restart stock-allotment-vm.service
-            sudo systemctl reload caddy
-            sleep 1
-            sudo systemctl is-active stock-allotment-vm.service caddy
-            node -e "const fs=require(\"fs\"),zlib=require(\"zlib\"),S=require(\"/opt/mzo/app/vm/nsc_snapshots_vm.js\"); const gz=\"/opt/mzo/data/zones/malda/capex.csv.gz\"; if(fs.existsSync(gz)){ console.log(\"CAPEX snapshot:\", JSON.stringify(S.recordSnapshot(\"malda\",\"capex\",\"\",zlib.gunzipSync(fs.readFileSync(gz)).toString(\"utf8\")))); }"
-          '
+      - name: Install scripts, restart stock VM, and verify
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-i "${VM_SSH_KEY_FILE}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=15)
+          ssh "${SSH_OPTS[@]}" "${VM_HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+
+          NODE_BIN=/usr/local/bin/node
+          TMP=/tmp/mzo-vm-deploy
+          CADDY_SITE=/etc/caddy/sites.d/stock-allotment-vm.caddy
+
+          if [ ! -x "${NODE_BIN}" ]; then
+            echo "Expected Node at ${NODE_BIN}"
+            exit 1
+          fi
+
+          echo "Checking deployed script syntax"
+          for f in "${TMP}"/bin/*.js "${TMP}"/lib/*.js; do
+            "${NODE_BIN}" --check "${f}"
+          done
+
+          echo "Installing VM bridge scripts into /opt/mzo/bin and /opt/mzo/lib"
+          sudo mkdir -p /opt/mzo/bin /opt/mzo/lib
+          for f in "${TMP}"/bin/*.js; do
+            sudo install -m 644 -o opc -g opc "${f}" "/opt/mzo/bin/$(basename "${f}")"
+          done
+          for f in "${TMP}"/lib/*.js; do
+            sudo install -m 644 -o opc -g opc "${f}" "/opt/mzo/lib/$(basename "${f}")"
+          done
+
+          echo "Verifying live Caddy routes in ${CADDY_SITE}"
+          if [ ! -f "${CADDY_SITE}" ]; then
+            echo "Missing Caddy site file ${CADDY_SITE}"
+            exit 1
+          fi
+          missing=0
+          for route in /api/icds-vm/ /api/discon-disputes-vm/ /api/unbilled-detail-vm/; do
+            if ! grep -q "${route}" "${CADDY_SITE}"; then
+              echo "Missing Caddy route ${route} in ${CADDY_SITE}"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            exit 1
+          fi
+
+          echo "Restarting stock-allotment-vm.service only (port 3000 is left untouched)"
+          sudo systemctl restart stock-allotment-vm.service
+          sleep 1
+          sudo systemctl is-active stock-allotment-vm.service
+          sudo systemctl is-active caddy
+
+          # Non-fatal: confirm the live snapshot helper loads from /opt/mzo/bin.
+          "${NODE_BIN}" -e '
+            const fs = require("fs");
+            const zlib = require("zlib");
+            const S = require("/opt/mzo/bin/nsc_snapshots_vm.js");
+            const gz = "/opt/mzo/data/zones/malda/capex.csv.gz";
+            if (fs.existsSync(gz)) {
+              console.log("CAPEX snapshot:", JSON.stringify(S.recordSnapshot("malda", "capex", "", zlib.gunzipSync(fs.readFileSync(gz)).toString("utf8"))));
+            } else {
+              console.log("CAPEX snapshot skipped: source file is absent");
+            }
+          ' || echo "CAPEX snapshot check skipped"
+
+          rm -rf "${TMP}"
+          REMOTE
+
+      - name: Clean up runner and VM temp files
+        if: always()
+        run: |
+          set +e
+          if [ -f "${VM_SSH_KEY_FILE}" ]; then
+            ssh -i "${VM_SSH_KEY_FILE}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+              "${VM_HOST}" "rm -rf '${VM_TMP}'" || true
+          fi
+          rm -f "${VM_SSH_KEY_FILE}"
