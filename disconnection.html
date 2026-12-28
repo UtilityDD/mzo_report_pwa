@@ -6004,6 +6004,7 @@
 
                                 const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
                                 const pageW = doc.internal.pageSize.getWidth();
+                                const pageH = doc.internal.pageSize.getHeight();
                                 const b = pdfModel.banner;
                                 const vmFilters = (window._disconVmMeta && window._disconVmMeta.meta && window._disconVmMeta.meta.filtersUsed) || {};
                                 const slRows = sl.key === 'ALL' ? scopedRows : scopedRows.filter(sl.match);
@@ -6029,16 +6030,119 @@
                                     return `${tag} >= Rs.${val.toLocaleString('en-IN')}`;
                                 });
                                 const minOsdLabel = minOsdParts.length ? minOsdParts.join(', ') : (b.osdThresholdStr ? `${b.shortClsStr}${b.osdThresholdStr}` : '');
+
+                                // 1. Rich Navy Header Banner with Amber Accent Bar + Sheet Pill
                                 doc.setFillColor(15, 23, 42);
                                 doc.rect(0, 0, pageW, 50, 'F');
+                                doc.setFillColor(245, 158, 11);
+                                doc.rect(0, 50, pageW, 3, 'F');
                                 doc.setTextColor(255, 255, 255);
-                                doc.setFontSize(13); doc.setFont(undefined, 'bold');
-                                doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper} (${sl.sheetName})`, 24, 21);
-                                doc.setFontSize(8.2); doc.setFont(undefined, 'normal');
+                                doc.setFontSize(13.5); doc.setFont(undefined, 'bold');
+                                doc.text(`DAILY DISCONNECTION REPORT — ${b.zoneUpper}`, 20, 22);
+                                doc.setFontSize(8); doc.setFont(undefined, 'normal');
                                 doc.setTextColor(203, 213, 225);
-                                doc.text(`Report Date: ${b.reportDateStr} · Base Date: ${b.baseDateStr || '—'}${minOsdLabel ? ' · Min OSD: ' + minOsdLabel : ''} · Amounts in Rs. Lakhs`, 24, 37);
+                                doc.text(`Report Date: ${b.reportDateStr}  |  Base Date: ${b.baseDateStr || '—'}${minOsdLabel ? '  |  Min OSD: ' + minOsdLabel : ''}  |  Amounts in Rs. Lakhs`, 20, 38);
+                                // Sheet badge pill on top right
+                                const pillTxt = String(sl.sheetName || sl.key).toUpperCase();
+                                doc.setFontSize(8); doc.setFont(undefined, 'bold');
+                                const pillW = Math.max(58, doc.getTextWidth(pillTxt) + 18);
+                                doc.setFillColor(245, 158, 11);
+                                doc.roundedRect(pageW - 20 - pillW, 13, pillW, 18, 4, 4, 'F');
+                                doc.setTextColor(15, 23, 42);
+                                doc.text(pillTxt, pageW - 20 - pillW / 2, 25, { align: 'center' });
 
+                                // 2. Executive KPI Summary Strip (5 colorful cards)
                                 const visibleRows = pdfModel.flatRows.filter((r) => !(collapseOfficialCccs && r.type === 'ccc'));
+                                const zoneRow = pdfModel.flatRows.find((r) => r.type === 'zone') || pdfModel.flatRows[pdfModel.flatRows.length - 1];
+                                const zm = (zoneRow && zoneRow.metrics) || { targetNos: 0, targetLac: 0, disconNos: 0, disconLac: 0, paidNos: 0, paidLac: 0, cndNos: 0, cndLac: 0, yetNos: 0, yetLac: 0, pendingPct: 0 };
+                                const pctOf = (n) => (zm.targetNos > 0 ? ((n / zm.targetNos) * 100).toFixed(1) : '0.0') + '%';
+                                const kpis = [
+                                    { title: 'TARGET SET', nos: zm.targetNos, lac: zm.targetLac, sub: '100% Base', bg: [239, 246, 255], border: [59, 130, 246], txt: [30, 58, 138] },
+                                    { title: 'DISCONNECTED', nos: zm.disconNos, lac: zm.disconLac, sub: pctOf(zm.disconNos) + ' of Target', bg: [236, 253, 245], border: [16, 185, 129], txt: [6, 95, 70] },
+                                    { title: 'PAYMENT REALIZED', nos: zm.paidNos, lac: zm.paidLac, sub: pctOf(zm.paidNos) + ' of Target', bg: [238, 242, 255], border: [99, 102, 241], txt: [49, 46, 129] },
+                                    { title: 'COULD NOT DISCON.', nos: zm.cndNos, lac: zm.cndLac, sub: pctOf(zm.cndNos) + ' of Target', bg: [255, 251, 235], border: [245, 158, 11], txt: [146, 64, 14] },
+                                    { title: 'YET TO BE DISCON.', nos: zm.yetNos, lac: zm.yetLac, sub: (zm.targetNos > 0 ? zm.pendingPct.toFixed(1) : '0.0') + '% Pending', bg: [255, 241, 242], border: [244, 63, 94], txt: [159, 18, 57] }
+                                ];
+                                let curY = 60;
+                                const kGap = 8;
+                                const kW = (pageW - 40 - kGap * 4) / 5;
+                                kpis.forEach((k, i) => {
+                                    const kx = 20 + i * (kW + kGap);
+                                    doc.setFillColor(...k.bg);
+                                    doc.setDrawColor(...k.border);
+                                    doc.setLineWidth(0.7);
+                                    doc.roundedRect(kx, curY, kW, 40, 4, 4, 'FD');
+                                    doc.setFillColor(...k.border);
+                                    doc.rect(kx, curY, 3.5, 40, 'F');
+                                    doc.setTextColor(...k.txt);
+                                    doc.setFontSize(6.6); doc.setFont(undefined, 'bold');
+                                    doc.text(k.title, kx + 9, curY + 11);
+                                    doc.setFontSize(11); doc.setFont(undefined, 'bold');
+                                    doc.text(k.nos.toLocaleString('en-IN'), kx + 9, curY + 25);
+                                    doc.setFontSize(7.5); doc.setFont(undefined, 'normal');
+                                    doc.text(`Rs.${fmtLac(k.lac)} L`, kx + kW - 7, curY + 25, { align: 'right' });
+                                    doc.setFontSize(6.8); doc.setFont(undefined, 'bold');
+                                    doc.text(k.sub, kx + 9, curY + 35);
+                                });
+                                curY += 48;
+
+                                // 3. Top 3 & Lowest 3 Performers Summary (by Pending Action %)
+                                const perfPool = pdfModel.flatRows.filter((r) =>
+                                    r.type === (collapseOfficialCccs ? 'division' : 'ccc') &&
+                                    r.metrics && r.metrics.targetNos > 0
+                                );
+                                if (perfPool.length >= 2) {
+                                    const sortedPerf = perfPool.slice().sort((a, b2) =>
+                                        (a.metrics.pendingPct - b2.metrics.pendingPct) || (a.metrics.yetNos - b2.metrics.yetNos)
+                                    );
+                                    const top3 = sortedPerf.slice(0, 3);
+                                    const bot3 = sortedPerf.slice(-3).reverse();
+                                    const boxW = (pageW - 40 - 10) / 2;
+                                    const boxH = 44;
+
+                                    // Top 3 (Green)
+                                    doc.setFillColor(240, 253, 244);
+                                    doc.setDrawColor(16, 185, 129);
+                                    doc.setLineWidth(0.7);
+                                    doc.roundedRect(20, curY, boxW, boxH, 4, 4, 'FD');
+                                    doc.setFillColor(5, 150, 105);
+                                    doc.rect(20, curY, boxW, 13, 'F');
+                                    doc.setTextColor(255, 255, 255);
+                                    doc.setFontSize(7); doc.setFont(undefined, 'bold');
+                                    doc.text(`TOP 3 PERFORMERS (LOWEST PENDING ACTION %) — ${collapseOfficialCccs ? 'DIVISION' : 'CCC'}`, 27, curY + 9);
+                                    doc.setFontSize(7.1);
+                                    top3.forEach((p, idxP) => {
+                                        const py = curY + 22 + idxP * 9.5;
+                                        doc.setTextColor(6, 95, 70); doc.setFont(undefined, 'bold');
+                                        doc.text(`${idxP + 1}. ${p.label}`, 27, py);
+                                        doc.setFont(undefined, 'normal');
+                                        doc.text(`Pend: ${p.metrics.pendingPct.toFixed(1)}%  (${p.metrics.yetNos.toLocaleString('en-IN')} / ${p.metrics.targetNos.toLocaleString('en-IN')} NOS)`, 20 + boxW - 8, py, { align: 'right' });
+                                    });
+
+                                    // Lowest 3 (Rose/Red)
+                                    const bx2 = 20 + boxW + 10;
+                                    doc.setFillColor(255, 241, 242);
+                                    doc.setDrawColor(244, 63, 94);
+                                    doc.setLineWidth(0.7);
+                                    doc.roundedRect(bx2, curY, boxW, boxH, 4, 4, 'FD');
+                                    doc.setFillColor(225, 29, 72);
+                                    doc.rect(bx2, curY, boxW, 13, 'F');
+                                    doc.setTextColor(255, 255, 255);
+                                    doc.setFontSize(7); doc.setFont(undefined, 'bold');
+                                    doc.text(`BOTTOM 3 PERFORMERS (HIGHEST PENDING ACTION %) — ${collapseOfficialCccs ? 'DIVISION' : 'CCC'}`, bx2 + 7, curY + 9);
+                                    doc.setFontSize(7.1);
+                                    bot3.forEach((p, idxP) => {
+                                        const py = curY + 22 + idxP * 9.5;
+                                        doc.setTextColor(159, 18, 57); doc.setFont(undefined, 'bold');
+                                        doc.text(`${idxP + 1}. ${p.label}`, bx2 + 7, py);
+                                        doc.setFont(undefined, 'normal');
+                                        doc.text(`Pend: ${p.metrics.pendingPct.toFixed(1)}%  (${p.metrics.yetNos.toLocaleString('en-IN')} / ${p.metrics.targetNos.toLocaleString('en-IN')} NOS)`, bx2 + boxW - 8, py, { align: 'right' });
+                                    });
+
+                                    curY += boxH + 8;
+                                }
+
+                                // 4. Color-Coded Official Table
                                 const body = visibleRows.map((r) => {
                                     const m = r.metrics;
                                     return [
@@ -6054,32 +6158,63 @@
                                 });
 
                                 doc.autoTable({
-                                    startY: 56,
+                                    startY: curY,
                                     head: [
                                         [
-                                            { content: 'Code', rowSpan: 2 },
-                                            { content: 'Office / CCC', rowSpan: 2 },
-                                            { content: 'TARGET SET', colSpan: 2 },
-                                            { content: 'COULD NOT BE DISCON.', colSpan: 2 },
-                                            { content: 'DISCONNECTED', colSpan: 2 },
-                                            { content: 'PAYMENT REALIZED', colSpan: 2 },
-                                            { content: 'YET TO BE DISCON.', colSpan: 2 },
-                                            { content: 'Pend %', rowSpan: 2 }
+                                            { content: 'Code', rowSpan: 2, styles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] } },
+                                            { content: 'Office / CCC', rowSpan: 2, styles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] } },
+                                            { content: 'TARGET SET', colSpan: 2, styles: { fillColor: [29, 78, 216], textColor: [255, 255, 255] } },
+                                            { content: 'COULD NOT BE DISCON.', colSpan: 2, styles: { fillColor: [217, 119, 6], textColor: [255, 255, 255] } },
+                                            { content: 'DISCONNECTED', colSpan: 2, styles: { fillColor: [5, 150, 105], textColor: [255, 255, 255] } },
+                                            { content: 'PAYMENT REALIZED', colSpan: 2, styles: { fillColor: [79, 70, 229], textColor: [255, 255, 255] } },
+                                            { content: 'YET TO BE DISCON.', colSpan: 2, styles: { fillColor: [225, 29, 72], textColor: [255, 255, 255] } },
+                                            { content: 'Pend %', rowSpan: 2, styles: { fillColor: [51, 65, 85], textColor: [255, 255, 255] } }
                                         ],
-                                        ['NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)', 'NOS', 'AMT (Lac)']
+                                        [
+                                            { content: 'NOS', styles: { fillColor: [219, 234, 254], textColor: [30, 58, 138] } },
+                                            { content: 'AMT (Lac)', styles: { fillColor: [219, 234, 254], textColor: [30, 58, 138] } },
+                                            { content: 'NOS', styles: { fillColor: [254, 243, 199], textColor: [146, 64, 14] } },
+                                            { content: 'AMT (Lac)', styles: { fillColor: [254, 243, 199], textColor: [146, 64, 14] } },
+                                            { content: 'NOS', styles: { fillColor: [209, 250, 229], textColor: [6, 95, 70] } },
+                                            { content: 'AMT (Lac)', styles: { fillColor: [209, 250, 229], textColor: [6, 95, 70] } },
+                                            { content: 'NOS', styles: { fillColor: [224, 231, 255], textColor: [49, 46, 129] } },
+                                            { content: 'AMT (Lac)', styles: { fillColor: [224, 231, 255], textColor: [49, 46, 129] } },
+                                            { content: 'NOS', styles: { fillColor: [255, 228, 230], textColor: [159, 18, 57] } },
+                                            { content: 'AMT (Lac)', styles: { fillColor: [255, 228, 230], textColor: [159, 18, 57] } }
+                                        ]
                                     ],
                                     body,
                                     margin: { left: 20, right: 20, bottom: 24 },
-                                    styles: { fontSize: 7.2, cellPadding: 3, lineColor: [203, 213, 225], lineWidth: 0.4 },
-                                    headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center', fontSize: 7 },
+                                    styles: { fontSize: 7, cellPadding: 2.6, lineColor: [203, 213, 225], lineWidth: 0.35, textColor: [15, 23, 42] },
+                                    headStyles: { fontStyle: 'bold', halign: 'center', valign: 'middle', fontSize: 6.8 },
+                                    alternateRowStyles: { fillColor: [248, 250, 252] },
                                     columnStyles: { 0: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' }, 10: { halign: 'right' }, 11: { halign: 'right' }, 12: { halign: 'right', fontStyle: 'bold' } },
                                     didParseCell: (data) => {
                                         if (data.section === 'body') {
                                             const rowObj = visibleRows[data.row.index];
-                                            if (rowObj && rowObj.type === 'division') { data.cell.styles.fillColor = [241, 245, 249]; data.cell.styles.fontStyle = 'bold'; }
-                                            else if (rowObj && rowObj.type === 'region') { data.cell.styles.fillColor = [226, 232, 240]; data.cell.styles.fontStyle = 'bold'; }
-                                            else if (rowObj && rowObj.type === 'zone') { data.cell.styles.fillColor = [15, 23, 42]; data.cell.styles.textColor = [255, 255, 255]; data.cell.styles.fontStyle = 'bold'; }
+                                            if (rowObj && rowObj.type === 'division') {
+                                                data.cell.styles.fillColor = [219, 234, 254];
+                                                data.cell.styles.textColor = [30, 58, 138];
+                                                data.cell.styles.fontStyle = 'bold';
+                                            } else if (rowObj && rowObj.type === 'region') {
+                                                data.cell.styles.fillColor = [254, 243, 199];
+                                                data.cell.styles.textColor = [146, 64, 14];
+                                                data.cell.styles.fontStyle = 'bold';
+                                            } else if (rowObj && rowObj.type === 'zone') {
+                                                data.cell.styles.fillColor = [15, 23, 42];
+                                                data.cell.styles.textColor = [255, 255, 255];
+                                                data.cell.styles.fontStyle = 'bold';
+                                            } else if (data.column.index === 12 && rowObj && rowObj.metrics && rowObj.metrics.targetNos > 0) {
+                                                const p = rowObj.metrics.pendingPct;
+                                                data.cell.styles.textColor = p <= 20 ? [5, 150, 105] : (p <= 50 ? [180, 83, 9] : [225, 29, 72]);
+                                            }
                                         }
+                                    },
+                                    didDrawPage: (data) => {
+                                        const pg = doc.internal.getNumberOfPages();
+                                        doc.setFontSize(6.8); doc.setTextColor(100, 116, 139);
+                                        doc.text(`MZO Reports · Daily Disconnection Official Report (${sl.sheetName})`, 20, pageH - 10);
+                                        doc.text(`Page ${data.pageNumber} of ${pg}`, pageW - 20, pageH - 10, { align: 'right' });
                                     }
                                 });
 
