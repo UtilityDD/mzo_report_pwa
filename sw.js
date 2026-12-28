@@ -138,7 +138,8 @@
 // v514: Merge North Malda -> Chanchal Div Total and South Malda -> Malda Div Total
 // v515: Disconnection per-sheet Official PDF export & full Consumer CSV export
 // v516: Include class-wise Min OSD range in Official Report PDF header
-const CACHE_NAME = 'mzo-reports-cache-v516';
+// v517: Billing Progress Agency-wise highlighted tab & compact PDF summary
+const CACHE_NAME = 'mzo-reports-cache-v517';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

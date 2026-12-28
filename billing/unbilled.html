@@ -228,6 +228,16 @@
             font: inherit; font-size: 0.67rem; font-weight: 700; font-variant-numeric: tabular-nums;
             cursor: pointer; vertical-align: middle; white-space: nowrap;
         }
+        .bp-tab.bp-tab-agency {
+            border: 1px solid rgba(245, 158, 11, 0.55);
+            background: rgba(245, 158, 11, 0.14);
+            color: #fbbf24;
+            font-weight: 700;
+        }
+        .bp-tab.bp-tab-agency:hover { background: rgba(245, 158, 11, 0.24); border-color: #f59e0b; }
+        .bp-tab.bp-tab-agency.active { background: #d97706; border-color: #d97706; color: #fff; }
+        html[data-mzo-theme="light"] .bp-tab.bp-tab-agency { color: #92400e; background: rgba(245, 158, 11, 0.16); }
+        html[data-mzo-theme="light"] .bp-tab.bp-tab-agency.active { color: #fff; background: #d97706; }
         .bp-trend-chip:hover { border-color: var(--mzo-brand, #3b82f6); background: var(--mzo-brand-soft, rgba(59,130,246,0.16)); }
         .bp-trend-chip.up { color: #10b981; border-color: rgba(16,185,129,0.38); background: rgba(16,185,129,0.12); }
         .bp-trend-chip.dn { color: #ef4444; border-color: rgba(239,68,68,0.38); background: rgba(239,68,68,0.12); }
@@ -372,6 +382,7 @@
         <div class="bp-ws-head">
             <div class="bp-tabs" id="bpTabs" role="tablist">
                 <button type="button" class="bp-tab active" data-tab="official" role="tab">Official Report</button>
+                <button type="button" class="bp-tab bp-tab-agency" data-tab="agency" role="tab"><i class="fas fa-building" style="margin-right:4px;"></i>Agency-wise</button>
                 <button type="button" class="bp-tab" data-tab="region" role="tab">Region-wise</button>
                 <button type="button" class="bp-tab" data-tab="division" role="tab">Division-wise</button>
                 <button type="button" class="bp-tab" data-tab="ccc" role="tab">CCC-wise</button>
@@ -422,7 +433,55 @@
 
             let allRows = [];
             let trendDays = [];
-            let activeTab = 'official'; // official | region | division | ccc | class | mru
+            // Exact CCC Code -> Billing Agency mapping from AGENCY.xlsx (all 41 Malda Zone CCCs)
+            const CCC_TO_AGENCY = {
+                '6621105': 'M/S Fusion CX Pvt. Ltd.',
+                '6621103': 'M/S Fusion CX Pvt. Ltd.',
+                '6611107': 'M/S Lohin Jute Press Pvt. Ltd.',
+                '6611108': 'M/S Lohin Jute Press Pvt. Ltd.',
+                '6611109': 'M/S Lohin Jute Press Pvt. Ltd.',
+                '6611106': 'M/S Lohin Jute Press Pvt. Ltd.',
+                '6613105': 'M/S Lohin Jute Press Pvt. Ltd.',
+                '6613101': 'M/S Fluentgrid Limited',
+                '6613103': 'M/S Fluentgrid Limited',
+                '6612104': 'M/S Fluentgrid Limited',
+                '6612103': 'M/S Fluentgrid Limited',
+                '6612102': 'M/S Fluentgrid Limited',
+                '6632104': 'M/S Fluentgrid Limited',
+                '6611103': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6611105': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6611101': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6611102': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6613102': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6621104': 'M/S Emdee Digitronics Pvt. Ltd.',
+                '6621102': 'M/S Pace Computer Services',
+                '6622101': 'M/S Pace Computer Services',
+                '6622102': 'M/S Pace Computer Services',
+                '6622105': 'M/S Pace Computer Services',
+                '6631105': 'M/S Pace Computer Services',
+                '6631103': 'M/S Pace Computer Services',
+                '6611104': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6621106': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6621101': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6631101': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6631104': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6631102': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6632101': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6632103': 'M/S Microviews Infosystems Pvt. Ltd.',
+                '6622104': 'M/S NSOFL (India) Services Pvt. Ltd.',
+                '6622103': 'M/S NSOFL (India) Services Pvt. Ltd.',
+                '6632102': 'M/S NSOFL (India) Services Pvt. Ltd.',
+                '6613104': 'M/S Sujanix Pvt. Ltd.',
+                '6612101': 'M/S Sujanix Pvt. Ltd.',
+                '6612106': 'M/S Sujanix Pvt. Ltd.',
+                '6612107': 'M/S Sujanix Pvt. Ltd.',
+                '6612105': 'M/S Sujanix Pvt. Ltd.'
+            };
+            function agencyOfCcc(cccCode) {
+                return CCC_TO_AGENCY[String(cccCode || '').trim()] || 'Unassigned';
+            }
+
+            let activeTab = 'official'; // official | agency | region | division | ccc | mru
             let collapseOffCccs = false;
             let lastOfficialModel = null;
             let excelJsPromise = null;
@@ -833,16 +892,18 @@
                 pagerEl.hidden = true;
                 const map = new Map();
                 for (const r of rows) {
-                    const key = mode === 'region' ? r.region
+                    const key = mode === 'agency' ? agencyOfCcc(r.cccCode)
+                        : (mode === 'region' ? r.region
                         : (mode === 'division' ? r.division
-                        : (mode === 'ccc' ? r.cccCode : r.cls));
+                        : (mode === 'ccc' ? r.cccCode : r.cls)));
                     const label = mode === 'ccc' ? r.cccName : key;
                     const sub = mode === 'ccc' ? `${r.cccCode} · ${r.division}` : (mode === 'division' ? r.region : '');
                     const trendKey = mode === 'region' ? r.cccCode.slice(0, 3) : (mode === 'division' ? r.cccCode.slice(0, 4) : r.cccCode);
                     if (!map.has(key)) {
-                        map.set(key, { key, label, sub, trendKey, dates: new Set(), billable: 0, billed: 0, unbilled: 0, open: 0, billOrd: 0, outsort: 0, mrus: 0 });
+                        map.set(key, { key, label, sub, trendKey, cccs: new Set(), dates: new Set(), billable: 0, billed: 0, unbilled: 0, open: 0, billOrd: 0, outsort: 0, mrus: 0 });
                     }
                     const g = map.get(key);
+                    if (r.cccCode) g.cccs.add(r.cccCode);
                     if (r.reportDate) g.dates.add(r.reportDate);
                     g.billable += r.billableCon;
                     g.billed += r.billedTotal;
@@ -855,13 +916,14 @@
 
                 const list = [...map.values()].map((g) => {
                     const dtList = [...g.dates].sort((a, b) => window.MzoUnbilledMru.dotToIso(a).localeCompare(window.MzoUnbilledMru.dotToIso(b)));
+                    if (mode === 'agency') g.sub = `${g.cccs.size} CCC${g.cccs.size === 1 ? '' : 's'} · ${fmtInt(g.mrus)} MRUs`;
                     g.bPct = g.billable > 0 ? (g.billed / g.billable) * 100 : 0;
                     g.uPct = g.billable > 0 ? (g.unbilled / g.billable) * 100 : 0;
                     g.dtIso = dtList.length ? window.MzoUnbilledMru.dotToIso(dtList[dtList.length - 1]) : '';
                     g.dtText = !dtList.length ? '—' : (dtList.length === 1 ? dtList[0] : `${dtList[0].slice(0, 5)}–${dtList[dtList.length - 1]}`);
                     return g;
                 });
-                const gCol = groupSort.col || (mode === 'ccc' ? 'key' : 'billable');
+                const gCol = groupSort.col || (mode === 'ccc' ? 'key' : (mode === 'agency' ? 'bPct' : 'billable'));
                 const gDir = groupSort.col ? groupSort.dir : (mode === 'ccc' ? 'asc' : 'desc');
                 const gMul = gDir === 'asc' ? 1 : -1;
                 list.sort((a, b) => {
@@ -872,7 +934,7 @@
                 });
 
                 const showDate = mode !== 'class';
-                const colTitle = mode === 'region' ? 'Region' : (mode === 'division' ? 'Division' : (mode === 'ccc' ? 'CCC / Office' : 'Consumer Class'));
+                const colTitle = mode === 'agency' ? 'Billing Agency' : (mode === 'region' ? 'Region' : (mode === 'division' ? 'Division' : (mode === 'ccc' ? 'CCC / Office' : 'Consumer Class')));
                 const gTh = (col, lbl, isNum) => {
                     const active = groupSort.col === col;
                     const ico = active ? (groupSort.dir === 'asc' ? '▲' : '▼') : '⇅';
@@ -906,8 +968,8 @@
                     const uPct = g.uPct;
                     const barCol = bPct >= 80 ? '#10b981' : (bPct >= 50 ? '#f59e0b' : '#ef4444');
                     const dtText = g.dtText;
-                    const spark = sparkSvg(mode, g.trendKey, g.label);
-                    return `<tr class="clickable" data-gkey="${esc(g.label)}">
+                    const spark = mode === 'agency' ? '' : sparkSvg(mode, g.trendKey, g.label);
+                    return `<tr class="${mode === 'agency' ? '' : 'clickable'}" data-gkey="${esc(g.label)}">
                         <td>
                             <strong>${esc(g.label)}</strong>${spark}
                             ${g.sub ? `<div class="bp-sub">${esc(g.sub)}</div>` : ''}
@@ -1319,6 +1381,55 @@
                             doc.setTextColor(...barRgb); doc.text(dp.toFixed(1) + '%', bx + halfW - 1, by + 3.6, { align: 'right' });
                         });
                         curY += perCol * 6.5 + 3;
+                    }
+
+                    // 3b. Compact Agency-wise Billing Progress Summary (right after Division-wise bar chart)
+                    const agFiltered = getFilteredRows();
+                    if (agFiltered.length) {
+                        const agMap = new Map();
+                        for (const r of agFiltered) {
+                            const ag = agencyOfCcc(r.cccCode);
+                            if (!agMap.has(ag)) agMap.set(ag, { name: ag, cccs: new Set(), billable: 0, billed: 0, unbilled: 0, open: 0, outsort: 0 });
+                            const g = agMap.get(ag);
+                            if (r.cccCode) g.cccs.add(r.cccCode);
+                            g.billable += r.billableCon;
+                            g.billed += r.billedTotal;
+                            g.unbilled += r.unbilledTotal;
+                            g.open += r.openOrder;
+                            g.outsort += r.outsorting;
+                        }
+                        const agList = [...agMap.values()].map((g) => ({
+                            ...g,
+                            donePct: g.billable > 0 ? (g.billed / g.billable) * 100 : 0,
+                            pendPct: g.billable > 0 ? (g.unbilled / g.billable) * 100 : 0
+                        })).sort((a, b) => b.donePct - a.donePct);
+
+                        doc.setTextColor(146, 64, 14); doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+                        doc.text('AGENCY-WISE BILLING PROGRESS', 10, curY + 1);
+                        doc.autoTable({
+                            startY: curY + 2.5,
+                            head: [['Billing Agency', 'CCCs', 'Billable', 'Billed', 'Unbilled', 'Open Ord', 'Outsort', '% Done', '% Pend']],
+                            body: agList.map((g) => {
+                                const pCol = g.donePct >= 80 ? [5, 150, 105] : (g.donePct >= 50 ? [180, 83, 9] : [220, 38, 38]);
+                                return [
+                                    { content: g.name, styles: { halign: 'left', fontStyle: 'bold' } },
+                                    { content: String(g.cccs.size), styles: { halign: 'center' } },
+                                    fmtInt(g.billable),
+                                    fmtInt(g.billed),
+                                    fmtInt(g.unbilled),
+                                    fmtInt(g.open),
+                                    fmtInt(g.outsort),
+                                    { content: g.donePct.toFixed(1) + '%', styles: { fontStyle: 'bold', textColor: pCol } },
+                                    g.pendPct.toFixed(1) + '%'
+                                ];
+                            }),
+                            margin: { left: 10, right: 10 },
+                            theme: 'grid',
+                            styles: { fontSize: 6.4, cellPadding: 1.0, halign: 'right', lineColor: [251, 191, 36], lineWidth: 0.15, textColor: [15, 23, 42] },
+                            headStyles: { fillColor: [254, 243, 199], textColor: [120, 53, 15], fontStyle: 'bold', halign: 'center', fontSize: 6.3 },
+                            alternateRowStyles: { fillColor: [255, 251, 235] }
+                        });
+                        curY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : curY) + 4;
                     }
 
                     // 4. Full Color-Formatted Official Pivot Table
