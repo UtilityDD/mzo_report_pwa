@@ -407,6 +407,10 @@ Page: `billing/unbilled.html` (DataHub `CACHE_UNBILLED` → VM dataset `unbilled
 
 Keep one row per canonical 7-digit CCC + MRU. `canonCcc` maps a 2-letter Portion (`CG`) to the office code (`6611101`). Publish replaces every stored row for an incoming CCC, including legacy Portion keys, then drops duplicate MRUs. The same uniqueness runs in the parser, Vercel publish route, VM upsert, `rowsToCsv`, and the report page before KPI totals. A stored snapshot that already has duplicate MRU rows is rewritten on the next VM meta/trends read or publish. Do not ingest the older Google Sheet CCC summary into this MRU file (`mzo-zones-sync` excludes `unbilled`). Tests: `node scripts/test_unbilled_mru.js`.
 
+## Unbilled Mismatch
+
+Page: `billing/unbilled_mismatch.html` (home hub Billing). Loads DataHub `CACHE_UNBILLED` and `CACHE_UNBILLED_DETAIL_SUMMARY` with `waitForDataset` / `get`, then `MzoScope.filterRows`. Progress unbilled is the same `UNBILLED_TOTAL` sum as Billing Progress after `dedupeMruRows`. Detail unbilled is the same `UNBILLED` sum as Unbilled Consumers. Variance is Detail − Progress. `%` is blank when Progress unbilled is 0 and Detail is not. Header pills show each dataset’s report date and highlight a date gap. A CCC is a missing update when it is absent from one dataset, its date is older than that dataset’s latest date, or the two CCC dates differ. Missing MPR/QPR means that dataset has the CCC but zero rows of that cycle. High variance is `|Var %| ≥ 5`. Zone / Region / Division / CCC tabs roll those flags up. Filter chips: All, Missing Update, Missing MPR/QPR, High Variance, Matched. Comparison math lives in `lib/mzo_unbilled_mismatch.js`. Tests: `node scripts/test_unbilled_mismatch.js`. Network-first: `/billing/unbilled_mismatch.html`, `/lib/mzo_unbilled_mismatch.js`.
+
 ## Keep this guide current
 
 When a change affects how the next developer (or agent) should work, update **this file in the same PR/change**:

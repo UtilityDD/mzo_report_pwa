@@ -142,6 +142,7 @@ Rules for any upload change:
   dataset version. Never a bare "Done".
 - After success, call `mzoDataHub.refresh(KEY)` so pages pick up the new version.
 - Billing Progress (`unbilled.csv.gz`) keeps one MRU row per canonical CCC. Duplicate rows in a file, a repeated CCC in one batch, or a 2-letter Portion key must not be written or counted twice. Tests: `node scripts/test_unbilled_mru.js`.
+- Unbilled Mismatch (`billing/unbilled_mismatch.html`) compares Billing Progress and Unbilled Detail through DataHub. Keep Progress totals on `UNBILLED_TOTAL` after `dedupeMruRows`, Detail totals on `UNBILLED`, and office scope on `MzoScope.filterRows`. Tests: `node scripts/test_unbilled_mismatch.js`.
 - Never store uploaded dumps in git or in `data/`.
 - Formula-bearing raw sheets need a dedicated writer. For CMO, use
   `lib/cmo_grievance_upload.gs` and replace only `Sheet1!A2:L`; ignore the source

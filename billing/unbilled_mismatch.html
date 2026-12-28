@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en" data-mzo-ui>
+
+<head>
+    <meta charset="UTF-8">
+    <script src="/mzo_errors.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unbilled Mismatch</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script src="/auth.js?v=429"></script>
+    <script src="/mzo_data_hub.js"></script>
+    <script src="/mzo_scope.js?v=13"></script>
+    <script src="/lib/mzo_unbilled_mru.js?v=2"></script>
+    <script src="/lib/mzo_unbilled_mismatch.js?v=1"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0; padding: 0; width: 100%; overflow-x: hidden;
+            font-family: var(--mzo-font, 'Inter', system-ui, -apple-system, sans-serif);
+            background: var(--mzo-bg, #0f172a);
+            color: var(--mzo-text, #f1f5f9);
+            font-size: 14.5px;
+            line-height: 1.45;
+        }
+        .um-shell { max-width: 1380px; margin: 0 auto; padding: 10px 14px 36px; }
+        .um-top {
+            position: sticky; top: 0; z-index: 40;
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; padding: 7px 12px; margin-bottom: 8px;
+            box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.22));
+        }
+        .um-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .um-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+        .um-brand h1 { margin: 0; font-size: 1rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+        .um-pill {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+            background: var(--mzo-brand-soft, rgba(59,130,246,0.14));
+            color: var(--mzo-brand, #60a5fa); font-variant-numeric: tabular-nums; white-space: nowrap;
+        }
+        .um-pill--muted { background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8); border: 1px solid var(--mzo-line, #334155); }
+        .um-pill--gap { background: rgba(245,158,11,0.16); color: #f59e0b; border: 1px solid rgba(245,158,11,0.4); }
+        .um-actions { display: flex; align-items: center; gap: 6px; }
+        .um-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            min-height: 34px; min-width: 34px; padding: 0 10px; border-radius: 7px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+            text-decoration: none;
+        }
+        .um-btn:hover { border-color: var(--mzo-brand, #3b82f6); color: var(--mzo-brand, #60a5fa); }
+        .um-btn-primary { background: var(--mzo-brand-solid, #2563eb); border-color: transparent; color: #fff; }
+        .um-filter-toggle { display: none; }
+        .um-filters {
+            display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+            margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--mzo-line, #334155);
+        }
+        .um-select, .um-search {
+            height: 32px; padding: 0 8px; border-radius: 6px;
+            border: 1px solid var(--mzo-line, #334155);
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+            font: inherit; font-size: 0.76rem; outline: none;
+        }
+        .um-select { max-width: 170px; cursor: pointer; }
+        .um-search { width: 180px; }
+        .um-clear {
+            height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--mzo-bad, #ef4444);
+            background: transparent; color: var(--mzo-bad, #ef4444);
+            font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; margin-left: auto;
+        }
+        .um-clear[hidden] { display: none; }
+        .um-kpis {
+            display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px; margin-bottom: 8px;
+        }
+        .um-kpi {
+            background: var(--mzo-surface, #1e293b);
+            border: 1px solid var(--mzo-line, #334155);
+            border-left: 3px solid var(--mzo-brand, #3b82f6);
+            border-radius: 9px; padding: 7px 10px; cursor: pointer; text-align: left;
+            color: inherit; font: inherit;
+        }
+        .um-kpi--ok { border-left-color: var(--mzo-ok, #10b981); }
+        .um-kpi--bad { border-left-color: var(--mzo-bad, #ef4444); }
+        .um-kpi--warn { border-left-color: var(--mzo-warn, #f59e0b); }
+        .um-kpi.is-active { outline: 2px solid var(--mzo-brand, #3b82f6); }
+        .um-kpi-lbl { font-size: 0.67rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mzo-text-2, #94a3b8); }
+        .um-kpi-val { font-size: 1.16rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; margin: 2px 0; display: flex; align-items: baseline; gap: 6px; }
+        .um-kpi-pct { font-size: 0.75rem; font-weight: 700; }
+        .um-chips {
+            display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;
+        }
+        .um-chip {
+            border: 1px solid var(--mzo-line, #334155); background: var(--mzo-surface, #1e293b);
+            color: var(--mzo-text-2, #94a3b8); border-radius: 999px; padding: 5px 10px;
+            font: inherit; font-size: 0.74rem; font-weight: 700; cursor: pointer; min-height: 32px;
+        }
+        .um-chip.active { background: var(--mzo-brand-solid, #2563eb); border-color: transparent; color: #fff; }
+        .um-chip .n { font-variant-numeric: tabular-nums; margin-left: 4px; }
+        .um-ws-head {
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+        }
+        .um-tabs {
+            display: inline-flex; gap: 3px; padding: 3px;
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155); border-radius: 9px;
+            overflow-x: auto; max-width: 100%;
+        }
+        .um-tab {
+            border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+            padding: 5px 11px; border-radius: 6px; font: inherit; font-size: 0.77rem; font-weight: 700;
+            cursor: pointer; white-space: nowrap;
+        }
+        .um-tab.active { background: var(--mzo-brand-solid, #2563eb); color: #fff; }
+        .um-meta-txt { font-size: 0.75rem; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
+        .um-card {
+            background: var(--mzo-surface, #1e293b); border: 1px solid var(--mzo-line, #334155);
+            border-radius: 10px; overflow: hidden; box-shadow: var(--mzo-shadow, 0 2px 8px rgba(0,0,0,0.18));
+        }
+        .um-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 70vh; }
+        .um-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.84rem; min-width: 980px; }
+        .um-table th {
+            position: sticky; top: 0; z-index: 4;
+            background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text-2, #94a3b8);
+            font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+            padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--mzo-line, #334155); white-space: nowrap;
+        }
+        .um-table th.num, .um-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .um-table td { padding: 6px 8px; border-bottom: 1px solid var(--mzo-line, #334155); vertical-align: middle; }
+        .um-table tbody tr.clickable { cursor: pointer; }
+        .um-table tbody tr.clickable:hover td { background: var(--mzo-brand-soft, rgba(59,130,246,0.08)); }
+        .um-table tbody tr.tone-bad td { background: rgba(239,68,68,0.08); }
+        .um-table tbody tr.tone-warn td { background: rgba(245,158,11,0.08); }
+        .um-table tbody tr.tone-ok td { background: rgba(16,185,129,0.05); }
+        .um-table tfoot td {
+            position: sticky; bottom: 0; z-index: 3;
+            background: var(--mzo-surface-2, #0f172a); font-weight: 800;
+            border-top: 2px solid var(--mzo-line, #334155);
+        }
+        .um-sort { cursor: pointer; user-select: none; }
+        .um-sort:hover { color: var(--mzo-text, #f1f5f9); }
+        .um-sort-ico { margin-left: 4px; font-size: 0.66rem; opacity: 0.45; }
+        .um-sort.is-active .um-sort-ico { opacity: 1; color: var(--mzo-brand, #60a5fa); }
+        .um-sub { font-size: 0.72rem; color: var(--mzo-text-2, #94a3b8); }
+        .um-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 999px;
+            font-size: 0.66rem; font-weight: 800; letter-spacing: 0.02em; margin: 1px 2px 1px 0;
+        }
+        .um-badge.bad { background: rgba(239,68,68,0.16); color: #ef4444; }
+        .um-badge.warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
+        .um-badge.ok { background: rgba(16,185,129,0.16); color: #10b981; }
+        .um-date-stale { color: #ef4444; font-weight: 700; }
+        .txt-ok { color: var(--mzo-ok, #10b981); }
+        .txt-warn { color: var(--mzo-warn, #f59e0b); }
+        .txt-bad { color: var(--mzo-bad, #ef4444); }
+        .um-status { text-align: center; padding: 28px 14px; color: var(--mzo-text-2, #94a3b8); }
+        .um-status.err { color: var(--mzo-bad, #ef4444); }
+        @media (max-width: 767px) {
+            .um-shell { padding: 6px 8px 24px; }
+            .um-top { padding: 5px 8px; }
+            .um-top-row { flex-wrap: nowrap; }
+            .um-brand { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+            .um-brand h1 { font-size: 0.78rem; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+            .um-pill { font-size: 0.62rem; padding: 1px 5px; flex-shrink: 0; }
+            .um-filter-toggle { display: inline-flex; }
+            .um-src-link, .um-btn-lbl { display: none; }
+            .um-btn { min-height: 32px; min-width: 32px; height: 32px; padding: 0 8px; }
+            .um-filters {
+                display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 50;
+                margin: 0; padding: 8px; border: 1px solid var(--mzo-line, #334155); border-radius: 10px;
+                background: var(--mzo-surface, #1e293b); box-shadow: var(--mzo-shadow, 0 8px 18px rgba(0,0,0,0.28));
+            }
+            .um-top.filters-open .um-filters { display: flex; }
+            .um-select, .um-search { max-width: none; flex: 1 1 46%; min-height: 36px; }
+            .um-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+            .um-kpi:first-child { grid-column: 1 / -1; }
+            .um-kpi { padding: 6px 8px; }
+            .um-kpi-val { font-size: 1.04rem; }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="um-shell">
+        <header class="um-top" id="umTop">
+            <div class="um-top-row">
+                <div class="um-brand">
+                    <h1>Unbilled Mismatch</h1>
+                    <span class="um-pill" id="umProgressDate">P —</span>
+                    <span class="um-pill um-pill--muted" id="umDetailDate">D —</span>
+                </div>
+                <div class="um-actions">
+                    <a class="um-btn um-src-link" href="/billing/unbilled.html" title="Billing Progress"><i class="fas fa-receipt"></i></a>
+                    <a class="um-btn um-src-link" href="/billing/unbilled_detail.html" title="Unbilled Consumers"><i class="fas fa-user-clock"></i></a>
+                    <button type="button" class="um-btn um-filter-toggle" id="umFilterToggle" aria-expanded="false" title="Filters">
+                        <i class="fas fa-sliders-h"></i>
+                    </button>
+                    <button type="button" class="um-btn" id="umExportBtn" title="Download CSV">
+                        <i class="fas fa-download"></i><span class="um-btn-lbl">CSV</span>
+                    </button>
+                    <button type="button" class="um-btn um-btn-primary" id="umRefreshBtn" title="Refresh">
+                        <i class="fas fa-rotate"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="um-filters" id="umFilters">
+                <select id="regionFilter" class="um-select" aria-label="Region"><option value="">All Regions</option></select>
+                <select id="divisionFilter" class="um-select" aria-label="Division"><option value="">All Divisions</option></select>
+                <select id="cccFilter" class="um-select" aria-label="CCC"><option value="">All CCCs</option></select>
+                <input type="search" id="umSearch" class="um-search" placeholder="Search CCC…" aria-label="Search CCC">
+                <button type="button" class="um-clear" id="umClearBtn" hidden>Reset</button>
+            </div>
+        </header>
+
+        <section class="um-kpis" aria-label="Unbilled mismatch summary">
+            <button type="button" class="um-kpi" data-chip="all">
+                <div class="um-kpi-lbl">Progress Unbilled</div>
+                <div class="um-kpi-val"><span id="kpiProgress">—</span></div>
+            </button>
+            <button type="button" class="um-kpi um-kpi--bad" data-chip="all">
+                <div class="um-kpi-lbl">Detail Unbilled</div>
+                <div class="um-kpi-val"><span id="kpiDetail">—</span></div>
+            </button>
+            <button type="button" class="um-kpi um-kpi--warn" data-chip="high">
+                <div class="um-kpi-lbl">Variance</div>
+                <div class="um-kpi-val"><span id="kpiVar">—</span><span class="um-kpi-pct" id="kpiVarPct"></span></div>
+            </button>
+            <button type="button" class="um-kpi um-kpi--bad" data-chip="missing">
+                <div class="um-kpi-lbl">Missing Update</div>
+                <div class="um-kpi-val"><span id="kpiMissing">—</span></div>
+            </button>
+            <button type="button" class="um-kpi um-kpi--warn" data-chip="group">
+                <div class="um-kpi-lbl">Missing MPR/QPR</div>
+                <div class="um-kpi-val"><span id="kpiGroup">—</span></div>
+            </button>
+        </section>
+
+        <div class="um-chips" id="umChips" role="group" aria-label="Status">
+            <button type="button" class="um-chip active" data-chip="all">All<span class="n" id="chipAll">0</span></button>
+            <button type="button" class="um-chip" data-chip="missing">Missing Update<span class="n" id="chipMissing">0</span></button>
+            <button type="button" class="um-chip" data-chip="group">Missing MPR/QPR<span class="n" id="chipGroup">0</span></button>
+            <button type="button" class="um-chip" data-chip="high">High Variance<span class="n" id="chipHigh">0</span></button>
+            <button type="button" class="um-chip" data-chip="matched">Matched<span class="n" id="chipMatched">0</span></button>
+        </div>
+
+        <div class="um-ws-head">
+            <div class="um-tabs" id="umTabs" role="tablist">
+                <button type="button" class="um-tab" data-tab="zone" role="tab">Zone</button>
+                <button type="button" class="um-tab" data-tab="region" role="tab">Region</button>
+                <button type="button" class="um-tab" data-tab="division" role="tab">Division</button>
+                <button type="button" class="um-tab active" data-tab="ccc" role="tab">CCC</button>
+            </div>
+            <span class="um-meta-txt" id="umTableMeta"></span>
+        </div>
+
+        <main class="um-card">
+            <div id="umStatus" class="um-status">Loading…</div>
+            <div class="um-table-wrap" id="umTableWrap" hidden>
+                <table class="um-table" id="umTable">
+                    <thead id="umThead"></thead>
+                    <tbody id="umTbody"></tbody>
+                    <tfoot id="umTfoot"></tfoot>
+                </table>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            const MM = window.MzoUnbilledMismatch;
+            let cccRows = [];
+            let comparison = null;
+            let activeTab = 'ccc';
+            let chip = 'all';
+            let sortState = { col: 'tone', dir: 'desc' };
+            let lastExport = { headers: [], rows: [] };
+
+            const topEl = document.getElementById('umTop');
+            const regionSel = document.getElementById('regionFilter');
+            const divSel = document.getElementById('divisionFilter');
+            const cccSel = document.getElementById('cccFilter');
+            const searchEl = document.getElementById('umSearch');
+            const clearBtn = document.getElementById('umClearBtn');
+            const statusEl = document.getElementById('umStatus');
+            const tableWrap = document.getElementById('umTableWrap');
+            const theadEl = document.getElementById('umThead');
+            const tbodyEl = document.getElementById('umTbody');
+            const tfootEl = document.getElementById('umTfoot');
+
+            const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+            const fmtVar = (n) => {
+                const v = Math.round(Number(n) || 0);
+                return (v > 0 ? '+' : '') + v.toLocaleString('en-IN');
+            };
+            const fmtPct = (pct) => pct == null || !Number.isFinite(pct) ? '—' : ((pct > 0 ? '+' : '') + pct.toFixed(1) + '%');
+
+            function resolveHierarchy(code) {
+                const scope = window.MzoScope;
+                let region = '', division = '', ccc = '';
+                if (scope && typeof scope.parentOfCcc === 'function') {
+                    const p = scope.parentOfCcc(code);
+                    if (p) {
+                        region = p.region || '';
+                        division = p.division || '';
+                        ccc = p.ccc || '';
+                    }
+                }
+                if ((!region || !division) && scope && scope.HIERARCHY) {
+                    const p3 = String(code).slice(0, 3), p4 = String(code).slice(0, 4);
+                    for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
+                        if (!region && rObj && String(rObj.prefix || '') === p3) region = rName;
+                        const divs = (rObj && rObj.divisions) || {};
+                        for (const [dName, dObj] of Object.entries(divs)) {
+                            if (!division && dObj && String(dObj.prefix || '') === p4) {
+                                division = dName;
+                                if (!region) region = rName;
+                            }
+                        }
+                    }
+                }
+                if (!ccc && scope && typeof scope.cccNameOf === 'function') ccc = scope.cccNameOf(code) || '';
+                if (!ccc) ccc = /0000$/.test(code) ? (region ? region + ' Regional' : code) : (/000$/.test(code) ? (division ? division + ' Div HQ' : code) : code);
+                if (!division) division = /0000$/.test(code) ? (region ? region + ' Regional' : 'Regional') : (String(code).slice(0, 4) || 'Other Division');
+                if (!region) region = 'Other Region';
+                return { region, division, ccc };
+            }
+
+            function applyScope(rows) {
+                return (window.MzoScope && typeof window.MzoScope.filterRows === 'function')
+                    ? window.MzoScope.filterRows(rows)
+                    : rows;
+            }
+
+            function ingest(progressCsv, detailCsv) {
+                let progressRows = MM.parseCsv(progressCsv || '');
+                let detailRows = MM.parseCsv(detailCsv || '');
+                if (window.MzoUnbilledMru && typeof window.MzoUnbilledMru.dedupeMruRows === 'function') {
+                    progressRows = window.MzoUnbilledMru.dedupeMruRows(progressRows);
+                }
+                progressRows = applyScope(progressRows);
+                detailRows = applyScope(detailRows);
+                comparison = MM.buildComparison(progressRows, detailRows);
+                cccRows = comparison.cccs.map((row) => {
+                    const h = resolveHierarchy(row.cccCode);
+                    return Object.assign({}, row, { region: h.region, division: h.division, cccName: h.ccc });
+                });
+                const pPill = document.getElementById('umProgressDate');
+                const dPill = document.getElementById('umDetailDate');
+                pPill.textContent = 'P ' + comparison.progressDateText;
+                dPill.textContent = 'D ' + comparison.detailDateText;
+                dPill.classList.toggle('um-pill--gap', !!comparison.datasetDateGap);
+                pPill.classList.toggle('um-pill--gap', !!comparison.datasetDateGap);
+                populateFilters();
+                renderAll();
+            }
+
+            function populateFilters() {
+                const rVal = regionSel.value, dVal = divSel.value, cVal = cccSel.value;
+                const regs = [...new Set(cccRows.map((r) => r.region))].sort();
+                regionSel.innerHTML = '<option value="">All Regions</option>' + regs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (regs.includes(rVal)) regionSel.value = rVal;
+                const rSel = regionSel.value;
+                const divs = [...new Set(cccRows.filter((r) => !rSel || r.region === rSel).map((r) => r.division))].sort();
+                divSel.innerHTML = '<option value="">All Divisions</option>' + divs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (divs.includes(dVal)) divSel.value = dVal;
+                const dSel = divSel.value;
+                const names = [...new Set(cccRows.filter((r) => (!rSel || r.region === rSel) && (!dSel || r.division === dSel)).map((r) => r.cccName))].sort();
+                cccSel.innerHTML = '<option value="">All CCCs</option>' + names.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+                if (names.includes(cVal)) cccSel.value = cVal;
+                if (window.MzoScope && typeof window.MzoScope.lockFilters === 'function') window.MzoScope.lockFilters();
+                const dirty = !!(regionSel.value || divSel.value || cccSel.value || searchEl.value.trim());
+                clearBtn.hidden = !dirty;
+            }
+
+            function officeFiltered() {
+                const q = searchEl.value.trim().toLowerCase();
+                return cccRows.filter((r) => {
+                    if (regionSel.value && r.region !== regionSel.value) return false;
+                    if (divSel.value && r.division !== divSel.value) return false;
+                    if (cccSel.value && r.cccName !== cccSel.value) return false;
+                    if (q && !(r.cccName.toLowerCase().includes(q) || r.cccCode.includes(q) || r.division.toLowerCase().includes(q) || r.region.toLowerCase().includes(q))) return false;
+                    return true;
+                });
+            }
+
+            function chipFiltered(rows) {
+                return rows.filter((r) => MM.matchesChip(r, chip));
+            }
+
+            function statusBadges(row) {
+                const bits = [];
+                if (row.flags.missingProgress) bits.push('<span class="um-badge bad">No Progress</span>');
+                if (row.flags.missingDetail) bits.push('<span class="um-badge bad">No Detail</span>');
+                if (row.flags.staleProgress) bits.push('<span class="um-badge bad">P stale</span>');
+                if (row.flags.staleDetail) bits.push('<span class="um-badge bad">D stale</span>');
+                if (row.flags.dateGap) bits.push('<span class="um-badge warn">Date</span>');
+                if (row.flags.missingPMpr) bits.push('<span class="um-badge bad">P MPR</span>');
+                if (row.flags.missingPQpr) bits.push('<span class="um-badge bad">P QPR</span>');
+                if (row.flags.missingDMpr) bits.push('<span class="um-badge bad">D MPR</span>');
+                if (row.flags.missingDQpr) bits.push('<span class="um-badge bad">D QPR</span>');
+                if (row.flags.highVariance) bits.push('<span class="um-badge bad">High</span>');
+                else if (row.flags.moderateVariance) bits.push('<span class="um-badge warn">Var</span>');
+                if (row.flags.matched) bits.push('<span class="um-badge ok">Matched</span>');
+                return bits.join('') || '<span class="um-badge ok">OK</span>';
+            }
+
+            function toneRank(tone) {
+                return tone === 'bad' ? 2 : (tone === 'warn' ? 1 : 0);
+            }
+
+            function renderKpis(rows) {
+                const z = MM.zoneTotals(rows);
+                document.getElementById('kpiProgress').textContent = fmtInt(z.progressUnbilled);
+                document.getElementById('kpiDetail').textContent = fmtInt(z.detailUnbilled);
+                document.getElementById('kpiVar').textContent = fmtVar(z.variance);
+                document.getElementById('kpiVar').className = z.variance === 0 ? 'txt-ok' : (Math.abs(z.variancePct || 0) >= MM.HIGH_VAR_PCT || z.variancePct == null ? 'txt-bad' : 'txt-warn');
+                document.getElementById('kpiVarPct').textContent = fmtPct(z.variancePct);
+                document.getElementById('kpiMissing').textContent = fmtInt(z.missingUpdate);
+                document.getElementById('kpiGroup').textContent = fmtInt(z.missingGroup);
+                document.getElementById('chipAll').textContent = fmtInt(rows.length);
+                document.getElementById('chipMissing').textContent = fmtInt(rows.filter((r) => r.flags.missingUpdate).length);
+                document.getElementById('chipGroup').textContent = fmtInt(rows.filter((r) => r.flags.missingGroup).length);
+                document.getElementById('chipHigh').textContent = fmtInt(rows.filter((r) => r.flags.highVariance).length);
+                document.getElementById('chipMatched').textContent = fmtInt(rows.filter((r) => r.flags.matched).length);
+                document.querySelectorAll('.um-kpi').forEach((el) => el.classList.toggle('is-active', el.getAttribute('data-chip') === chip && chip !== 'all'));
+                document.querySelectorAll('.um-chip').forEach((el) => el.classList.toggle('active', el.getAttribute('data-chip') === chip));
+            }
+
+            function sortList(list, numericCols) {
+                const col = sortState.col;
+                const mul = sortState.dir === 'asc' ? 1 : -1;
+                list.sort((a, b) => {
+                    if (col === 'label' || col === 'cccName') return String(a.label || a.cccName).localeCompare(String(b.label || b.cccName)) * mul;
+                    if (col === 'tone') return (toneRank(a.tone) - toneRank(b.tone)) * mul || String(a.cccCode || a.key).localeCompare(String(b.cccCode || b.key));
+                    if (numericCols.indexOf(col) !== -1) return ((Number(a[col]) || 0) - (Number(b[col]) || 0)) * mul;
+                    return String(a[col] || '').localeCompare(String(b[col] || '')) * mul;
+                });
+            }
+
+            function th(col, label, num) {
+                return `<th class="${num ? 'num ' : ''}um-sort${sortState.col === col ? ' is-active' : ''}" data-s="${col}">${label}<span class="um-sort-ico">${sortState.col === col ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
+            }
+
+            function bindSort() {
+                theadEl.querySelectorAll('th[data-s]').forEach((el) => {
+                    el.onclick = () => {
+                        const c = el.getAttribute('data-s');
+                        if (sortState.col === c) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+                        else sortState = { col: c, dir: (c === 'label' || c === 'cccName') ? 'asc' : 'desc' };
+                        renderAll();
+                    };
+                });
+            }
+
+            function renderCccTable(rows) {
+                const list = rows.map((r) => Object.assign({}, r, {
+                    progressUnbilled: r.progress.unbilled,
+                    detailUnbilled: r.detail.unbilled,
+                    progressBillable: r.progress.billable,
+                    progressBilled: r.progress.billed,
+                    progressMpr: r.progress.mprUnbilled,
+                    progressQpr: r.progress.qprUnbilled,
+                    detailMpr: r.detail.mprUnbilled,
+                    detailQpr: r.detail.qprUnbilled,
+                    progressDate: r.progress.dateIso || '',
+                    detailDate: r.detail.dateIso || '',
+                    label: r.cccName
+                }));
+                sortList(list, ['progressUnbilled', 'detailUnbilled', 'progressBillable', 'progressBilled', 'variance', 'variancePct', 'progressMpr', 'progressQpr', 'detailMpr', 'detailQpr', 'tone']);
+                theadEl.innerHTML = `<tr>
+                    ${th('label', 'CCC', false)}
+                    ${th('progressDate', 'P Date', false)}
+                    ${th('detailDate', 'D Date', false)}
+                    ${th('progressBillable', 'Billable', true)}
+                    ${th('progressBilled', 'Billed', true)}
+                    ${th('progressUnbilled', 'P Unbilled', true)}
+                    ${th('detailUnbilled', 'D Unbilled', true)}
+                    ${th('variance', 'Var', true)}
+                    ${th('variancePct', 'Var %', true)}
+                    ${th('progressMpr', 'P MPR', true)}
+                    ${th('progressQpr', 'P QPR', true)}
+                    ${th('detailMpr', 'D MPR', true)}
+                    ${th('detailQpr', 'D QPR', true)}
+                    ${th('tone', 'Status', false)}
+                </tr>`;
+                bindSort();
+                tbodyEl.innerHTML = list.map((r) => {
+                    const pDateCls = r.flags.staleProgress || r.flags.missingProgress ? 'um-date-stale' : '';
+                    const dDateCls = r.flags.staleDetail || r.flags.missingDetail || r.flags.dateGap ? 'um-date-stale' : '';
+                    return `<tr class="clickable tone-${r.tone}" data-ccc="${esc(r.cccName)}">
+                        <td><strong>${esc(r.cccName)}</strong><div class="um-sub">${esc(r.cccCode)} · ${esc(r.division)}</div></td>
+                        <td class="${pDateCls}">${esc(r.progress.present ? r.progress.dateText : '—')}</td>
+                        <td class="${dDateCls}">${esc(r.detail.present ? r.detail.dateText : '—')}</td>
+                        <td class="num">${r.progress.present ? fmtInt(r.progress.billable) : '—'}</td>
+                        <td class="num">${r.progress.present ? fmtInt(r.progress.billed) : '—'}</td>
+                        <td class="num">${r.progress.present ? fmtInt(r.progress.unbilled) : '—'}</td>
+                        <td class="num">${r.detail.present ? fmtInt(r.detail.unbilled) : '—'}</td>
+                        <td class="num ${r.variance === 0 ? 'txt-ok' : (r.flags.highVariance ? 'txt-bad' : 'txt-warn')}"><strong>${fmtVar(r.variance)}</strong></td>
+                        <td class="num">${fmtPct(r.variancePct)}</td>
+                        <td class="num">${r.progress.present ? fmtInt(r.progress.mprUnbilled) : '—'}</td>
+                        <td class="num">${r.progress.present ? fmtInt(r.progress.qprUnbilled) : '—'}</td>
+                        <td class="num">${r.detail.present ? fmtInt(r.detail.mprUnbilled) : '—'}</td>
+                        <td class="num">${r.detail.present ? fmtInt(r.detail.qprUnbilled) : '—'}</td>
+                        <td>${statusBadges(r)}</td>
+                    </tr>`;
+                }).join('');
+                const z = MM.zoneTotals(rows);
+                tfootEl.innerHTML = `<tr>
+                    <td>Total (${fmtInt(rows.length)})</td><td></td><td></td>
+                    <td class="num">${fmtInt(z.progressBillable)}</td>
+                    <td class="num">${fmtInt(z.progressBilled)}</td>
+                    <td class="num">${fmtInt(z.progressUnbilled)}</td>
+                    <td class="num">${fmtInt(z.detailUnbilled)}</td>
+                    <td class="num">${fmtVar(z.variance)}</td>
+                    <td class="num">${fmtPct(z.variancePct)}</td>
+                    <td class="num">${fmtInt(z.progressMpr)}</td>
+                    <td class="num">${fmtInt(z.progressQpr)}</td>
+                    <td class="num">${fmtInt(z.detailMpr)}</td>
+                    <td class="num">${fmtInt(z.detailQpr)}</td>
+                    <td></td>
+                </tr>`;
+                lastExport = {
+                    headers: ['CCC', 'CCC Code', 'Division', 'Region', 'P Date', 'D Date', 'Billable', 'Billed', 'P Unbilled', 'D Unbilled', 'Variance', 'Var %', 'P MPR', 'P QPR', 'D MPR', 'D QPR', 'Status'],
+                    rows: list.map((r) => [r.cccName, r.cccCode, r.division, r.region, r.progress.dateText, r.detail.dateText, r.progress.billable, r.progress.billed, r.progress.unbilled, r.detail.unbilled, r.variance, r.variancePct == null ? '' : r.variancePct.toFixed(1), r.progress.mprUnbilled, r.progress.qprUnbilled, r.detail.mprUnbilled, r.detail.qprUnbilled, r.status])
+                };
+                tbodyEl.querySelectorAll('tr[data-ccc]').forEach((tr) => {
+                    tr.onclick = () => {
+                        if (!cccSel.disabled) {
+                            cccSel.value = tr.getAttribute('data-ccc');
+                            populateFilters();
+                            renderAll();
+                        }
+                    };
+                });
+            }
+
+            function renderGroupTable(rows, level) {
+                let list;
+                if (level === 'zone') {
+                    const z = MM.zoneTotals(rows);
+                    z.label = (window.MzoScope && window.MzoScope.getZoneLabel) ? (window.MzoScope.getZoneLabel() || 'Zone') : 'Zone';
+                    list = [z];
+                } else if (level === 'region') {
+                    list = MM.rollup(rows, (r) => r.region, (r) => r.region);
+                } else {
+                    list = MM.rollup(rows, (r) => r.division, (r) => r.division).map((g) => {
+                        const sample = rows.find((r) => r.division === g.key);
+                        g.sub = sample ? sample.region : '';
+                        return g;
+                    });
+                }
+                sortList(list, ['cccCount', 'missingUpdate', 'missingGroup', 'progressUnbilled', 'detailUnbilled', 'variance', 'variancePct', 'tone']);
+                const name = level === 'zone' ? 'Zone' : (level === 'region' ? 'Region' : 'Division');
+                theadEl.innerHTML = `<tr>
+                    ${th('label', name, false)}
+                    ${th('cccCount', 'CCCs', true)}
+                    ${th('missingUpdate', 'Missing', true)}
+                    ${th('missingGroup', 'MPR/QPR', true)}
+                    ${th('progressUnbilled', 'P Unbilled', true)}
+                    ${th('detailUnbilled', 'D Unbilled', true)}
+                    ${th('variance', 'Var', true)}
+                    ${th('variancePct', 'Var %', true)}
+                    ${th('tone', 'Status', false)}
+                </tr>`;
+                bindSort();
+                tbodyEl.innerHTML = list.map((g) => `<tr class="${level === 'zone' ? '' : 'clickable'} tone-${g.tone}" data-k="${esc(g.label)}">
+                    <td><strong>${esc(g.label)}</strong>${g.sub ? `<div class="um-sub">${esc(g.sub)}</div>` : ''}</td>
+                    <td class="num">${fmtInt(g.cccCount)}</td>
+                    <td class="num ${g.missingUpdate ? 'txt-bad' : ''}">${fmtInt(g.missingUpdate)}</td>
+                    <td class="num ${g.missingGroup ? 'txt-bad' : ''}">${fmtInt(g.missingGroup)}</td>
+                    <td class="num">${fmtInt(g.progressUnbilled)}</td>
+                    <td class="num">${fmtInt(g.detailUnbilled)}</td>
+                    <td class="num ${g.variance === 0 ? 'txt-ok' : 'txt-warn'}"><strong>${fmtVar(g.variance)}</strong></td>
+                    <td class="num">${fmtPct(g.variancePct)}</td>
+                    <td>${g.tone === 'ok' ? '<span class="um-badge ok">Matched</span>' : (g.tone === 'warn' ? '<span class="um-badge warn">Var</span>' : '<span class="um-badge bad">Check</span>')}</td>
+                </tr>`).join('');
+                const z = MM.zoneTotals(rows);
+                tfootEl.innerHTML = `<tr>
+                    <td>Total (${fmtInt(list.length)})</td>
+                    <td class="num">${fmtInt(z.cccCount)}</td>
+                    <td class="num">${fmtInt(z.missingUpdate)}</td>
+                    <td class="num">${fmtInt(z.missingGroup)}</td>
+                    <td class="num">${fmtInt(z.progressUnbilled)}</td>
+                    <td class="num">${fmtInt(z.detailUnbilled)}</td>
+                    <td class="num">${fmtVar(z.variance)}</td>
+                    <td class="num">${fmtPct(z.variancePct)}</td>
+                    <td></td>
+                </tr>`;
+                lastExport = {
+                    headers: [name, 'CCCs', 'Missing Update', 'Missing MPR/QPR', 'P Unbilled', 'D Unbilled', 'Variance', 'Var %'],
+                    rows: list.map((g) => [g.label, g.cccCount, g.missingUpdate, g.missingGroup, g.progressUnbilled, g.detailUnbilled, g.variance, g.variancePct == null ? '' : g.variancePct.toFixed(1)])
+                };
+                tbodyEl.querySelectorAll('tr[data-k]').forEach((tr) => {
+                    tr.onclick = () => {
+                        const v = tr.getAttribute('data-k');
+                        if (level === 'region' && !regionSel.disabled) { regionSel.value = v; populateFilters(); activeTab = 'division'; }
+                        else if (level === 'division' && !divSel.disabled) { divSel.value = v; populateFilters(); activeTab = 'ccc'; }
+                        renderAll();
+                    };
+                });
+            }
+
+            function renderAll() {
+                document.querySelectorAll('.um-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
+                const officeRows = officeFiltered();
+                renderKpis(officeRows);
+                const rows = chipFiltered(officeRows);
+                if (!cccRows.length) {
+                    statusEl.hidden = false;
+                    statusEl.className = 'um-status';
+                    statusEl.textContent = 'No Billing Progress or Unbilled Detail data.';
+                    tableWrap.hidden = true;
+                    document.getElementById('umTableMeta').textContent = '';
+                    return;
+                }
+                if (!rows.length) {
+                    statusEl.hidden = false;
+                    statusEl.className = 'um-status';
+                    statusEl.textContent = 'No rows match the selected filters.';
+                    tableWrap.hidden = true;
+                    theadEl.innerHTML = '';
+                    tbodyEl.innerHTML = '';
+                    tfootEl.innerHTML = '';
+                    document.getElementById('umTableMeta').textContent = '0';
+                    lastExport = { headers: [], rows: [] };
+                    return;
+                }
+                statusEl.hidden = true;
+                tableWrap.hidden = false;
+                if (activeTab === 'ccc') renderCccTable(rows);
+                else renderGroupTable(rows, activeTab);
+                document.getElementById('umTableMeta').textContent = fmtInt(rows.length) + ' CCC';
+            }
+
+            async function loadBoth(force) {
+                const hub = window.mzoDataHub;
+                if (!hub) throw new Error('DataHub missing');
+                if (force) {
+                    await Promise.all([
+                        hub.refresh('CACHE_UNBILLED'),
+                        hub.refresh('CACHE_UNBILLED_DETAIL_SUMMARY')
+                    ]);
+                } else {
+                    await Promise.all([
+                        hub.waitForDataset('CACHE_UNBILLED'),
+                        hub.waitForDataset('CACHE_UNBILLED_DETAIL_SUMMARY')
+                    ]);
+                }
+                const [progressCsv, detailCsv] = await Promise.all([
+                    hub.get('CACHE_UNBILLED'),
+                    hub.get('CACHE_UNBILLED_DETAIL_SUMMARY')
+                ]);
+                ingest(progressCsv || '', detailCsv || '');
+            }
+
+            async function boot() {
+                if (window.mzoSessionReady) {
+                    const ok = await window.mzoSessionReady;
+                    if (!ok) return;
+                }
+                let peekedP = null, peekedD = null;
+                if (window.mzoDataHub && typeof window.mzoDataHub._peek === 'function') {
+                    try { peekedP = await window.mzoDataHub._peek('CACHE_UNBILLED'); } catch (_) {}
+                    try { peekedD = await window.mzoDataHub._peek('CACHE_UNBILLED_DETAIL_SUMMARY'); } catch (_) {}
+                }
+                if (peekedP || peekedD) ingest(peekedP || '', peekedD || '');
+                try {
+                    await loadBoth(false);
+                } catch (err) {
+                    if (!cccRows.length) {
+                        statusEl.hidden = false;
+                        statusEl.className = 'um-status err';
+                        statusEl.textContent = 'Could not load Billing Progress or Unbilled Detail.';
+                    }
+                }
+            }
+
+            document.getElementById('umFilterToggle').onclick = () => {
+                const open = topEl.classList.toggle('filters-open');
+                document.getElementById('umFilterToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+            };
+            document.getElementById('umRefreshBtn').onclick = () => loadBoth(true).catch(() => {});
+            document.getElementById('umExportBtn').onclick = () => {
+                if (!lastExport.rows.length) return;
+                const cell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+                const csv = [lastExport.headers.map(cell).join(',')].concat(lastExport.rows.map((r) => r.map(cell).join(','))).join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = 'Unbilled_Mismatch_' + activeTab + '.csv';
+                document.body.appendChild(a); a.click();
+                setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 200);
+            };
+            document.getElementById('umTabs').onclick = (e) => {
+                const btn = e.target.closest('button[data-tab]');
+                if (!btn) return;
+                activeTab = btn.getAttribute('data-tab');
+                renderAll();
+            };
+            document.getElementById('umChips').onclick = (e) => {
+                const btn = e.target.closest('button[data-chip]');
+                if (!btn) return;
+                chip = btn.getAttribute('data-chip');
+                renderAll();
+            };
+            document.querySelectorAll('.um-kpi').forEach((el) => {
+                el.onclick = () => {
+                    const next = el.getAttribute('data-chip') || 'all';
+                    chip = (chip === next && next !== 'all') ? 'all' : next;
+                    renderAll();
+                };
+            });
+            [regionSel, divSel, cccSel].forEach((el) => { el.onchange = () => { populateFilters(); renderAll(); }; });
+            searchEl.oninput = () => { populateFilters(); renderAll(); };
+            clearBtn.onclick = () => {
+                if (!regionSel.disabled) regionSel.value = '';
+                if (!divSel.disabled) divSel.value = '';
+                if (!cccSel.disabled) cccSel.value = '';
+                searchEl.value = '';
+                chip = 'all';
+                populateFilters();
+                renderAll();
+            };
+
+            boot();
+        })();
+    </script>
+</body>
+
+</html>
