@@ -149,7 +149,8 @@
 // v525: Split NSC & Stock chips and lock rotating caption height/width to eliminate layout jerk
 // v526: Merge eOffice uploads by COMPUTER_NO on server instead of replacing entire snapshot
 // v527: Rebuild Docket KPI with VM summary pipeline (FY 24-25/25-26/26-27, Tech/Non-Tech)
-const CACHE_NAME = 'mzo-reports-cache-v527';
+// v528: Fix Docket KPI CCC/Division/Region name lookup using MzoScope.parentOfCcc & cccNameOf
+const CACHE_NAME = 'mzo-reports-cache-v528';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
