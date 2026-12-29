@@ -146,7 +146,8 @@
 // v522: Zero-overlap 3-column desktop login layout with integrated brand & theme pill
 // v523: Show real district map on mobile view with compact login panel
 // v524: Mobile clean landing with single Sign In button opening credential/Google bottom sheet
-const CACHE_NAME = 'mzo-reports-cache-v524';
+// v525: Split NSC & Stock chips and lock rotating caption height/width to eliminate layout jerk
+const CACHE_NAME = 'mzo-reports-cache-v525';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
