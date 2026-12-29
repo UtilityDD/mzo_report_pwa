@@ -142,7 +142,8 @@
 // v518: Disconnection Official PDF executive design with KPI strip and Top/Bottom 3 performers
 // v519: Remove SBM Upload column from Unbilled Consumers report table
 // v520: Minimal split-screen MZO Reports landing & login page with animated map
-const CACHE_NAME = 'mzo-reports-cache-v520';
+// v521: Full-bleed real West Bengal GeoJSON district map backdrop on login page
+const CACHE_NAME = 'mzo-reports-cache-v521';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
