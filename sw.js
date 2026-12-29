@@ -143,7 +143,8 @@
 // v519: Remove SBM Upload column from Unbilled Consumers report table
 // v520: Minimal split-screen MZO Reports landing & login page with animated map
 // v521: Full-bleed real West Bengal GeoJSON district map backdrop on login page
-const CACHE_NAME = 'mzo-reports-cache-v521';
+// v522: Zero-overlap 3-column desktop login layout with integrated brand & theme pill
+const CACHE_NAME = 'mzo-reports-cache-v522';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
