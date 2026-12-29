@@ -141,7 +141,8 @@
 // v517: Billing Progress Agency-wise highlighted tab & compact PDF summary
 // v518: Disconnection Official PDF executive design with KPI strip and Top/Bottom 3 performers
 // v519: Remove SBM Upload column from Unbilled Consumers report table
-const CACHE_NAME = 'mzo-reports-cache-v519';
+// v520: Minimal split-screen MZO Reports landing & login page with animated map
+const CACHE_NAME = 'mzo-reports-cache-v520';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
