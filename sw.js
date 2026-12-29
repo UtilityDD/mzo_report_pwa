@@ -145,7 +145,8 @@
 // v521: Full-bleed real West Bengal GeoJSON district map backdrop on login page
 // v522: Zero-overlap 3-column desktop login layout with integrated brand & theme pill
 // v523: Show real district map on mobile view with compact login panel
-const CACHE_NAME = 'mzo-reports-cache-v523';
+// v524: Mobile clean landing with single Sign In button opening credential/Google bottom sheet
+const CACHE_NAME = 'mzo-reports-cache-v524';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
