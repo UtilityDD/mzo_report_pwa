@@ -488,12 +488,24 @@
                         merged[k] = (ov[k] != null && String(ov[k]).trim() !== '') ? String(ov[k]).trim() : base[k];
                     });
 
-                    const wired = /done|complete|yes|ok/i.test(merged.wiringStatus) || Boolean(merged.wiringPo) || Boolean(merged.meter);
+                    // Strict Wiring Done: based only on Y/Yes/Done/Complete in the wiring status column.
+                    const wsNorm = String(merged.wiringStatus || '').trim();
+                    const wired = /^(y|yes|done|complete|completed)$/i.test(wsNorm);
                     const hasPo = Boolean(merged.wiringPo);
                     const hasAppl = Boolean(merged.application);
-                    const metered = Boolean(merged.meter);
+                    // Strict Meter Installed: require a real meter number (not comments like "Pending" / "Not installed").
+                    const isValidMeterNo = (raw) => {
+                        const s = String(raw || '').trim();
+                        if (!s || s.length < 6 || s.length > 24) return false;
+                        if (/\s/.test(s)) return false;
+                        if (/^(n\/?a|nil|none|null|pending|not|no|yes|done|wip|applied|faulty|defective|ok)$/i.test(s)) return false;
+                        const digits = (s.match(/\d/g) || []).length;
+                        if (digits < 4) return false;
+                        return /^[A-Za-z0-9\-\/]+$/.test(s);
+                    };
+                    const metered = isValidMeterNo(merged.meter);
                     const isSmart = metered && SMART_PREFIX_RE.test(merged.meter);
-                    const replacedFlag = /yes|done|replaced/i.test(merged.smartMeter);
+                    const replacedFlag = /^(y|yes|done|replaced)$/i.test(String(merged.smartMeter || '').trim());
                     const needsReplacement = metered && !isSmart && !replacedFlag;
 
                     let stageLabel = 'Wiring Pending', stageCls = 'b-warn';
@@ -553,17 +565,17 @@
             }
 
             function renderKpis(officeRows) {
-                // Category KPIs come from officeRows; milestone KPIs respect catFilter but NEVER stageFilter!
+                // Every KPI card always reflects officeRows (Region/Div/CCC + Search only).
+                // Clicking a category or stage KPI filters the table only — never other KPI totals.
                 const aplus = officeRows.filter((r) => r.cat === 'A+').length;
                 const aOnly = officeRows.filter((r) => r.cat === 'A').length;
-                const catRows = catSel.value ? officeRows.filter((r) => r.cat === catSel.value) : officeRows;
-                const total = catRows.length;
-                const appl = catRows.filter((r) => r.hasAppl).length;
-                const wired = catRows.filter((r) => r.wired).length;
-                const po = catRows.filter((r) => r.hasPo).length;
-                const met = catRows.filter((r) => r.metered).length;
-                const smart = catRows.filter((r) => r.isSmart).length;
-                const rep = catRows.filter((r) => r.needsReplacement).length;
+                const total = officeRows.length;
+                const appl = officeRows.filter((r) => r.hasAppl).length;
+                const wired = officeRows.filter((r) => r.wired).length;
+                const po = officeRows.filter((r) => r.hasPo).length;
+                const met = officeRows.filter((r) => r.metered).length;
+                const smart = officeRows.filter((r) => r.isSmart).length;
+                const rep = officeRows.filter((r) => r.needsReplacement).length;
 
                 document.getElementById('kTotal').textContent = fmtInt(total);
                 document.getElementById('kCatBreak').textContent = `A+: ${fmtInt(aplus)} · A: ${fmtInt(aOnly)}`;
@@ -754,7 +766,7 @@
                 };
                 const f1 = lm('wiringStatus'), f2 = lm('wiringPo'), f3 = lm('wiringPoDate'), f4 = lm('application'), f5 = lm('meter'), f6 = lm('meterDate'), f7 = lm('smartMeter'), f8 = lm('remarks');
                 document.getElementById('icDrawerBody').innerHTML = `
-                    <div class="ic-fld"><label>1. Internal Wiring Status ${f1.tag}</label><select id="dWiring" ${f1.locked ? 'disabled' : ''}><option value="">— Pending —</option><option value="Done" ${/done|complete|yes/i.test(r.wiringStatus) ? 'selected' : ''}>Done</option></select></div>
+                    <div class="ic-fld"><label>1. Internal Wiring Status ${f1.tag}</label><select id="dWiring" ${f1.locked ? 'disabled' : ''}><option value="">— Pending —</option><option value="N" ${/^(n|no|pending)$/i.test(String(r.wiringStatus || '').trim()) ? 'selected' : ''}>No (N)</option><option value="Y" ${r.wired ? 'selected' : ''}>Yes / Done (Y)</option></select></div>
                     <div class="ic-row2">
                         <div class="ic-fld"><label>2. Wiring PO No. ${f2.tag}</label><input id="dPo" value="${esc(r.wiringPo)}" ${f2.locked ? 'disabled' : ''}></div>
                         <div class="ic-fld"><label>PO Date ${f3.tag}</label><input type="date" id="dPoDate" value="${esc(r.wiringPoDate)}" ${f3.locked ? 'disabled' : ''}></div>

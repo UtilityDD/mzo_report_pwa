@@ -154,7 +154,8 @@
 // v530: Add Region | Division tabbed toggle to Docket KPI Avg Completion Time bar chart
 // v531: Billing Progress VM scoped upsert by (CCC, CYCLE) so QPR and MPR never overwrite each other
 // v532: Show short Title-Case agency name cleanly under CCC name on Billing Progress
-const CACHE_NAME = 'mzo-reports-cache-v532';
+// v533: Fix ICDS KPI independence, strict Y/N wiring count, and valid meter number check
+const CACHE_NAME = 'mzo-reports-cache-v533';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
