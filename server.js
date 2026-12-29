@@ -6537,15 +6537,97 @@ app.post('/api/eoffice/publish-vm', async (req, res) => {
         if (!csvText || !csvText.trim()) {
             return res.status(400).json({ status: 'error', message: 'Empty CSV payload.' });
         }
-        const reportDate = String((req.body && req.body.reportDate) || '').trim();
-        const published = await dualPublishZoneSnapshot_('eoffice', csvText, reportDate);
+        const incomingReportDate = String((req.body && req.body.reportDate) || '').trim();
+        const replaceAll = Boolean(req.body && req.body.replaceAll);
+        const eofficeLib = require('./lib/mzo_eoffice_upload');
+        const parseCsvRowsLocal = (text) => {
+            const out = [];
+            const src = String(text || '').replace(/^\uFEFF/, '');
+            let row = [], cell = '', inQ = false;
+            for (let i = 0; i < src.length; i++) {
+                const ch = src[i];
+                if (inQ) {
+                    if (ch === '"') { if (src[i + 1] === '"') { cell += '"'; i++; } else inQ = false; }
+                    else cell += ch;
+                } else if (ch === '"') { inQ = true; }
+                else if (ch === ',') { row.push(cell); cell = ''; }
+                else if (ch === '\n' || ch === '\r') {
+                    if (ch === '\r' && src[i + 1] === '\n') i++;
+                    row.push(cell); cell = '';
+                    if (row.some((v) => v !== '')) out.push(row);
+                    row = [];
+                } else cell += ch;
+            }
+            if (cell !== '' || row.length) { row.push(cell); if (row.some((v) => v !== '')) out.push(row); }
+            if (out.length < 2) return [];
+            const hdrs = out[0].map((h) => String(h || '').trim());
+            return out.slice(1).map((vals) => {
+                const o = {};
+                for (let k = 0; k < hdrs.length; k++) o[hdrs[k]] = vals[k] != null ? vals[k] : '';
+                return o;
+            });
+        };
+
+        let existingRows = [];
+        if (!replaceAll) {
+            try {
+                const zId = userZoneId_(user) || 'malda';
+                const vmCtrl = new AbortController();
+                const vmT = setTimeout(() => vmCtrl.abort(), 8000);
+                const prevRes = await fetch(
+                    STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/eoffice.csv.gz',
+                    { signal: vmCtrl.signal }
+                ).finally(() => clearTimeout(vmT));
+                if (prevRes && prevRes.ok) {
+                    const prevBuf = Buffer.from(await prevRes.arrayBuffer());
+                    const prevCsv = zlib.gunzipSync(prevBuf).toString('utf8');
+                    existingRows = parseCsvRowsLocal(prevCsv);
+                }
+            } catch (_) { /* first upload or unreachable: proceed with incoming rows */ }
+        }
+
+        const incomingRows = parseCsvRowsLocal(csvText);
+        const byComp = new Map();
+        let bestReportDate = incomingReportDate;
+        const rowEventMs = (r) => {
+            const s = eofficeLib.parseEofficeDate(r.SENT_ON || '').ms || 0;
+            const rc = eofficeLib.parseEofficeDate(r.RECEIVED_ON || '').ms || 0;
+            return Math.max(s, rc);
+        };
+        const upsertRow = (r) => {
+            const comp = String(r.COMPUTER_NO || '').trim();
+            if (!comp) return;
+            const rd = String(r.REPORT_DATE || '').trim();
+            if (rd && rd > bestReportDate) bestReportDate = rd;
+            const ms = rowEventMs(r);
+            const prev = byComp.get(comp);
+            if (!prev) {
+                byComp.set(comp, { row: r, ms, rd });
+                return;
+            }
+            const isNewer = (ms > prev.ms) || (ms === prev.ms && rd > prev.rd);
+            if (isNewer) {
+                const moves = Math.max(Number(r.MOVEMENTS) || 1, Number(prev.row.MOVEMENTS) || 1);
+                byComp.set(comp, { row: { ...r, MOVEMENTS: String(moves) }, ms, rd });
+            }
+        };
+        existingRows.forEach(upsertRow);
+        incomingRows.forEach(upsertRow);
+
+        const mergedRows = Array.from(byComp.values()).map((x) => x.row);
+        mergedRows.sort((a, b) => rowEventMs(b) - rowEventMs(a));
+        const finalCsv = mergedRows.length ? eofficeLib.buildCsv(mergedRows) : csvText;
+        const reportDate = bestReportDate || incomingReportDate;
+        const published = await dualPublishZoneSnapshot_('eoffice', finalCsv, reportDate);
         if (!published) {
             return res.status(502).json({ status: 'error', message: 'VM publish returned empty response.' });
         }
         return res.json({
             status: 'success',
             version: published.version || null,
-            rows: published.rows || 0,
+            rows: published.rows || mergedRows.length || 0,
+            incomingRows: incomingRows.length,
+            existingRows: existingRows.length,
             reportDate: reportDate || published.reportDate || null
         });
     } catch (err) {

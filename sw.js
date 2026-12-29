@@ -147,7 +147,8 @@
 // v523: Show real district map on mobile view with compact login panel
 // v524: Mobile clean landing with single Sign In button opening credential/Google bottom sheet
 // v525: Split NSC & Stock chips and lock rotating caption height/width to eliminate layout jerk
-const CACHE_NAME = 'mzo-reports-cache-v525';
+// v526: Merge eOffice uploads by COMPUTER_NO on server instead of replacing entire snapshot
+const CACHE_NAME = 'mzo-reports-cache-v526';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
