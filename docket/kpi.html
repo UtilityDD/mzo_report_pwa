@@ -1,1023 +1,774 @@
 <!DOCTYPE html>
 <html lang="en" data-mzo-ui>
 <head>
-  <meta charset="UTF-8">
+  <meta charset="utf-8" />
   <script src="/mzo_errors.js"></script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Docket Closure Data Visualization</title>
-    <!-- D3.js CDN for data processing (still used for aggregation) -->
-    <script src="https://d3js.org/d3.v7.min.js"></script>
-    <!-- Tailwind CSS CDN -->
-    <!-- Tailwind CSS (Static) -->
-    <link rel="stylesheet" href="../tailwind_dist.css">
-    <style>
-        /* Custom styles to override or extend Tailwind for dark theme and specific elements */
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: #1a202c; /* Dark background */
-            color: #e2e8f0; /* Light text color */
-            padding: 0.5rem;
-        }
-        @media (min-width: 768px) {
-            body {
-                padding: 2rem;
-            }
-        }
-
-        /* General text colors for dark theme - Adjusted for much better visibility */
-.text-gray-800 { color: #ffffff !important; } /* Main heading */
-.text-gray-700 { color: #f5f5f5 !important; } /* Checkbox labels */
-.text-gray-600 { color: #f0f0f0 !important; } /* Card headings */
-.text-gray-500 { color: #d0d0d0 !important; } /* Nested card headings */
-        .text-emerald-600 { color: #48bb78; } /* Green for positive metrics (slightly brighter) */
-        .text-emerald-700 { color: #38a169; }
-        .text-blue-600 { color: #e7e56d !important;; } /* Blue for tech dockets */
-        .text-red-600 { color: #fc8181 !important;; } /* Red for non-tech dockets */
-
-        /* Summary Card specific styles for dark theme */
-        .summary-card {
-            background-color: #2d3748; /* Darker card background */
-            padding: 0.75rem; /* Adjusted for mobile */
-            border-radius: 0.75rem; /* More rounded corners */
-        }
-        @media (min-width: 768px) {
-            .summary-card {
-                padding: 1rem; /* Adjusted for desktop */
-            }
-        }
-        .nested-card {
-            background-color: #4a5568; /* Even darker nested card background */
-            padding: 0.5rem; /* Adjusted for mobile */
-            border-radius: 0.5rem;
-        }
-        @media (min-width: 768px) {
-            .nested-card {
-                padding: 0.75rem; /* Adjusted for desktop */
-            }
-        }
-
-        /* Consistent Font Sizes for compactness */
-        .text-xs { font-size: 0.75rem; line-height: 1rem; } /* 12px */
-        .text-sm { font-size: 0.875rem; line-height: 1.25rem; } /* 14px */
-        .text-base { font-size: 1rem; line-height: 1.5rem; } /* 16px */
-        .text-lg { font-size: 1.125rem; line-height: 1.75rem; } /* 18px */
-        .text-xl { font-size: 1.25rem; line-height: 1.75rem; } /* 20px */
-        .text-2xl { font-size: 1.5rem; line-height: 2rem; } /* 24px */
-        .text-3xl { font-size: 1.875rem; line-height: 2.25rem; } /* 30px */
-        .text-4xl { font-size: 2.25rem; line-height: 2.5rem; } /* 36px */
-
-        .summary-card h2 { font-size: 0.875rem; } /* text-sm */
-        .summary-card p { font-size: 2.25rem; line-height: 2.5rem; } /* text-4xl */
-        .nested-card h3 { font-size: 0.75rem; } /* text-xs */
-        .nested-card p { font-size: 1rem; line-height: 1.5rem; } /* text-base */
-
-        @media (min-width: 768px) {
-            .summary-card h2 { font-size: 1rem; } /* md:text-base */
-            .summary-card p { font-size: 3rem; line-height: 1; } /* md:text-5xl */
-            .nested-card h3 { font-size: 0.875rem; } /* md:text-sm */
-            .nested-card p { font-size: 1.125rem; line-height: 1.75rem; } /* md:text-lg */
-        }
-
-        /* Toggle Button styles for dark theme */
-        .toggle-btn {
-            padding: 0.25rem 0.75rem;
-            font-size: 0.875rem;
-            cursor: pointer;
-            border-radius: 0.375rem;
-            transition: all 0.2s ease-in-out;
-        }
-        .toggle-btn.active-toggle-btn {
-            background-color: #38a169; /* emerald-600 */
-            color: #ffffff;
-            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
-        }
-        .toggle-btn.inactive-toggle-btn {
-            background-color: #4a5568; /* gray-700 */
-            color: #f0f4f8; /* Lighter gray for inactive button text */
-        }
-
-        /* Tabs styles for dark theme */
-        .tab-button {
-            flex-shrink: 0;
-            transition: all 0.2s ease-in-out;
-            border-bottom: 3px solid transparent;
-            padding: 0.5rem 0.75rem;
-            font-size: 0.875rem;
-            cursor: pointer;
-            color: #cbd5e0; /* gray-300 for inactive tabs */
-        }
-        .tab-button.active {
-            border-bottom: 3px solid #38a169; /* emerald-600 */
-            font-weight: 600;
-            color: #ffffff;
-        }
-        .tabs-container {
-            border-bottom: 1px solid #4a5568; /* gray-700 */
-            margin-bottom: 0.5rem;
-            padding-bottom: 0.5rem;
-            overflow-x: auto;
-            white-space: nowrap;
-            -webkit-overflow-scrolling: touch;
-            scrollbar-width: thin;
-            scrollbar-color: #4a5568 #2d3748; /* Darker scrollbar colors */
-        }
-        .tabs-container::-webkit-scrollbar {
-            height: 8px;
-        }
-        .tabs-container::-webkit-scrollbar-track {
-            background: #2d3748; /* Darker track */
-            border-radius: 10px;
-        }
-        .tabs-container::-webkit-scrollbar-thumb {
-            background-color: #4a5568; /* Darker thumb */
-            border-radius: 10px;
-            border: 2px solid #2d3748;
-        }
-
-        /* Table specific styles for dark theme */
-        .table-container {
-            background-color: #2d3748; /* Darker table container */
-            border-radius: 0.75rem;
-            padding: 1rem;
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-            margin-bottom: 1.5rem;
-            overflow-x: auto;
-        }
-        table {
-            border-collapse: collapse;
-        }
-        .table-header-cell {
-            padding: 0.75rem 1rem;
-            text-align: left;
-            font-size: 0.875rem;
-            font-weight: 600;
-            color: #a0aec0; /* gray-400 */
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            border: 1px solid #4a5568; /* Darker border */
-        }
-        .table-data-cell {
-            padding: 0.75rem 1rem;
-            white-space: nowrap;
-            font-size: 0.875rem;
-            color: #e2e8f0; /* Light text */
-            border: 1px solid #4a5568; /* Darker border */
-        }
-        tbody tr:nth-child(even) {
-            background-color: #2d3748; /* Even darker row */
-        }
-        tbody tr:nth-child(odd) {
-            background-color: #1a202c; /* Original dark background for odd rows */
-        }
-        .above-mean {
-            background-color: #4a1e1e !important; /* Dark red for above mean */
-        }
-        .sorted-column {
-            background-color: #2a4365 !important; /* Dark blue for sorted column */
-            color: #63b3ed !important; /* Light blue text */
-        }
-        .sort-icon {
-            border-left: 5px solid transparent;
-            border-right: 5px solid transparent;
-            vertical-align: middle;
-            opacity: 0.6;
-        }
-        .sort-icon.asc {
-            border-bottom: 5px solid #cbd5e0; /* Light gray for icon */
-        }
-        .sort-icon.desc {
-            border-top: 5px solid #cbd5e0; /* Light gray for icon */
-        }
-        .sort-icon.visible {
-            opacity: 1;
-        }
-
-        /* Tooltip Styles for dark theme */
-        .tooltip {
-            background: rgba(0, 0, 0, 0.9);
-            color: white;
-            border-radius: 0.375rem;
-            font-size: 0.875rem;
-            padding: 0.5rem 0.75rem;
-        }
-
-        /* Loading Spinner Styles for dark theme */
-        .spinner-container {
-            background-color: rgba(26, 32, 44, 0.9); /* Darker overlay */
-        }
-        .spinner {
-            border: 4px solid rgba(255, 255, 255, 0.2);
-            border-left-color: #38a169; /* emerald-600 */
-        }
-
-        /* Modal Styles for dark theme */
-        .modal-content {
-            background-color: #2d3748; /* Darker modal background */
-            color: #e2e8f0;
-            border-radius: 0.75rem;
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -2px rgba(0, 0, 0, 0.1);
-        }
-        .modal-content h3 {
-            color: #e2e8f0;
-        }
-        .modal-content p {
-            color: #cbd5e0;
-        }
-        .modal-button {
-            background-color: #38a169; /* emerald-600 */
-            color: white;
-            padding: 0.6rem 1.2rem;
-            border-radius: 0.5rem;
-            font-weight: 600;
-        }
-        .modal-button:hover {
-            background-color: #2f855a; /* emerald-700 */
-        }
-
-        /* Shared theme (opt-in: <html data-mzo-ui>, loaded by mzo_errors.js). Page colours -> --mzo-* tokens. */
-        html[data-mzo-theme] body { background-color: var(--mzo-bg); color: var(--mzo-text); font-family: var(--mzo-font); }
-        html[data-mzo-theme] .text-gray-800, html[data-mzo-theme] .text-gray-700 { color: var(--mzo-text) !important; }
-        html[data-mzo-theme] .text-gray-600, html[data-mzo-theme] .text-gray-500, html[data-mzo-theme] .text-gray-400 { color: var(--mzo-text-2) !important; }
-        html[data-mzo-theme] .text-emerald-600, html[data-mzo-theme] .text-emerald-700 { color: var(--mzo-ok); }
-        html[data-mzo-theme="light"] .text-blue-600 { color: #a16207 !important; }
-        html[data-mzo-theme="light"] .text-red-600, html[data-mzo-theme] .text-red-500 { color: var(--mzo-bad) !important; }
-        html[data-mzo-theme] input[type="checkbox"] { accent-color: var(--mzo-brand-solid); }
-        html[data-mzo-theme] .summary-card, html[data-mzo-theme] .table-container, html[data-mzo-theme] .modal-content {
-            background-color: var(--mzo-surface); color: var(--mzo-text); border: 1px solid var(--mzo-line); box-shadow: var(--mzo-shadow);
-        }
-        html[data-mzo-theme] .nested-card { background-color: var(--mzo-surface-2); }
-        html[data-mzo-theme] .toggle-btn.active-toggle-btn, html[data-mzo-theme] .modal-button { background-color: var(--mzo-brand-solid); color: var(--mzo-on-brand); }
-        html[data-mzo-theme] .modal-button:hover { background-color: var(--mzo-brand-solid); filter: brightness(1.1); }
-        html[data-mzo-theme] .toggle-btn.inactive-toggle-btn { background-color: var(--mzo-surface-2); color: var(--mzo-text-2); border: 1px solid var(--mzo-line); }
-        html[data-mzo-theme] .tab-button { color: var(--mzo-text-2); }
-        html[data-mzo-theme] .tab-button.active { color: var(--mzo-brand); border-bottom-color: var(--mzo-brand); }
-        html[data-mzo-theme] .tabs-container { border-bottom-color: var(--mzo-line); scrollbar-color: var(--mzo-line) var(--mzo-surface-2); }
-        html[data-mzo-theme] .tabs-container::-webkit-scrollbar-track { background: var(--mzo-surface-2); }
-        html[data-mzo-theme] .tabs-container::-webkit-scrollbar-thumb { background-color: var(--mzo-line); border-color: var(--mzo-surface-2); }
-        html[data-mzo-theme] table.bg-gray-800 { background-color: var(--mzo-surface); }
-        html[data-mzo-theme] .table-header-cell { background-color: var(--mzo-surface-2); color: var(--mzo-text-2); border-color: var(--mzo-line); }
-        html[data-mzo-theme] .table-data-cell { color: var(--mzo-text); border-color: var(--mzo-line); }
-        html[data-mzo-theme] tbody tr:nth-child(odd) { background-color: var(--mzo-surface); }
-        html[data-mzo-theme] tbody tr:nth-child(even) { background-color: var(--mzo-surface-2); }
-        html[data-mzo-theme] .above-mean { background-color: var(--mzo-bad-soft) !important; }
-        html[data-mzo-theme] .sorted-column { background-color: var(--mzo-brand-soft) !important; color: var(--mzo-brand) !important; }
-        html[data-mzo-theme] .sort-icon.asc { border-bottom-color: var(--mzo-text-2); }
-        html[data-mzo-theme] .sort-icon.desc { border-top-color: var(--mzo-text-2); }
-        html[data-mzo-theme] .spinner-container, html[data-mzo-theme] .modal-overlay { background-color: var(--mzo-overlay); }
-        html[data-mzo-theme] .spinner { border-color: var(--mzo-line); border-left-color: var(--mzo-brand-solid); }
-        html[data-mzo-theme] .modal-content h3 { color: var(--mzo-text); }
-        html[data-mzo-theme] .modal-content p { color: var(--mzo-text-2); }
-    </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Docket KPI — FY Assessment</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="/auth.js"></script>
+  <script src="/mzo_data_hub.js?v=526"></script>
+  <script src="/mzo_scope.js?v=12"></script>
+  <script src="/lib/mzo_docket_kpi.js?v=1"></script>
+  <script src="/home-button.js" defer></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--mzo-bg, #0f172a);
+      color: var(--mzo-text, #f1f5f9);
+      font-size: 13px;
+      line-height: 1.4;
+      min-height: 100vh;
+    }
+    .dk-wrap { max-width: 1380px; margin: 0 auto; padding: 10px 12px 28px; }
+    .dk-top {
+      position: sticky; top: 0; z-index: 30;
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, #334155);
+      border-radius: 12px; padding: 8px 12px; margin-bottom: 10px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+    }
+    .dk-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dk-title { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.015em; white-space: nowrap; }
+    .dk-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: var(--mzo-surface-2, #0f172a); border: 1px solid var(--mzo-line, #334155);
+      color: var(--mzo-text-2, #94a3b8); white-space: nowrap;
+    }
+    .dk-pill.ok { color: #10b981; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); }
+    .dk-pill.warn { color: #f59e0b; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.12); }
+    .dk-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .dk-sel, .dk-btn {
+      height: 30px; border-radius: 7px; font-family: inherit; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--mzo-line, #334155);
+      background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9);
+      padding: 0 8px; cursor: pointer;
+    }
+    .dk-sel { max-width: 170px; }
+    .dk-btn { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; }
+    .dk-btn:hover { border-color: var(--mzo-brand, #3b82f6); }
+    .dk-btn-pri { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .dk-btn-pri:hover { background: #1d4ed8; }
+    .dk-seg {
+      display: inline-flex; border: 1px solid var(--mzo-line, #334155);
+      border-radius: 7px; overflow: hidden; background: var(--mzo-surface-2, #0f172a);
+    }
+    .dk-seg button {
+      border: 0; background: transparent; color: var(--mzo-text-2, #94a3b8);
+      padding: 0 9px; height: 28px; font-size: 11.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .dk-seg button.active { background: #2563eb; color: #fff; }
+    .dk-filter-btn { display: none; }
+    @media (max-width: 720px) {
+      .dk-filter-btn { display: inline-flex; }
+      .dk-controls { display: none; width: 100%; padding-top: 6px; border-top: 1px solid var(--mzo-line, #334155); }
+      .dk-top.open .dk-controls { display: flex; }
+      .dk-sel { flex: 1 1 46%; max-width: none; }
+    }
+    .dk-kpis {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px; margin-bottom: 10px;
+    }
+    @media (max-width: 980px) { .dk-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .dk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .dk-kpi {
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, #334155);
+      border-radius: 10px; padding: 9px 12px;
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .dk-kpi-hero { border-color: rgba(59, 130, 246, 0.55); background: linear-gradient(145deg, rgba(37, 99, 235, 0.16), var(--mzo-surface, #1e293b)); }
+    .dk-kpi-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mzo-text-2, #94a3b8); }
+    .dk-kpi-val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .dk-kpi-sub { font-size: 11px; color: var(--mzo-text-2, #94a3b8); font-variant-numeric: tabular-nums; }
+    .txt-ok { color: #10b981; }
+    .txt-warn { color: #f59e0b; }
+    .txt-bad { color: #ef4444; }
+    .txt-brand { color: #38bdf8; }
+    .dk-charts {
+      display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 10px; margin-bottom: 10px;
+    }
+    @media (max-width: 900px) { .dk-charts { grid-template-columns: 1fr; } }
+    .dk-card {
+      background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, #334155);
+      border-radius: 12px; overflow: hidden;
+    }
+    .dk-card-hd {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; border-bottom: 1px solid var(--mzo-line, #334155);
+      font-size: 12.5px; font-weight: 700;
+    }
+    .dk-chart-box { position: relative; height: 220px; padding: 8px 10px 10px; }
+    .dk-tabs-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; border-bottom: 1px solid var(--mzo-line, #334155);
+    }
+    .dk-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+    .dk-tab {
+      border: 1px solid transparent; background: transparent; color: var(--mzo-text-2, #94a3b8);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .dk-tab:hover { background: var(--mzo-surface-2, #0f172a); color: var(--mzo-text, #f1f5f9); }
+    .dk-tab.active { background: #2563eb; color: #fff; }
+    .dk-table-wrap { overflow-x: auto; max-height: 62vh; }
+    table.dk-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .dk-table th {
+      position: sticky; top: 0; z-index: 2;
+      background: var(--mzo-surface-2, #0f172a);
+      color: var(--mzo-text-2, #94a3b8);
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+      padding: 8px 10px; border-bottom: 1px solid var(--mzo-line, #334155);
+      text-align: left; white-space: nowrap; cursor: pointer; user-select: none;
+    }
+    .dk-table th.num, .dk-table td.num { text-align: right; }
+    .dk-table th.is-active { color: #38bdf8; }
+    .dk-sort-ico { margin-left: 4px; opacity: 0.6; font-size: 10px; }
+    .dk-table td { padding: 7px 10px; border-bottom: 1px solid var(--mzo-line, #334155); white-space: nowrap; }
+    .dk-table tr.clickable { cursor: pointer; }
+    .dk-table tr.clickable:hover td { background: rgba(59, 130, 246, 0.08); }
+    .dk-table tfoot td {
+      font-weight: 800; background: var(--mzo-surface-2, #0f172a);
+      border-top: 2px solid var(--mzo-line, #334155); border-bottom: 0;
+    }
+    .dk-sub { font-size: 10.5px; color: var(--mzo-text-2, #94a3b8); font-weight: 500; }
+    .dk-time-badge {
+      display: inline-block; padding: 2px 7px; border-radius: 999px; font-weight: 700; font-size: 11.5px;
+    }
+    .dk-time-badge.ok { background: rgba(16, 185, 129, 0.14); color: #10b981; }
+    .dk-time-badge.warn { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
+    .dk-time-badge.bad { background: rgba(239, 68, 68, 0.14); color: #ef4444; }
+    .dk-status { padding: 28px 16px; text-align: center; color: var(--mzo-text-2, #94a3b8); }
+    .dk-modal-bg {
+      display: none; position: fixed; inset: 0; z-index: 1050;
+      background: rgba(2, 6, 23, 0.72); align-items: center; justify-content: center; padding: 14px;
+    }
+    .dk-modal-bg.open { display: flex; }
+    .dk-modal {
+      width: 100%; max-width: 480px; background: var(--mzo-surface, #1e293b);
+      border: 1px solid var(--mzo-line, #334155); border-radius: 14px; padding: 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .dk-prog-track { height: 7px; border-radius: 999px; background: var(--mzo-surface-2, #0f172a); overflow: hidden; }
+    .dk-prog-fill { height: 100%; width: 0%; background: #2563eb; transition: width 0.15s ease; }
+  </style>
 </head>
 <body>
+  <div class="dk-wrap">
+    <header class="dk-top" id="dkTop">
+      <div class="dk-title-row">
+        <i class="fas fa-tachometer-alt txt-brand"></i>
+        <h1 class="dk-title">Docket KPI</h1>
+        <span class="dk-pill" id="dkFyPill">Loading…</span>
+        <span class="dk-pill ok" id="dkOfflinePill" hidden>Offline copy</span>
+        <button type="button" class="dk-btn dk-filter-btn" id="dkFilterToggle" aria-label="Filters"><i class="fas fa-filter"></i></button>
+      </div>
+      <div class="dk-controls">
+        <select id="fySel" class="dk-sel" aria-label="Financial Year"><option value="ALL">All FYs</option></select>
+        <div class="dk-seg" role="group" aria-label="Docket category">
+          <button type="button" data-cat="ALL" class="active">All</button>
+          <button type="button" data-cat="TECH">Technical</button>
+          <button type="button" data-cat="NON_TECH">Non-Tech</button>
+        </div>
+        <select id="regionSel" class="dk-sel" aria-label="Region"><option value="">All Regions</option></select>
+        <select id="divSel" class="dk-sel" aria-label="Division" disabled><option value="">All Divisions</option></select>
+        <select id="cccSel" class="dk-sel" aria-label="CCC" disabled><option value="">All CCCs</option></select>
+        <select id="probSel" class="dk-sel" aria-label="Problem Type"><option value="">All Problems</option></select>
+        <button type="button" class="dk-btn" id="dkResetBtn" hidden title="Reset filters"><i class="fas fa-rotate-left"></i></button>
+        <button type="button" class="dk-btn dk-btn-pri" id="dkUploadBtn" hidden title="Upload raw docket CSV/TSV (stream-aggregated locally)"><i class="fas fa-cloud-arrow-up"></i><span>Update</span></button>
+      </div>
+    </header>
 
-    <!-- Loading Spinner -->
-    <div id="loading-spinner-container" class="spinner-container hidden fixed inset-0 flex flex-col justify-center items-center z-50">
-        <div class="spinner w-10 h-10 mb-4"></div>
-        <div id="loading-message" class="text-center text-lg text-gray-400">Loading data...</div>
+    <section class="dk-kpis">
+      <div class="dk-kpi dk-kpi-hero">
+        <span class="dk-kpi-lbl">Overall Avg Time</span>
+        <span class="dk-kpi-val txt-brand" id="kAvg">—</span>
+        <span class="dk-kpi-sub" id="kAvgSub">Complete + Auto Hard Closed</span>
+      </div>
+      <div class="dk-kpi">
+        <span class="dk-kpi-lbl">Total Dockets</span>
+        <span class="dk-kpi-val" id="kTotal">—</span>
+        <span class="dk-kpi-sub" id="kCatSub">—</span>
+      </div>
+      <div class="dk-kpi">
+        <span class="dk-kpi-lbl">Closed &le; 4 Hrs</span>
+        <span class="dk-kpi-val txt-ok" id="k4h">—</span>
+        <span class="dk-kpi-sub" id="k4hSub">—</span>
+      </div>
+      <div class="dk-kpi">
+        <span class="dk-kpi-lbl">Closed &le; 24 Hrs</span>
+        <span class="dk-kpi-val" id="k24h">—</span>
+        <span class="dk-kpi-sub" id="k24hSub">—</span>
+      </div>
+      <div class="dk-kpi">
+        <span class="dk-kpi-lbl">Open / Rejected</span>
+        <span class="dk-kpi-val txt-warn" id="kOpenRej">—</span>
+        <span class="dk-kpi-sub" id="kExclSub">—</span>
+      </div>
+    </section>
+
+    <section class="dk-charts">
+      <div class="dk-card">
+        <div class="dk-card-hd">
+          <span>FY-wise Monthly Avg Completion Time (Hours)</span>
+          <span class="dk-sub" id="dkTrendSub">Apr &rarr; Mar</span>
+        </div>
+        <div class="dk-chart-box"><canvas id="dkTrendChart"></canvas></div>
+      </div>
+      <div class="dk-card">
+        <div class="dk-card-hd">
+          <span id="dkBarTitle">Division Avg Completion Time (Hours)</span>
+          <span class="dk-sub">Lower is faster</span>
+        </div>
+        <div class="dk-chart-box"><canvas id="dkBarChart"></canvas></div>
+      </div>
+    </section>
+
+    <main class="dk-card">
+      <div class="dk-tabs-bar">
+        <div class="dk-tabs" id="dkTabs" role="tablist">
+          <button type="button" class="dk-tab active" data-tab="region">Region-wise</button>
+          <button type="button" class="dk-tab" data-tab="division">Division-wise</button>
+          <button type="button" class="dk-tab" data-tab="ccc">CCC-wise</button>
+          <button type="button" class="dk-tab" data-tab="prob">Problem Type</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="dk-sub" id="dkMeta">Loading…</span>
+          <button type="button" class="dk-btn" id="dkExportBtn" title="Export CSV"><i class="fas fa-file-csv"></i></button>
+        </div>
+      </div>
+      <div id="dkStatus" class="dk-status">Loading Docket KPI summary from Oracle VM…</div>
+      <div class="dk-table-wrap" id="dkTableWrap" hidden>
+        <table class="dk-table">
+          <thead id="dkThead"></thead>
+          <tbody id="dkTbody"></tbody>
+          <tfoot id="dkTfoot"></tfoot>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- Local Streaming Summary Upload Modal (zero consumer data leaves browser) -->
+  <div class="dk-modal-bg" id="dkUploadModal" role="dialog" aria-modal="true" aria-label="Update Docket KPI">
+    <div class="dk-modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Update Docket KPI Summary</strong>
+        <button type="button" class="dk-btn" id="dkCloseModal">&times;</button>
+      </div>
+      <p class="dk-sub" style="margin:0;">Select a raw Docket CSV/TSV export (e.g. <code>docket_mar26.csv</code>). It is aggregated locally in your browser — <strong>no consumer IDs or docket numbers</strong> are uploaded. Existing FYs are preserved and merged.</p>
+      <input type="file" id="dkFileInput" accept=".csv,.tsv,.txt" />
+      <div class="dk-prog-track"><div class="dk-prog-fill" id="dkProgFill"></div></div>
+      <div class="dk-sub" id="dkUploadStatus">Waiting for file…</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="dk-btn" id="dkCancelModal">Close</button>
+        <button type="button" class="dk-btn dk-btn-pri" id="dkPublishBtn" disabled>Aggregate &amp; Publish</button>
+      </div>
     </div>
+  </div>
 
-    <!-- Lowest Closure Time Modal -->
-    <div id="lowest-closure-time-modal" class="modal-overlay hidden fixed inset-0 flex justify-center items-center z-40">
-        <div class="modal-content p-6 rounded-lg shadow-lg max-w-sm w-full text-center">
-            <h3 class="text-xl font-semibold mb-4">Key Performance Insights</h3>
-            <p id="lowest-division-text" class="text-base mb-2"></p>
-            <p id="lowest-ccc-text" class="text-base mb-4"></p>
-            <button id="modal-ok-button" class="modal-button focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-opacity-50">OK</button>
-        </div>
-    </div>
+  <script>
+    (function () {
+      'use strict';
+      const Kpi = window.MzoDocketKpi;
+      const FY_MONTHS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3];
+      const MON_LABELS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
+      const FY_COLORS = ['#38bdf8', '#10b981', '#f59e0b', '#a78bfa', '#fb7185'];
 
+      let allRows = [];
+      let activeTab = 'region';
+      let catFilter = 'ALL';
+      let sortState = { col: 'avgMins', dir: 'desc' };
+      let trendChart = null, barChart = null;
+      let lastExport = { headers: [], rows: [] };
+      let selectedFile = null;
 
-    <div class="max-w-7xl mx-auto py-4">
-        <h1 class="text-2xl md:text-3xl font-bold text-gray-800 mb-0">Docket Closure KPI</h1>
-        <p class="text-xs md:text-sm text-gray-500 mb-4">(from Jan, 2023 - June -2025)</p>
+      const fySel = document.getElementById('fySel');
+      const regionSel = document.getElementById('regionSel');
+      const divSel = document.getElementById('divSel');
+      const cccSel = document.getElementById('cccSel');
+      const probSel = document.getElementById('probSel');
+      const resetBtn = document.getElementById('dkResetBtn');
 
-        <!-- Bulk Filter Checkboxes -->
-        <div class="flex items-center space-x-4 mb-6">
-            <label class="flex items-center text-sm text-gray-700 cursor-pointer">
-                <input type="checkbox" id="bulk-only-checkbox" class="mr-2 h-4 w-4 text-emerald-600 rounded focus:ring-emerald-500">
-                Bulk Only
-            </label>
-            <label class="flex items-center text-sm text-gray-700 cursor-pointer">
-                <input type="checkbox" id="excluding-bulk-checkbox" class="mr-2 h-4 w-4 text-emerald-600 rounded focus:ring-emerald-500">
-                Excluding Bulk
-            </label>
-        </div>
+      const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+      const fmtPct = (a, b) => (b > 0 ? ((a / b) * 100).toFixed(1) + '%' : '0.0%');
+      const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-        <!-- Summary Cards -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-            <div class="summary-card rounded-lg shadow-md text-center">
-                <h2 id="total-dockets-header" class="text-sm md:text-base font-semibold text-gray-600 mb-1">Total Dockets (Overall)</h2>
-                <p id="total-dockets-card" class="text-4xl md:text-5xl font-bold text-emerald-600 mb-2">0</p>
-                <!-- Nested Cards for Total Tech/Non-Tech Dockets -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div class="nested-card rounded-lg shadow-sm">
-                        <h3 class="text-xs md:text-sm font-medium text-gray-500 mb-1">Total Tech Dockets</h3>
-                        <p id="total-tech-dockets-card" class="text-base md:text-lg font-bold text-blue-600">0</p>
-                    </div>
-                    <div class="nested-card rounded-lg shadow-sm">
-                        <h3 class="text-xs md:text-sm font-medium text-gray-500 mb-1">Total Non-Tech Dockets</h3>
-                        <p id="total-nontech-dockets-card" class="text-base md:text-lg font-bold text-red-600">0</p>
-                    </div>
-                </div>
-            </div>
-            <div class="summary-card rounded-lg shadow-md text-center">
-                <h2 id="avg-closure-time-header" class="text-sm md:text-base font-semibold text-gray-600 mb-1">Avg. Closure Time (Overall)</h2>
-                <p id="avg-closure-time-card" class="text-4xl md:text-5xl font-bold text-emerald-600 mb-2">00:00</p>
-                <!-- Nested Cards for Avg Tech/Non-Tech Closure Time -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div class="nested-card rounded-lg shadow-sm">
-                        <h3 class="text-xs md:text-sm font-medium text-gray-500 mb-1">Tech Avg. Time</h3>
-                        <p id="avg-tech-closure-time-card" class="text-base md:text-lg font-bold text-blue-600">00:00</p>
-                    </div>
-                    <div class="nested-card rounded-lg shadow-sm">
-                        <h3 class="text-xs md:text-sm font-medium text-gray-500 mb-1">Non-Tech Avg. Time</h3>
-                        <p id="avg-nontech-closure-time-card" class="text-base md:text-lg font-bold text-red-600">00:00</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Three-Layer Tabs Navigation -->
-        <div class="mb-4">
-            <div id="region-tabs-container" class="tabs-container flex space-x-2">
-                <!-- Region tabs will be dynamically loaded here -->
-            </div>
-
-            <div id="division-tabs-container" class="tabs-container flex space-x-2">
-                <!-- Division tabs will be dynamically loaded here -->
-            </div>
-
-            <div id="ccc-tabs-container" class="tabs-container flex space-x-2">
-                <!-- CCC tabs will be dynamically loaded here -->
-            </div>
-        </div>
-
-        <!-- Data Table Container -->
-        <div id="data-table-section" class="table-container">
-            <div class="flex flex-col sm:flex-row items-center justify-between mb-4">
-                <h2 class="text-xl md:text-2xl font-semibold text-gray-700 mb-2 sm:mb-0">KPI Comparison</h2>
-                <div id="table-toggle-container" class="flex items-center space-x-3">
-                    <span class="text-gray-600 text-sm">Group by:</span>
-                    <button id="toggle-division-btn" class="toggle-btn active-toggle-btn focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-opacity-50">Division</button>
-                    <button id="toggle-ccc-btn" class="toggle-btn inactive-toggle-btn focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-opacity-50">CCC</button>
-                </div>
-            </div>
-            <!-- The table will be rendered here by JavaScript -->
-        </div>
-
-        <!-- Loading and Error Messages -->
-        <div id="error-message" class="text-center text-lg text-red-500 mt-4 hidden"></div>
-    </div>
-
-    <!-- Tooltip Element -->
-    <div id="table-tooltip" class="tooltip hidden absolute z-50"></div>
-
-    <script>
-        // URL for the CSV data source
-        const csvUrl = "https://docs.google.com/spreadsheets/d/e/2PACX-1vThi-zr48XGYbnQO7YR8xmhVQZV2Wb3t05wTN2kqM254DXNOr5wfeBWNIhywNk2egvpYeSte2EWLLvD/pub?gid=0&single=true&output=csv";
-
-        // Provided mapping object to link CCC codes to Region and Division
-        const mapping = {
-            "MALDA REGION": {
-                "MALDA DIVISIOIN": {"MANIKCHAK CCC": "6611101", "GOLAPGANJ CCC": "6611102", "BAISHNABNAGAR CCC": "6611103", "KALIACHAK CCC": "6611104", "MOTHABARI CCC": "6611105", "SUJAPUR CCC": "6611106", "RATHBARI CCC": "6611107", "FULBARI CCC": "6611108", "MOKDUMPUR CCC": "6611109"},
-                "CHANCHAL DIVISION": {"BHALUKA CCC": "6612101", "SAMSI CCC": "6612102", "PARANPUR CCC": "6612103", "CHANCHAL CCC": "6612104", "MALATIPUR CCC": "6612105", "HARISHCHANDRAPUR CCC": "6612106", "KUSHIDA CCC": "6612107"},
-                "GAZOLE DIVISION": {"GAZOL CCC": "6613101", "AIHO. CCC": "6613102", "PANDUA CCC": "6613103", "BAMONGOLA CCC": "6613104", "OLD MALDA CCC": "6613105"},
-                // New Bulk mapping for MALDA REGION
-                "BULK DIVISION": {"BULK CCC": "6610000"}
-            },
-            "UTTAR DINAJPUR REGION": {
-                "RAIGANJ DIVISION": {"ITAHAR CCC": "6621101", "HEMTABAD CCC": "6621102", "KALIYAGANJ CCC": "6621103", "RAIGANJ CCC": "6621104", "BIRNAGAR CCC": "6621105", "KARANDIGHI CCC": "6621106"},
-                "ISLAMPUR DIVISION": {"ISLAMPUR CCC": "6622101", "CHOPRA CCC": "6622102", "DALKHOLA CCC": "6622103", "GOALPOKHER CCC": "6622104", "KANKI CCC": "6622105"},
-                // New Bulk mapping for UTTAR DINAJPUR REGION
-                "BULK DIVISION": {"BULK CCC": "6620000"}
-            },
-            "DAKSHIN DINAJPUR REGION": {
-                "BALURGHAT DIVISION": {"BALURGHAT CCC": "6631101", "TAPAN CCC": "6631102", "KUMARGANJ CCC": "6631103", "HILI CCC": "6631104", "PATIRAM CCC": "6631105"},
-                "BUNIADPUR DIVISION": {"BUNIADPUR CCC": "6632101", "KUSMANDI CCC": "6632102", "HARIRAMPUR CCC": "6632103", "GANGARAMPUR CCC": "6632104"},
-                // New Bulk mapping for DAKSHIN DINAJPUR REGION
-                "BULK DIVISION": {"BULK CCC": "6630000"}
-            }
-        };
-
-        // Create a reverse mapping for efficient lookup of region and division by ccc_code
-        const reverseMapping = {};
-        for (const regionName in mapping) {
-            for (const divisionName in mapping[regionName]) {
-                for (const cccName in mapping[regionName][divisionName]) {
-                    const cccCode = mapping[regionName][divisionName][cccName];
-                    reverseMapping[cccCode] = {
-                        region: regionName,
-                        division: divisionName,
-                        cccName: cccName
-                    };
-                }
-            }
+      function resolveHierarchy(cccCode) {
+        const code = String(cccCode || '').trim();
+        const scope = window.MzoScope;
+        let region = '', division = '', ccc = '';
+        if (scope && typeof scope.officeFromCode === 'function') {
+          const p = scope.officeFromCode(code);
+          if (p) { region = p.region || ''; division = p.division || ''; ccc = p.ccc || ''; }
         }
-
-        let rawData = []; // Stores the initial fetched and processed data
-        let filteredData = []; // Stores the data after applying tab filters
-
-        // State variables for current selections
-        let selectedRegion = 'All';
-        let selectedDivision = 'All';
-        let selectedCCC = 'All';
-
-        // Global state for sorting
-        let currentSortColumn = 'Avg. Closure Time (Overall)'; // Default sort column
-        let currentSortDirection = 'asc'; // Default sort direction
-
-        // Global state for table grouping mode, only relevant when a Region is selected
-        let tableGroupingMode = 'division'; // 'division' or 'ccc_name'
-
-        // New state variables for bulk filtering
-        let showBulkOnly = false;
-        let excludeBulk = false;
-        const bulkCCCodes = new Set(["6610000", "6620000", "6630000"]);
-
-        // Loading messages for the spinner
-        const loadingMessages = [
-            "Loading data..",
-            "Analyzing data..",
-            "Generating dashboard.."
-        ];
-        let messageIndex = 0;
-        let messageInterval;
-
-
-        /**
-         * Fetches CSV data from the provided URL, processes it by adding Region and Division
-         * based on ccc_code, and converts relevant columns to numbers.
-         * Displays loading and error messages as needed.
-         * @returns {Promise<Array>} A promise that resolves with the processed data array.
-         */
-        async function fetchAndProcessData() {
-            const loadingSpinnerContainer = document.getElementById('loading-spinner-container');
-            const loadingMessageElement = document.getElementById('loading-message');
-            const errorMessageElement = document.getElementById('error-message');
-
-            loadingSpinnerContainer.classList.remove('hidden'); // Show spinner
-            loadingMessageElement.classList.remove('hidden'); // Show loading message
-            errorMessageElement.classList.add('hidden'); // Hide error message
-
-            // Start cycling through loading messages
-            messageIndex = 0;
-            loadingMessageElement.textContent = loadingMessages[messageIndex];
-            messageInterval = setInterval(() => {
-                messageIndex = (messageIndex + 1) % loadingMessages.length;
-                loadingMessageElement.textContent = loadingMessages[messageIndex];
-            }, 1000); // Change message every 1 second
-
-            try {
-                const data = await d3.csv(csvUrl);
-                const processedData = data.map(d => {
-                    const cccInfo = reverseMapping[d.ccc_code];
-                    return {
-                        ...d,
-                        region: cccInfo ? cccInfo.region : 'Unknown Region',
-                        division: cccInfo ? cccInfo.division : 'Unknown Division',
-                        ccc_name: cccInfo ? cccInfo.cccName : 'Unknown CCC',
-                        'Count of doc_no': +d['Count of doc_no'],
-                        'Sum of Diff': +d['Sum of Diff'],
-                        'Average of Diff': +d['Average of Diff']
-                    };
-                });
-
-                rawData = processedData;
-                return processedData;
-
-            } catch (error) {
-                console.error("Error fetching or processing data:", error);
-                errorMessageElement.classList.remove('hidden');
-                errorMessageElement.textContent = `Failed to load data. Please check the data source and try again. Error: ${error.message}`;
-                return [];
-            } finally {
-                // Ensure spinner and messages are hidden regardless of success or failure
-                clearInterval(messageInterval); // Stop message cycling
-                loadingSpinnerContainer.classList.add('hidden');
-                loadingMessageElement.classList.add('hidden');
+        if ((!region || !division) && scope && scope.HIERARCHY) {
+          const p3 = code.slice(0, 3), p4 = code.slice(0, 4);
+          for (const [rName, rObj] of Object.entries(scope.HIERARCHY)) {
+            if (!region && String(rObj?.prefix || '') === p3) region = rName;
+            for (const [dName, dObj] of Object.entries(rObj?.divisions || {})) {
+              if (!division && String(dObj?.prefix || '') === p4) division = dName;
             }
+          }
         }
+        if (!ccc) ccc = code;
+        if (!division) division = code.slice(0, 4) || 'Other';
+        if (!region) region = code.slice(0, 3) || 'Other';
+        return { region, division, ccc };
+      }
 
-        /**
-         * Converts a total number of days into a formatted H:M string.
-         * @param {number} totalDays - The total duration in days.
-         * @returns {string} The formatted duration string (H:M).
-         */
-        function formatDuration(totalDays) {
-            if (isNaN(totalDays) || totalDays < 0) return "N/A";
-
-            const totalMinutes = Math.floor(totalDays * 24 * 60);
-
-            const hours = Math.floor(totalMinutes / 60);
-            const minutes = totalMinutes % 60;
-
-            const pad = (num) => String(num).padStart(2, '0');
-
-            return `${hours}H ${pad(minutes)}M`; // Changed to H:M format
+      function parseSummaryCsv(csvText) {
+        const lines = String(csvText || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+        if (lines.length < 2) return [];
+        const hdr = Kpi.splitLine(lines[0], ',').map((h) => h.trim());
+        const out = [];
+        for (let i = 1; i < lines.length; i++) {
+          const vals = Kpi.splitLine(lines[i], ',');
+          const o = {};
+          for (let k = 0; k < hdr.length; k++) o[hdr[k]] = vals[k] != null ? vals[k].trim() : '';
+          if (!o.FY || !o.MONTH || !o.CCC_CODE) continue;
+          const h = resolveHierarchy(o.CCC_CODE);
+          out.push({
+            FY: o.FY, MONTH: Number(o.MONTH) || 0, CCC_CODE: o.CCC_CODE,
+            region: h.region, division: h.division, cccName: h.ccc,
+            CATEGORY: o.CATEGORY === 'NON_TECH' ? 'NON_TECH' : 'TECH',
+            PROB_TYPE: o.PROB_TYPE || 'Unknown',
+            TOTAL: Number(o.TOTAL) || 0, CLOSED: Number(o.CLOSED) || 0,
+            REJECTED: Number(o.REJECTED) || 0, OPEN: Number(o.OPEN) || 0,
+            EXCLUDED: Number(o.EXCLUDED) || 0, SUM_MINS: Number(o.SUM_MINS) || 0,
+            W4H: Number(o.W4H) || 0, W8H: Number(o.W8H) || 0,
+            W24H: Number(o.W24H) || 0, GT24H: Number(o.GT24H) || 0
+          });
         }
+        return out;
+      }
 
-        /**
-         * Updates the summary cards with calculated total dockets and average closure time.
-         * @param {Array} data - The data array to use for calculations.
-         */
-        function updateSummaryCards(data) {
-            let totalDockets = 0;
-            let totalSumOfDiff = 0;
+      function populateSelectors() {
+        const fys = [...new Set(allRows.map((r) => r.FY))].sort();
+        const curFy = fySel.value;
+        fySel.innerHTML = '<option value="ALL">All FYs</option>' + fys.map((f) => `<option value="${esc(f)}">FY ${esc(f)}</option>`).join('');
+        if (fys.includes(curFy)) fySel.value = curFy;
+        document.getElementById('dkFyPill').textContent = fys.length ? `FY ${fys.join(' · ')}` : 'No data yet';
 
-            data.forEach(d => {
-                totalDockets += d['Count of doc_no'];
-                totalSumOfDiff += d['Sum of Diff'];
-            });
+        const regs = [...new Set(allRows.map((r) => r.region))].sort();
+        const curR = regionSel.value;
+        regionSel.innerHTML = '<option value="">All Regions</option>' + regs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+        if (regs.includes(curR)) regionSel.value = curR;
 
-            const overallAvgClosureDays = totalDockets > 0 ? totalSumOfDiff / totalDockets : 0;
+        const rVal = regionSel.value;
+        const divs = [...new Set(allRows.filter((r) => !rVal || r.region === rVal).map((r) => r.division))].sort();
+        const curD = divSel.value;
+        divSel.innerHTML = '<option value="">All Divisions</option>' + divs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+        divSel.disabled = !divs.length;
+        if (divs.includes(curD)) divSel.value = curD;
 
-            document.getElementById('total-dockets-card').textContent = totalDockets.toLocaleString();
-            document.getElementById('avg-closure-time-card').textContent = formatDuration(overallAvgClosureDays);
+        const dVal = divSel.value;
+        const cccs = [...new Set(allRows.filter((r) => (!rVal || r.region === rVal) && (!dVal || r.division === dVal)).map((r) => r.cccName))].sort();
+        const curC = cccSel.value;
+        cccSel.innerHTML = '<option value="">All CCCs</option>' + cccs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+        cccSel.disabled = !cccs.length;
+        if (cccs.includes(curC)) cccSel.value = curC;
 
-            const techData = data.filter(d => d.DESCRIPTION === 'B');
-            const nonTechData = data.filter(d => d.DESCRIPTION === 'A');
+        const probs = [...new Set(allRows.filter((r) => catFilter === 'ALL' || r.CATEGORY === catFilter).map((r) => r.PROB_TYPE))].sort();
+        const curP = probSel.value;
+        probSel.innerHTML = '<option value="">All Problems</option>' + probs.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+        if (probs.includes(curP)) probSel.value = curP;
 
-            let totalTechDockets = 0;
-            let totalTechSumOfDiff = 0;
-            techData.forEach(d => {
-                totalTechDockets += d['Count of doc_no'];
-                totalTechSumOfDiff += d['Sum of Diff'];
-            });
-            const avgTechClosureDays = totalTechDockets > 0 ? totalTechSumOfDiff / totalTechDockets : 0;
-            document.getElementById('avg-tech-closure-time-card').textContent = formatDuration(avgTechClosureDays);
-            document.getElementById('total-tech-dockets-card').textContent = totalTechDockets.toLocaleString();
-
-            let totalNonTechDockets = 0;
-            let totalNonTechSumOfDiff = 0;
-            nonTechData.forEach(d => {
-                totalNonTechDockets += d['Count of doc_no'];
-                totalNonTechSumOfDiff += d['Sum of Diff'];
-            });
-            const avgNonTechClosureDays = totalNonTechDockets > 0 ? totalNonTechSumOfDiff / totalNonTechDockets : 0;
-            document.getElementById('avg-nontech-closure-time-card').textContent = formatDuration(avgNonTechClosureDays);
-            document.getElementById('total-nontech-dockets-card').textContent = totalNonTechDockets.toLocaleString();
-
-            // Update the "Overall" text based on selections with prefixes
-            let scopeText = '';
-            if (selectedRegion === 'All') {
-                scopeText = 'Zone';
-            } else if (selectedCCC !== 'All') {
-                scopeText = `CCC: ${selectedCCC.replace(/ REGION| DIVISION| DIVISIOIN| CCC/g, '').trim()}`;
-            } else if (selectedDivision !== 'All') {
-                scopeText = `Division: ${selectedDivision.replace(/ REGION| DIVISION| DIVISIOIN| CCC/g, '').trim()}`;
-            } else {
-                scopeText = `Region: ${selectedRegion.replace(/ REGION| DIVISION| DIVISIOIN| CCC/g, '').trim()}`;
-            }
-
-            document.getElementById('total-dockets-header').textContent = `Total Dockets (${scopeText})`;
-            document.getElementById('avg-closure-time-header').textContent = `Avg. Closure Time (${scopeText})`;
+        if (window.MzoScope && typeof window.MzoScope.lockFilters === 'function') {
+          window.MzoScope.lockFilters({ region: regionSel, division: divSel, ccc: cccSel });
         }
+      }
 
-        /**
-         * Renders the data into an HTML table based on the current filtering and grouping.
-         * Includes sorting functionality and visible triangular sorting icons.
-         * @param {Array} data - The data array to display (already filtered).
-         */
-        function renderDataTable(data) {
-            const tableContainer = document.getElementById('data-table-section');
-            // Get the header div, then clear the container and re-append the header
-            const headerDiv = tableContainer.querySelector('.flex.flex-col.sm\\:flex-row.items-center.justify-between');
-            tableContainer.innerHTML = ''; // Clear everything
-            tableContainer.appendChild(headerDiv); // Re-append the header
-
-            const toggleDivisionBtn = document.getElementById('toggle-division-btn');
-            const toggleCCCBtn = document.getElementById('toggle-ccc-btn');
-
-            // Determine the grouping level based on active filters and toggle state
-            let effectiveGroupByField;
-            if (selectedCCC !== 'All') {
-                effectiveGroupByField = 'ccc_name';
-                // When a specific CCC is selected, the grouping is fixed to CCC
-                // Visually indicate this by deactivating both toggle buttons
-                toggleDivisionBtn.classList.remove('active-toggle-btn');
-                toggleDivisionBtn.classList.add('inactive-toggle-btn');
-                toggleCCCBtn.classList.remove('active-toggle-btn');
-                toggleCCCBtn.classList.add('inactive-toggle-btn');
-            } else if (selectedDivision !== 'All') {
-                effectiveGroupByField = 'ccc_name'; // Fixed to CCC-wise for Division selection
-                // When a specific Division is selected, the grouping is fixed to CCC
-                // Visually indicate this by deactivating both toggle buttons
-                toggleDivisionBtn.classList.remove('active-toggle-btn');
-                toggleDivisionBtn.classList.add('inactive-toggle-btn');
-                toggleCCCBtn.classList.remove('active-toggle-btn');
-                toggleCCCBtn.classList.add('inactive-toggle-btn');
-            } else { // selectedRegion is 'All' or a specific region, and selectedDivision/CCC are 'All'
-                effectiveGroupByField = tableGroupingMode; // Use the toggle state
-                // Set active class for toggle buttons based on tableGroupingMode
-                if (tableGroupingMode === 'division') {
-                    toggleDivisionBtn.classList.add('active-toggle-btn');
-                    toggleDivisionBtn.classList.remove('inactive-toggle-btn');
-                    toggleCCCBtn.classList.remove('active-toggle-btn');
-                    toggleCCCBtn.classList.add('inactive-toggle-btn');
-                } else { // tableGroupingMode === 'ccc_name'
-                    toggleCCCBtn.classList.add('active-toggle-btn');
-                    toggleCCCBtn.classList.remove('inactive-toggle-btn');
-                    toggleDivisionBtn.classList.remove('active-toggle-btn');
-                    toggleDivisionBtn.classList.add('inactive-toggle-btn');
-                }
-            }
-
-            // Ensure event listeners are correctly attached to the buttons
-            // It's safer to re-attach them here after the DOM is potentially manipulated by innerHTML
-            toggleDivisionBtn.onclick = () => {
-                tableGroupingMode = 'division';
-                filterDataAndRedrawCharts();
-            };
-            toggleCCCBtn.onclick = () => {
-                tableGroupingMode = 'ccc_name';
-                filterDataAndRedrawCharts();
-            };
-
-            if (data.length === 0) {
-                const noDataMessage = document.createElement('p');
-                noDataMessage.classList.add('text-gray-500', 'text-center', 'py-4');
-                noDataMessage.textContent = "No data available for this table with current filters.";
-                tableContainer.appendChild(noDataMessage);
-                return;
-            }
-
-            // Aggregate data for the table based on effectiveGroupByField
-            const aggregatedTableData = [];
-            const groupedData = d3.group(data, d => d[effectiveGroupByField]);
-
-            groupedData.forEach((group, key) => {
-                let totalDockets = 0;
-                let totalSumOfDiff = 0;
-                let techDockets = 0;
-                let techSumOfDiff = 0;
-                let nonTechDockets = 0;
-                let nonTechSumOfDiff = 0;
-
-                group.forEach(d => {
-                    totalDockets += d['Count of doc_no'];
-                    totalSumOfDiff += d['Sum of Diff'];
-
-                    if (d.DESCRIPTION === 'B') { // Tech
-                        techDockets += d['Count of doc_no'];
-                        techSumOfDiff += d['Sum of Diff'];
-                    } else if (d.DESCRIPTION === 'A') { // Non-Tech
-                        nonTechDockets += d['Count of doc_no'];
-                        nonTechSumOfDiff += d['Sum of Diff'];
-                    }
-                });
-
-                const avgOverallTime = totalDockets > 0 ? totalSumOfDiff / totalDockets : 0;
-                const avgTechTime = techDockets > 0 ? techSumOfDiff / techDockets : 0;
-                const avgNonTechTime = nonTechDockets > 0 ? nonTechSumOfDiff / nonTechDockets : 0;
-
-                aggregatedTableData.push({
-                    [effectiveGroupByField]: key, // Use the dynamic grouping field as the first column
-                    'Total Dockets': totalDockets,
-                    'Tech Dockets': techDockets,
-                    'Non-Tech Dockets': nonTechDockets,
-                    'Avg. Closure Time (Overall)': avgOverallTime,
-                    'Avg. Closure Time (Tech)': avgTechTime,
-                    'Avg. Closure Time (Non-Tech)': avgNonTechTime
-                });
-            });
-
-            // Calculate the mean of 'Avg. Closure Time (Overall)' for highlighting
-            const overallAvgTimes = aggregatedTableData.map(d => d['Avg. Closure Time (Overall)']);
-            const meanOverallAvgTime = overallAvgTimes.length > 0
-                ? overallAvgTimes.reduce((sum, val) => sum + val, 0) / overallAvgTimes.length
-                : 0;
-
-
-            // Apply sorting if a column is selected
-            if (currentSortColumn) {
-                aggregatedTableData.sort((a, b) => {
-                    const valA = a[currentSortColumn];
-                    const valB = b[currentSortColumn];
-
-                    let comparison = 0;
-                    // Handle numeric sorting for time and count values
-                    if (typeof valA === 'number' && typeof valB === 'number') {
-                        comparison = valA - valB;
-                    } else {
-                        // For string values (like Region/Division/CCC names), use localeCompare
-                        comparison = String(valA).localeCompare(String(valB));
-                    }
-
-                    return currentSortDirection === 'asc' ? comparison : -comparison;
-                });
-            }
-
-            const table = document.createElement('table');
-            table.classList.add('min-w-full', 'divide-y', 'divide-gray-700', 'bg-gray-800', 'rounded-lg', 'overflow-hidden');
-
-            const thead = table.createTHead();
-            const headerRow = thead.insertRow();
-            
-            // Add Sl. No. header
-            let slNoTh = document.createElement('th');
-            slNoTh.classList.add('table-header-cell');
-            slNoTh.textContent = 'Sl. No.';
-            headerRow.appendChild(slNoTh);
-
-            const headers = Object.keys(aggregatedTableData[0]);
-
-            headers.forEach(key => {
-                const th = document.createElement('th');
-                th.classList.add('table-header-cell', 'cursor-pointer', 'relative');
-
-                // Add sorted-column class if this is the currently sorted column
-                if (currentSortColumn === key) {
-                    th.classList.add('sorted-column');
-                }
-
-                // Create a container for text and icon to allow for flexible layout
-                const headerContent = document.createElement('div');
-                headerContent.classList.add('flex', 'items-center', 'justify-between', 'group'); // Added 'group' for hover effects
-
-                const textSpan = document.createElement('span');
-                textSpan.textContent = key;
-                headerContent.appendChild(textSpan);
-
-                const sortIcon = document.createElement('span');
-                sortIcon.classList.add('sort-icon');
-                sortIcon.dataset.column = key; // Store column name for easy lookup
-
-                // Initially, hide or set neutral state for icons
-                if (currentSortColumn === key) {
-                    sortIcon.classList.add('visible', currentSortDirection);
-                } else {
-                    // Default to asc icon shape, will be hidden
-                    sortIcon.classList.add('asc'); 
-                    sortIcon.style.opacity = '0.4'; // Dim by default
-                }
-                
-                headerContent.appendChild(sortIcon);
-                th.appendChild(headerContent);
-
-
-                th.onclick = () => {
-                    if (currentSortColumn === key) {
-                        currentSortDirection = currentSortDirection === 'asc' ? 'desc' : 'asc';
-                    } else {
-                        currentSortColumn = key;
-                        currentSortDirection = 'asc';
-                    }
-                    renderDataTable(data); // Re-render table with new sort
-                };
-                headerRow.appendChild(th);
-            });
-
-            const tbody = table.createTBody();
-            const tooltip = document.getElementById('table-tooltip');
-
-            aggregatedTableData.forEach((rowData, index) => {
-                const row = tbody.insertRow();
-                // Add class for highlighting if Avg. Closure Time (Overall) is above the mean
-                if (rowData['Avg. Closure Time (Overall)'] > meanOverallAvgTime) {
-                    row.classList.add('above-mean');
-                }
-
-                // Add Sl. No. cell
-                let slNoCell = row.insertCell();
-                slNoCell.textContent = index + 1;
-                slNoCell.classList.add('table-data-cell');
-
-
-                headers.forEach(key => {
-                    const cell = row.insertCell();
-                    if (key.includes('Avg. Closure Time')) {
-                        cell.textContent = formatDuration(rowData[key]);
-                    } else {
-                        cell.textContent = rowData[key].toLocaleString();
-                    }
-                    cell.classList.add('table-data-cell');
-                });
-
-                row.addEventListener('mouseover', (event) => {
-                    if (row.classList.contains('above-mean')) {
-                        tooltip.textContent = 'RED: Docket closure time is higher than average.'; // Updated text
-                        tooltip.style.left = (event.pageX + 10) + 'px';
-                        tooltip.style.top = (event.pageY + 10) + 'px';
-                        tooltip.classList.remove('hidden');
-                    }
-                });
-
-                row.addEventListener('mouseout', () => {
-                    tooltip.classList.add('hidden');
-                });
-            });
-
-            tableContainer.appendChild(table);
-        }
-
-        /**
-         * Renders the tab buttons for a specific level (Region, Division, or CCC).
-         * @param {string} level - The level of tabs to render ('region', 'division', or 'ccc_name').
-         * @param {string} selectedValue - The currently selected value for this level.
-         */
-        function renderTabs(level, selectedValue) {
-            let containerId;
-            if (level === 'ccc_name') {
-                containerId = 'ccc-tabs-container';
-            } else {
-                containerId = `${level}-tabs-container`;
-            }
-            
-            const container = document.getElementById(containerId);
-            
-            if (container) {
-                container.innerHTML = ''; // Clear existing buttons
-
-                let options = [];
-                let dataForOptions = rawData;
-
-                // Apply bulk filtering before determining tab options
-                if (showBulkOnly) {
-                    dataForOptions = dataForOptions.filter(d => bulkCCCodes.has(d.ccc_code));
-                } else if (excludeBulk) {
-                    dataForOptions = dataForOptions.filter(d => !bulkCCCodes.has(d.ccc_code));
-                }
-
-                if (level === 'division' && selectedRegion !== 'All') {
-                    dataForOptions = dataForOptions.filter(d => d.region === selectedRegion);
-                } else if (level === 'ccc_name') {
-                    if (selectedRegion !== 'All') {
-                        dataForOptions = dataForOptions.filter(d => d.region === selectedRegion);
-                    }
-                    if (selectedDivision !== 'All') {
-                        dataForOptions = dataForOptions.filter(d => d.division === selectedDivision);
-                    }
-                }
-
-                // Get unique options for the current level, excluding 'All' initially
-                options = [...new Set(dataForOptions.map(d => d[level]))].sort();
-                // Always place 'All' at the beginning
-                options.unshift('All');
-
-
-                options.forEach(option => {
-                    const button = document.createElement('button');
-                    // Remove " REGION", " DIVISION", " DIVISIOIN| CCC" from the option text
-                    let buttonText = option.replace(/ REGION| DIVISION| DIVISIOIN| CCC/g, '').trim();
-                    button.textContent = buttonText;
-                    button.classList.add('tab-button', 'rounded-md');
-                    if (option === selectedValue) {
-                        button.classList.add('active');
-                    }
-
-                    button.onclick = () => {
-                        if (level === 'region') {
-                            selectedRegion = option;
-                            selectedDivision = 'All';
-                            selectedCCC = 'All';
-                            // Reset table grouping mode to default when region changes
-                            tableGroupingMode = 'division';
-                        } else if (level === 'division') {
-                            selectedDivision = option;
-                            selectedCCC = 'All';
-                        } else if (level === 'ccc_name') {
-                            selectedCCC = option;
-                        }
-                        filterDataAndRedrawCharts();
-                    };
-                    container.appendChild(button);
-                });
-            } else {
-                console.error(`Error: Tab container with ID '${containerId}' not found.`);
-            }
-        }
-
-        /**
-         * Filters the raw data based on current selections and redraws the data table and tabs.
-         */
-        function filterDataAndRedrawCharts() {
-            filteredData = rawData.filter(d => {
-                const matchesRegion = selectedRegion === 'All' || d.region === selectedRegion;
-                const matchesDivision = selectedDivision === 'All' || d.division === selectedDivision;
-                const matchesCCC = selectedCCC === 'All' || d.ccc_name === selectedCCC;
-
-                // Apply bulk filtering
-                const isBulk = bulkCCCodes.has(d.ccc_code);
-                if (showBulkOnly) {
-                    return matchesRegion && matchesDivision && matchesCCC && isBulk;
-                } else if (excludeBulk) {
-                    return matchesRegion && matchesDivision && matchesCCC && !isBulk;
-                }
-                return matchesRegion && matchesDivision && matchesCCC;
-            });
-
-            updateSummaryCards(filteredData);
-            renderDataTable(filteredData); // Call renderDataTable
-
-            // Re-render tabs to show only relevant options based on current filters
-            renderTabs('region', selectedRegion);
-            renderTabs('division', selectedDivision);
-            renderTabs('ccc_name', selectedCCC);
-        }
-
-        /**
-         * Calculates the division and CCC with the lowest average closure time.
-         * @param {Array} data - The raw data to analyze.
-         * @returns {Object} An object containing the lowest division and CCC with their times.
-         */
-        function getLowestClosureTimes(data) {
-            let lowestDivision = { name: 'N/A', time: Infinity };
-            let lowestCCC = { name: 'N/A', time: Infinity };
-
-            // Calculate lowest division
-            const divisions = d3.group(data, d => d.division);
-            divisions.forEach((group, divisionName) => {
-                let totalDockets = 0;
-                let totalSumOfDiff = 0;
-                group.forEach(d => {
-                    totalDockets += d['Count of doc_no'];
-                    totalSumOfDiff += d['Sum of Diff'];
-                });
-                const avgTime = totalDockets > 0 ? totalSumOfDiff / totalDockets : Infinity;
-
-                if (avgTime < lowestDivision.time) {
-                    lowestDivision = { name: divisionName.replace(/ DIVISION/g, '').trim(), time: avgTime };
-                }
-            });
-
-            // Calculate lowest CCC
-            const cccs = d3.group(data, d => d.ccc_name);
-            cccs.forEach((group, cccName) => {
-                let totalDockets = 0;
-                let totalSumOfDiff = 0;
-                group.forEach(d => {
-                    totalDockets += d['Count of doc_no'];
-                    totalSumOfDiff += d['Sum of Diff'];
-                });
-                const avgTime = totalDockets > 0 ? totalSumOfDiff / totalDockets : Infinity;
-
-                if (avgTime < lowestCCC.time) {
-                    lowestCCC = { name: cccName.replace(/ CCC/g, '').trim(), time: avgTime };
-                }
-            });
-
-            return { lowestDivision, lowestCCC };
-        }
-
-
-        // Initialize the dashboard when the DOM content is fully loaded
-        document.addEventListener('DOMContentLoaded', async () => {
-            const data = await fetchAndProcessData();
-            if (data.length > 0) {
-                filteredData = rawData;
-                updateSummaryCards(filteredData);
-                renderDataTable(filteredData); // Initial render of the table
-
-                renderTabs('region', selectedRegion);
-                renderTabs('division', selectedDivision);
-                renderTabs('ccc_name', selectedCCC);
-
-                // Add event listeners for new bulk filter checkboxes
-                document.getElementById('bulk-only-checkbox').addEventListener('change', (event) => {
-                    showBulkOnly = event.target.checked;
-                    if (showBulkOnly) {
-                        document.getElementById('excluding-bulk-checkbox').checked = false;
-                        excludeBulk = false;
-                    }
-                    filterDataAndRedrawCharts();
-                });
-
-                document.getElementById('excluding-bulk-checkbox').addEventListener('change', (event) => {
-                    excludeBulk = event.target.checked;
-                    if (excludeBulk) {
-                        document.getElementById('bulk-only-checkbox').checked = false;
-                        showBulkOnly = false;
-                    }
-                    filterDataAndRedrawCharts();
-                });
-
-                // Show the modal with lowest closure times
-                const { lowestDivision, lowestCCC } = getLowestClosureTimes(rawData);
-                document.getElementById('lowest-division-text').textContent = `Lowest Avg. Docket Closure Time (Div): ${lowestDivision.name} (${formatDuration(lowestDivision.time)})`;
-                document.getElementById('lowest-ccc-text').textContent = `Lowest Avg. Docket Closure Time (CCC): ${lowestCCC.name} (${formatDuration(lowestCCC.time)})`;
-                // Insight popup: at most once a day, not on every load.
-                let seenToday = false;
-                try { seenToday = localStorage.getItem('mzo_docket_kpi_notice_day') === new Date().toDateString(); } catch (_) {}
-                if (!seenToday) {
-                    document.getElementById('lowest-closure-time-modal').classList.remove('hidden');
-                    try { localStorage.setItem('mzo_docket_kpi_notice_day', new Date().toDateString()); } catch (_) {}
-                }
-
-                // Add event listener for modal OK button
-                document.getElementById('modal-ok-button').addEventListener('click', () => {
-                    document.getElementById('lowest-closure-time-modal').classList.add('hidden');
-                });
-
-            } else {
-                // If data loading fails, ensure the spinner is hidden
-                document.getElementById('loading-spinner-container').classList.add('hidden');
-                document.getElementById('error-message').classList.remove('hidden');
-                if(!document.getElementById('error-message').textContent){
-                    document.getElementById('error-message').textContent = 'No data available to render dashboard.';
-                }
-            }
+      function getFiltered(skipFy) {
+        const fy = skipFy ? 'ALL' : fySel.value;
+        const rV = regionSel.value, dV = divSel.value, cV = cccSel.value, pV = probSel.value;
+        return allRows.filter((r) => {
+          if (fy !== 'ALL' && r.FY !== fy) return false;
+          if (catFilter !== 'ALL' && r.CATEGORY !== catFilter) return false;
+          if (rV && r.region !== rV) return false;
+          if (dV && r.division !== dV) return false;
+          if (cV && r.cccName !== cV) return false;
+          if (pV && r.PROB_TYPE !== pV) return false;
+          return true;
         });
-    </script>
+      }
+
+      function renderKpis(rows) {
+        let total = 0, closed = 0, sumMins = 0, w4 = 0, w24 = 0, open = 0, rej = 0, excl = 0, tech = 0, nonTech = 0;
+        for (const r of rows) {
+          total += r.TOTAL; closed += r.CLOSED; sumMins += r.SUM_MINS;
+          w4 += r.W4H; w24 += (r.W4H + r.W8H + r.W24H);
+          open += r.OPEN; rej += r.REJECTED; excl += r.EXCLUDED;
+          if (r.CATEGORY === 'TECH') tech += r.TOTAL; else nonTech += r.TOTAL;
+        }
+        const avg = closed ? sumMins / closed : -1;
+        document.getElementById('kAvg').textContent = avg >= 0 ? Kpi.formatDuration(avg) : '—';
+        document.getElementById('kAvgSub').textContent = `${fmtInt(closed)} closed (${catFilter === 'ALL' ? 'Overall' : (catFilter === 'TECH' ? 'Technical' : 'Non-Tech')})`;
+        document.getElementById('kTotal').textContent = fmtInt(total);
+        document.getElementById('kCatSub').textContent = `Tech ${fmtInt(tech)} · Non-Tech ${fmtInt(nonTech)}`;
+        document.getElementById('k4h').textContent = fmtPct(w4, closed);
+        document.getElementById('k4hSub').textContent = `${fmtInt(w4)} dockets`;
+        document.getElementById('k24h').textContent = fmtPct(w24, closed);
+        document.getElementById('k24hSub').textContent = `${fmtInt(w24)} dockets`;
+        document.getElementById('kOpenRej').textContent = `${fmtInt(open)} / ${fmtInt(rej)}`;
+        document.getElementById('kExclSub').textContent = excl ? `${fmtInt(excl)} excluded from avg` : 'All durations valid';
+      }
+
+      function chartColors() {
+        const light = document.documentElement.getAttribute('data-mzo-theme') === 'light';
+        return {
+          tick: light ? '#475569' : '#94a3b8',
+          grid: light ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.14)'
+        };
+      }
+
+      function renderCharts(rows) {
+        const cc = chartColors();
+        // 1. FY-vs-FY Monthly Avg Completion Time (Hours)
+        const allFyRows = getFiltered(true);
+        const fys = [...new Set(allFyRows.map((r) => r.FY))].sort();
+        const datasets = fys.map((fy, i) => {
+          const map = new Map();
+          for (const r of allFyRows) {
+            if (r.FY !== fy) continue;
+            const prev = map.get(r.MONTH) || { c: 0, m: 0 };
+            prev.c += r.CLOSED; prev.m += r.SUM_MINS;
+            map.set(r.MONTH, prev);
+          }
+          const col = FY_COLORS[i % FY_COLORS.length];
+          return {
+            label: `FY ${fy}`,
+            data: FY_MONTHS.map((mo) => {
+              const p = map.get(mo);
+              return p && p.c > 0 ? Math.round((p.m / p.c / 60) * 10) / 10 : null;
+            }),
+            borderColor: col, backgroundColor: col, tension: 0.35, borderWidth: 2.2, pointRadius: 2.8, spanGaps: true
+          };
+        });
+        if (trendChart) trendChart.destroy();
+        trendChart = new Chart(document.getElementById('dkTrendChart').getContext('2d'), {
+          type: 'line',
+          data: { labels: MON_LABELS, datasets },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { labels: { color: cc.tick, boxWidth: 10, font: { size: 11, weight: '600' } } },
+              tooltip: { callbacks: { label: (ctx) => ctx.parsed.y != null ? `${ctx.dataset.label}: ${Kpi.formatDuration(ctx.parsed.y * 60)} (${ctx.parsed.y}h)` : '' } }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { color: cc.tick, font: { size: 10.5 } } },
+              y: { beginAtZero: true, grid: { color: cc.grid }, ticks: { color: cc.tick, font: { size: 10.5 }, callback: (v) => v + 'h' } }
+            }
+          }
+        });
+
+        // 2. Office Avg Completion Time Bar Chart
+        const barLevel = activeTab === 'region' ? 'region' : (activeTab === 'ccc' ? 'cccName' : 'division');
+        document.getElementById('dkBarTitle').textContent = `${barLevel === 'region' ? 'Region' : (barLevel === 'cccName' ? 'CCC' : 'Division')} Avg Completion Time (Hours)`;
+        const bMap = new Map();
+        for (const r of rows) {
+          const k = r[barLevel];
+          const p = bMap.get(k) || { k, c: 0, m: 0 };
+          p.c += r.CLOSED; p.m += r.SUM_MINS;
+          bMap.set(k, p);
+        }
+        const bList = [...bMap.values()].filter((x) => x.c > 0)
+          .map((x) => ({ k: x.k, hrs: Math.round((x.m / x.c / 60) * 10) / 10 }))
+          .sort((a, b) => a.hrs - b.hrs)
+          .slice(0, 14);
+        if (barChart) barChart.destroy();
+        barChart = new Chart(document.getElementById('dkBarChart').getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: bList.map((x) => x.k),
+            datasets: [{
+              label: 'Avg Hours',
+              data: bList.map((x) => x.hrs),
+              backgroundColor: bList.map((x) => x.hrs <= 8 ? '#10b981' : (x.hrs <= 24 ? '#f59e0b' : '#ef4444')),
+              borderRadius: 5
+            }]
+          },
+          options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: { callbacks: { label: (ctx) => `${Kpi.formatDuration(ctx.parsed.x * 60)} (${ctx.parsed.x}h)` } }
+            },
+            scales: {
+              x: { beginAtZero: true, grid: { color: cc.grid }, ticks: { color: cc.tick, font: { size: 10 }, callback: (v) => v + 'h' } },
+              y: { grid: { display: false }, ticks: { color: cc.tick, font: { size: 10.5 } } }
+            }
+          }
+        });
+      }
+
+      function timeBadge(mins) {
+        if (!isFinite(mins) || mins < 0) return '—';
+        const hrs = mins / 60;
+        const cls = hrs <= 8 ? 'ok' : (hrs <= 24 ? 'warn' : 'bad');
+        return `<span class="dk-time-badge ${cls}">${Kpi.formatDuration(mins)}</span>`;
+      }
+
+      function renderTable(rows) {
+        const keyFn = activeTab === 'region' ? (r) => r.region
+          : (activeTab === 'division' ? (r) => r.division
+          : (activeTab === 'ccc' ? (r) => r.cccName : (r) => r.PROB_TYPE));
+        const subFn = activeTab === 'ccc' ? (r) => `${r.CCC_CODE} · ${r.division}`
+          : (activeTab === 'division' ? (r) => r.region
+          : (activeTab === 'prob' ? (r) => r.CATEGORY === 'TECH' ? 'Technical' : 'Non-Technical' : () => ''));
+
+        const map = new Map();
+        for (const r of rows) {
+          const k = keyFn(r);
+          if (!map.has(k)) {
+            map.set(k, { label: k, sub: subFn(r), total: 0, closed: 0, sumMins: 0, w4: 0, w24: 0, open: 0, rej: 0 });
+          }
+          const g = map.get(k);
+          g.total += r.TOTAL; g.closed += r.CLOSED; g.sumMins += r.SUM_MINS;
+          g.w4 += r.W4H; g.w24 += (r.W4H + r.W8H + r.W24H);
+          g.open += r.OPEN; g.rej += r.REJECTED;
+        }
+        const list = [...map.values()].map((g) => ({
+          ...g,
+          avgMins: g.closed ? g.sumMins / g.closed : -1,
+          p4: g.closed ? (g.w4 / g.closed) * 100 : 0,
+          p24: g.closed ? (g.w24 / g.closed) * 100 : 0
+        }));
+
+        const mul = sortState.dir === 'asc' ? 1 : -1;
+        list.sort((a, b) => sortState.col === 'label' ? a.label.localeCompare(b.label) * mul : ((a[sortState.col] || 0) - (b[sortState.col] || 0)) * mul);
+
+        const colTitle = activeTab === 'region' ? 'Region' : (activeTab === 'division' ? 'Division' : (activeTab === 'ccc' ? 'CCC / Office' : 'Problem Type'));
+        const th = (c, l, num) => `<th class="${num ? 'num ' : ''}${sortState.col === c ? 'is-active' : ''}" data-s="${c}">${l}<span class="dk-sort-ico">${sortState.col === c ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`;
+        document.getElementById('dkThead').innerHTML = `<tr>${th('label', colTitle, false)}${th('total', 'Total', true)}${th('closed', 'Closed', true)}${th('avgMins', 'Avg Time', true)}${th('p4', '≤ 4h %', true)}${th('p24', '≤ 24h %', true)}${th('open', 'Open', true)}${th('rej', 'Rejected', true)}</tr>`;
+        document.getElementById('dkThead').querySelectorAll('th[data-s]').forEach((el) => {
+          el.onclick = () => {
+            const c = el.dataset.s;
+            if (sortState.col === c) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+            else sortState = { col: c, dir: c === 'label' ? 'asc' : 'desc' };
+            renderTable(getFiltered(false));
+          };
+        });
+
+        const tot = { total: 0, closed: 0, sumMins: 0, w4: 0, w24: 0, open: 0, rej: 0 };
+        document.getElementById('dkTbody').innerHTML = list.map((g) => {
+          tot.total += g.total; tot.closed += g.closed; tot.sumMins += g.sumMins;
+          tot.w4 += g.w4; tot.w24 += g.w24; tot.open += g.open; tot.rej += g.rej;
+          return `<tr class="clickable" data-k="${esc(g.label)}">
+            <td><strong>${esc(g.label)}</strong>${g.sub ? `<div class="dk-sub">${esc(g.sub)}</div>` : ''}</td>
+            <td class="num">${fmtInt(g.total)}</td>
+            <td class="num">${fmtInt(g.closed)}</td>
+            <td class="num">${timeBadge(g.avgMins)}</td>
+            <td class="num txt-ok">${g.p4.toFixed(1)}%</td>
+            <td class="num">${g.p24.toFixed(1)}%</td>
+            <td class="num txt-warn">${fmtInt(g.open)}</td>
+            <td class="num">${fmtInt(g.rej)}</td>
+          </tr>`;
+        }).join('');
+        document.getElementById('dkTfoot').innerHTML = `<tr>
+          <td>Total (${list.length})</td>
+          <td class="num">${fmtInt(tot.total)}</td>
+          <td class="num">${fmtInt(tot.closed)}</td>
+          <td class="num">${timeBadge(tot.closed ? tot.sumMins / tot.closed : -1)}</td>
+          <td class="num txt-ok">${fmtPct(tot.w4, tot.closed)}</td>
+          <td class="num">${fmtPct(tot.w24, tot.closed)}</td>
+          <td class="num txt-warn">${fmtInt(tot.open)}</td>
+          <td class="num">${fmtInt(tot.rej)}</td>
+        </tr>`;
+
+        document.getElementById('dkTbody').querySelectorAll('tr[data-k]').forEach((tr) => {
+          tr.onclick = () => {
+            const v = tr.dataset.k;
+            if (activeTab === 'region' && !regionSel.disabled) { regionSel.value = v; populateSelectors(); activeTab = 'division'; }
+            else if (activeTab === 'division' && !divSel.disabled) { divSel.value = v; populateSelectors(); activeTab = 'ccc'; }
+            else if (activeTab === 'ccc' && !cccSel.disabled) { cccSel.value = v; activeTab = 'prob'; }
+            else if (activeTab === 'prob') { probSel.value = v; }
+            renderAll();
+          };
+        });
+
+        document.getElementById('dkMeta').textContent = `${fmtInt(list.length)} rows`;
+        lastExport = {
+          headers: [colTitle, 'Total', 'Closed', 'Avg Time', 'Avg Hours', '<= 4h %', '<= 24h %', 'Open', 'Rejected'],
+          rows: list.map((g) => [g.label, g.total, g.closed, Kpi.formatDuration(g.avgMins), g.avgMins >= 0 ? (g.avgMins / 60).toFixed(2) : '', g.p4.toFixed(1), g.p24.toFixed(1), g.open, g.rej])
+        };
+      }
+
+      function renderAll() {
+        document.querySelectorAll('#dkTabs .dk-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
+        const hasFilter = fySel.value !== 'ALL' || catFilter !== 'ALL' || (!regionSel.disabled && regionSel.value) || (!divSel.disabled && divSel.value) || (!cccSel.disabled && cccSel.value) || probSel.value;
+        resetBtn.hidden = !hasFilter;
+        const rows = getFiltered(false);
+        renderKpis(rows);
+        if (!rows.length) {
+          document.getElementById('dkTableWrap').hidden = true;
+          document.getElementById('dkStatus').hidden = false;
+          document.getElementById('dkStatus').textContent = allRows.length
+            ? 'No Docket KPI rows match the selected filters.'
+            : 'No Docket KPI summary uploaded to the VM yet. Authorized users can click Update to aggregate and publish.';
+          return;
+        }
+        document.getElementById('dkStatus').hidden = true;
+        document.getElementById('dkTableWrap').hidden = false;
+        renderCharts(rows);
+        renderTable(rows);
+      }
+
+      // Wire controls
+      document.getElementById('dkFilterToggle').onclick = () => document.getElementById('dkTop').classList.toggle('open');
+      fySel.onchange = renderAll;
+      regionSel.onchange = () => { divSel.value = ''; cccSel.value = ''; populateSelectors(); renderAll(); };
+      divSel.onchange = () => { cccSel.value = ''; populateSelectors(); renderAll(); };
+      cccSel.onchange = renderAll;
+      probSel.onchange = renderAll;
+      document.querySelectorAll('.dk-seg button').forEach((b) => {
+        b.onclick = () => {
+          catFilter = b.dataset.cat;
+          document.querySelectorAll('.dk-seg button').forEach((x) => x.classList.toggle('active', x === b));
+          populateSelectors();
+          renderAll();
+        };
+      });
+      document.querySelectorAll('#dkTabs .dk-tab').forEach((b) => {
+        b.onclick = () => { activeTab = b.dataset.tab; renderAll(); };
+      });
+      resetBtn.onclick = () => {
+        fySel.value = 'ALL'; catFilter = 'ALL'; probSel.value = '';
+        document.querySelectorAll('.dk-seg button').forEach((x) => x.classList.toggle('active', x.dataset.cat === 'ALL'));
+        if (!regionSel.disabled) regionSel.value = '';
+        if (!divSel.disabled) divSel.value = '';
+        if (!cccSel.disabled) cccSel.value = '';
+        populateSelectors(); renderAll();
+      };
+      document.getElementById('dkExportBtn').onclick = () => {
+        if (!lastExport.rows.length) return;
+        const escC = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+        const csv = [lastExport.headers.map(escC).join(',')].concat(lastExport.rows.map((r) => r.map(escC).join(','))).join('\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        a.download = `docket_kpi_${activeTab}_${fySel.value}.csv`;
+        a.click();
+      };
+
+      // Local Streaming Upload Modal
+      const modal = document.getElementById('dkUploadModal');
+      const fileIn = document.getElementById('dkFileInput');
+      const pubBtn = document.getElementById('dkPublishBtn');
+      const progFill = document.getElementById('dkProgFill');
+      const upStatus = document.getElementById('dkUploadStatus');
+      document.getElementById('dkUploadBtn').onclick = () => modal.classList.add('open');
+      document.getElementById('dkCloseModal').onclick = () => modal.classList.remove('open');
+      document.getElementById('dkCancelModal').onclick = () => modal.classList.remove('open');
+      fileIn.onchange = () => {
+        selectedFile = fileIn.files && fileIn.files[0] ? fileIn.files[0] : null;
+        pubBtn.disabled = !selectedFile;
+        progFill.style.width = '0%';
+        upStatus.textContent = selectedFile ? `Selected ${selectedFile.name} (${(selectedFile.size / 1048576).toFixed(1)} MB)` : 'Waiting for file…';
+      };
+      pubBtn.onclick = async () => {
+        if (!selectedFile) return;
+        pubBtn.disabled = true;
+        try {
+          const agg = Kpi.createAggregator();
+          const CHUNK = 4 * 1024 * 1024;
+          const total = selectedFile.size;
+          let offset = 0, carry = '', first = true, delim = ',', idx = null;
+          while (offset < total) {
+            const slice = selectedFile.slice(offset, Math.min(offset + CHUNK, total));
+            const text = carry + await slice.text();
+            const lines = text.split(/\r?\n/);
+            carry = offset + CHUNK < total ? (lines.pop() || '') : '';
+            for (let i = 0; i < lines.length; i++) {
+              const ln = lines[i];
+              if (!ln) continue;
+              if (first) {
+                first = false;
+                delim = Kpi.detectDelimiter(ln);
+                idx = agg.indexColumns(Kpi.splitLine(ln, delim));
+                if (idx.ccc < 0 || idx.crn < 0 || idx.close < 0) throw new Error('Missing required headers (ccc_code, doc_crn_dt, doc_close_dt).');
+                continue;
+              }
+              agg.addRow(Kpi.splitLine(ln, delim), idx);
+            }
+            offset += CHUNK;
+            const pct = Math.min(100, Math.round((offset / total) * 90));
+            progFill.style.width = pct + '%';
+            upStatus.textContent = `Aggregating locally… ${pct}%`;
+            await new Promise((r) => setTimeout(r, 0));
+          }
+          if (carry && idx) agg.addRow(Kpi.splitLine(carry, delim), idx);
+          const built = agg.finalize();
+          const csvText = Kpi.buildCsv(built.rows);
+          let bodyObj = { csvText, reportDate: new Date().toISOString().slice(0, 10) };
+          if (typeof CompressionStream === 'function') {
+            const cs = new CompressionStream('gzip');
+            const w = cs.writable.getWriter();
+            w.write(new TextEncoder().encode(csvText)); w.close();
+            const buf = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+            let bin = ''; for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+            bodyObj = { csvGzipBase64: btoa(bin), reportDate: bodyObj.reportDate };
+          }
+          upStatus.textContent = `Publishing ${fmtInt(built.rows.length)} summary rows (FY ${built.fys.join(', ')})…`;
+          const res = await fetch('/api/docket-kpi/publish-vm', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(bodyObj)
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok || d.status !== 'success') throw new Error(d.message || ('HTTP ' + res.status));
+          progFill.style.width = '100%';
+          upStatus.textContent = `Done! ${fmtInt(built.meta.totalRows)} dockets → ${fmtInt(d.rows)} summary rows on VM (FY ${built.fys.join(', ')}).`;
+          if (window.mzoDataHub && typeof window.mzoDataHub.refresh === 'function') {
+            await window.mzoDataHub.refresh('CACHE_DOCKET_KPI');
+            const fresh = await window.mzoDataHub.get('CACHE_DOCKET_KPI');
+            if (fresh) {
+              let parsed = parseSummaryCsv(fresh);
+              if (window.MzoScope && typeof window.MzoScope.filterRows === 'function') parsed = window.MzoScope.filterRows(parsed);
+              allRows = parsed; populateSelectors(); renderAll();
+            }
+          }
+        } catch (err) {
+          upStatus.textContent = 'Error: ' + (err.message || String(err));
+          pubBtn.disabled = false;
+        }
+      };
+
+      // Boot sequence (AGENTS.md: await window.mzoSessionReady before office data)
+      async function boot() {
+        if (window.mzoSessionReady) {
+          const ok = await window.mzoSessionReady;
+          if (ok === false) return;
+        }
+        document.getElementById('dkOfflinePill').hidden = navigator.onLine !== false;
+        fetch('/api/docket-kpi/meta', { credentials: 'same-origin' })
+          .then((r) => r.ok ? r.json() : null)
+          .then((m) => { if (m && m.canUpload) document.getElementById('dkUploadBtn').hidden = false; })
+          .catch(() => {});
+        try {
+          if (window.mzoDataHub && typeof window.mzoDataHub.waitForDataset === 'function') {
+            await window.mzoDataHub.waitForDataset('CACHE_DOCKET_KPI');
+          }
+          const csv = window.mzoDataHub ? await window.mzoDataHub.get('CACHE_DOCKET_KPI') : '';
+          let rows = parseSummaryCsv(csv);
+          if (window.MzoScope && typeof window.MzoScope.filterRows === 'function') {
+            rows = window.MzoScope.filterRows(rows);
+          }
+          allRows = rows;
+          populateSelectors();
+          renderAll();
+        } catch (err) {
+          document.getElementById('dkStatus').textContent = 'Could not load Docket KPI summary: ' + (err.message || String(err));
+        }
+      }
+      boot();
+    })();
+  </script>
 </body>
 </html>

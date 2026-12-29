@@ -6484,6 +6484,118 @@ function canUploadEoffice_(user) {
     return flagAuthoYes_(flag);
 }
 
+app.get('/api/docket-kpi/meta', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = isPortalAdmin_(user) || flagAuthoYes_(user['docket-upload-autho'] != null ? user['docket-upload-autho'] : user.docket_upload_autho);
+    let info = null;
+    if (stockAllotmentVmConfigured_()) {
+        try {
+            const zId = userZoneId_(user) || 'malda';
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 3000);
+            const vmRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/manifest.json',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (vmRes && vmRes.ok) {
+                const mf = await vmRes.json().catch(() => null);
+                const ds = mf && mf.datasets ? mf.datasets : {};
+                if (ds.docket_kpi) info = ds.docket_kpi;
+            }
+        } catch (_) {}
+    }
+    return res.json({
+        status: 'success',
+        canUpload,
+        version: info ? info.version || null : null,
+        reportDate: info ? info.reportDate || null : null,
+        updatedAt: info ? info.updatedAt || null : null,
+        stats: info ? { rows: info.rows || 0 } : null,
+        source: 'oracle_vm'
+    });
+});
+
+app.post('/api/docket-kpi/publish-vm', async (req, res) => {
+    if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
+    const user = await resolveDisconnectionUser_(req);
+    const canUpload = isPortalAdmin_(user) || flagAuthoYes_(user['docket-upload-autho'] != null ? user['docket-upload-autho'] : user.docket_upload_autho);
+    if (!canUpload) return res.status(403).json({ status: 'error', message: 'Not authorized to publish Docket KPI.' });
+    if (!stockAllotmentVmConfigured_()) return res.status(503).json({ status: 'error', message: 'Oracle VM is not configured.' });
+    try {
+        let csvText = '';
+        if (req.body && typeof req.body.csvGzipBase64 === 'string' && req.body.csvGzipBase64.length) {
+            csvText = zlib.gunzipSync(Buffer.from(req.body.csvGzipBase64, 'base64')).toString('utf8');
+        } else if (req.body && typeof req.body.csvText === 'string') {
+            csvText = req.body.csvText;
+        }
+        if (!csvText || !csvText.trim()) return res.status(400).json({ status: 'error', message: 'Empty summary CSV payload.' });
+        const firstLine = csvText.split(/\r?\n/)[0].toUpperCase();
+        if (!firstLine.includes('FY') || !firstLine.includes('CCC_CODE') || !firstLine.includes('SUM_MINS')) {
+            return res.status(400).json({ status: 'error', message: 'Invalid Docket KPI summary headers.' });
+        }
+
+        const kpiLib = require('./lib/mzo_docket_kpi');
+        const parseRows = (text) => {
+            const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+            if (lines.length < 2) return [];
+            const hdr = kpiLib.splitLine(lines[0], ',').map((h) => h.trim());
+            const out = [];
+            for (let i = 1; i < lines.length; i++) {
+                const vals = kpiLib.splitLine(lines[i], ',');
+                const o = {};
+                for (let k = 0; k < hdr.length; k++) o[hdr[k]] = vals[k] != null ? vals[k].trim() : '';
+                if (o.FY && o.MONTH && o.CCC_CODE) out.push(o);
+            }
+            return out;
+        };
+
+        const zId = userZoneId_(user) || 'malda';
+        let existing = [];
+        try {
+            const vmCtrl = new AbortController();
+            const vmT = setTimeout(() => vmCtrl.abort(), 8000);
+            const prevRes = await fetch(
+                STOCK_ALLOTMENT_VM_URL + '/data-zones/' + encodeURIComponent(zId) + '/docket_kpi.csv.gz',
+                { signal: vmCtrl.signal }
+            ).finally(() => clearTimeout(vmT));
+            if (prevRes && prevRes.ok) {
+                existing = parseRows(zlib.gunzipSync(Buffer.from(await prevRes.arrayBuffer())).toString('utf8'));
+            }
+        } catch (_) {}
+
+        const incoming = parseRows(csvText);
+        // Merge by FY|MONTH|CCC_CODE|CATEGORY|PROB_TYPE (incoming replaces matching keys, preserves other FYs)
+        const byKey = new Map();
+        const keyOf = (r) => `${r.FY}|${r.MONTH}|${r.CCC_CODE}|${r.CATEGORY}|${r.PROB_TYPE}`;
+        existing.forEach((r) => byKey.set(keyOf(r), r));
+        incoming.forEach((r) => byKey.set(keyOf(r), r));
+        const merged = Array.from(byKey.values());
+        merged.sort((a, b) => {
+            if (a.FY !== b.FY) return a.FY.localeCompare(b.FY);
+            const am = Number(a.MONTH) >= 4 ? Number(a.MONTH) - 4 : Number(a.MONTH) + 8;
+            const bm = Number(b.MONTH) >= 4 ? Number(b.MONTH) - 4 : Number(b.MONTH) + 8;
+            if (am !== bm) return am - bm;
+            return String(a.CCC_CODE).localeCompare(String(b.CCC_CODE)) || String(a.PROB_TYPE).localeCompare(String(b.PROB_TYPE));
+        });
+
+        const finalCsv = kpiLib.buildCsv(merged);
+        const reportDate = String((req.body && req.body.reportDate) || new Date().toISOString().slice(0, 10)).trim();
+        const published = await dualPublishZoneSnapshot_('docket_kpi', finalCsv, reportDate);
+        if (!published) return res.status(502).json({ status: 'error', message: 'VM publish returned empty response.' });
+        return res.json({
+            status: 'success',
+            version: published.version || null,
+            rows: published.rows || merged.length,
+            incomingRows: incoming.length,
+            reportDate: reportDate || published.reportDate || null
+        });
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
 app.get('/api/eoffice/meta', async (req, res) => {
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
     const user = await resolveDisconnectionUser_(req);

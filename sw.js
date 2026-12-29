@@ -148,7 +148,8 @@
 // v524: Mobile clean landing with single Sign In button opening credential/Google bottom sheet
 // v525: Split NSC & Stock chips and lock rotating caption height/width to eliminate layout jerk
 // v526: Merge eOffice uploads by COMPUTER_NO on server instead of replacing entire snapshot
-const CACHE_NAME = 'mzo-reports-cache-v526';
+// v527: Rebuild Docket KPI with VM summary pipeline (FY 24-25/25-26/26-27, Tech/Non-Tech)
+const CACHE_NAME = 'mzo-reports-cache-v527';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
@@ -281,6 +282,8 @@ function isNetworkFirstPath(pathname) {
     pathname === '/summary.html' ||
     pathname === '/pending_load_extension.html' ||
     pathname === '/docket.html' ||
+    pathname === '/docket/kpi.html' ||
+    pathname === '/lib/mzo_docket_kpi.js' ||
     pathname === '/lib/mzo_docket_upload.js' ||
     pathname === '/' ||
     pathname === '/index.html' ||
