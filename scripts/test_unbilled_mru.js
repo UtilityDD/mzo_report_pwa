@@ -191,6 +191,32 @@ function run() {
   ]);
   assert.strictEqual(csv.trim().split(/\n/).length, 2);
 
+  // 9. Uploading QPR then MPR for the same CCC preserves BOTH cycles (never zeroes out the other).
+  writeRawGz('malda', []);
+  vm.publishScopedMru('malda', {
+    uploadedBy: 'tester',
+    rows: [row('6611101', 'CG', 'CGD01QPR', 30, 100, 70)]
+  });
+  vm.publishScopedMru('malda', {
+    uploadedBy: 'tester',
+    rows: [row('6611101', 'CG', 'CGD01MPR', 20, 80, 60)]
+  });
+  stored = readGzRows('malda');
+  assert.strictEqual(stored.length, 2);
+  assert.strictEqual(stored.filter((r) => r.CCC_CODE === '6611101' && r.CYCLE === 'QPR').length, 1);
+  assert.strictEqual(stored.filter((r) => r.CCC_CODE === '6611101' && r.CYCLE === 'MPR').length, 1);
+  assert.deepStrictEqual(trendFor('malda', '2026-12-26', '6611101'), { b: 180, bd: 130, u: 50 });
+
+  // Re-uploading QPR replaces only QPR and keeps MPR intact.
+  vm.publishScopedMru('malda', {
+    uploadedBy: 'tester',
+    rows: [row('6611101', 'CG', 'CGD01QPR', 15, 100, 85)]
+  });
+  stored = readGzRows('malda');
+  assert.strictEqual(stored.length, 2);
+  assert.strictEqual(Number(stored.find((r) => r.CYCLE === 'QPR').UNBILLED_TOTAL), 15);
+  assert.strictEqual(Number(stored.find((r) => r.CYCLE === 'MPR').UNBILLED_TOTAL), 20);
+
   console.log('test_unbilled_mru: all checks passed');
 }
 

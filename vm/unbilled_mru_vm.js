@@ -259,16 +259,25 @@ function publishScopedMru(zoneId, payload) {
   fs.mkdirSync(zoneDir, { recursive: true });
 
   const incomingCccs = new Set();
+  const incomingScopes = new Set();
   for (const r of incomingRows) {
     const c = rowCcc(r);
-    if (c) incomingCccs.add(c);
+    const cyc = String(r.CYCLE || mruParser.detectCycle(r.MRU) || 'OTHER').trim().toUpperCase();
+    if (c) {
+      incomingCccs.add(c);
+      incomingScopes.add(c + '|' + cyc);
+    }
   }
   if (!incomingCccs.size) throw Object.assign(new Error('No valid CCC_CODE in rows.'), { status: 400 });
 
-  // Scoped upsert: drop every stored row for an incoming CCC, including legacy
-  // 2-letter Portion keys, then keep one row per canonical CCC + MRU.
+  // Scoped upsert by (canonical CCC, CYCLE): uploading QPR replaces only QPR for that CCC
+  // and keeps its MPR rows intact (and vice versa). Legacy 2-letter Portion keys are normalized.
   const existing = mruParser.dedupeMruRows(loadExistingRows(z));
-  const kept = existing.filter((r) => !incomingCccs.has(rowCcc(r)));
+  const kept = existing.filter((r) => {
+    const c = rowCcc(r);
+    const cyc = String(r.CYCLE || mruParser.detectCycle(r.MRU) || 'OTHER').trim().toUpperCase();
+    return !incomingScopes.has(c + '|' + cyc);
+  });
   const written = writeUnbilledSnapshot(z, kept.concat(incomingRows), {
     uploadedBy,
     nowIso,

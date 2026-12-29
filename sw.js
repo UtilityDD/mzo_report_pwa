@@ -152,7 +152,8 @@
 // v528: Fix Docket KPI CCC/Division/Region name lookup using MzoScope.parentOfCcc & cccNameOf
 // v529: Exclude Regional Office rows from Division Avg Completion Time bar chart
 // v530: Add Region | Division tabbed toggle to Docket KPI Avg Completion Time bar chart
-const CACHE_NAME = 'mzo-reports-cache-v530';
+// v531: Billing Progress VM scoped upsert by (CCC, CYCLE) so QPR and MPR never overwrite each other
+const CACHE_NAME = 'mzo-reports-cache-v531';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
