@@ -150,7 +150,8 @@
 // v526: Merge eOffice uploads by COMPUTER_NO on server instead of replacing entire snapshot
 // v527: Rebuild Docket KPI with VM summary pipeline (FY 24-25/25-26/26-27, Tech/Non-Tech)
 // v528: Fix Docket KPI CCC/Division/Region name lookup using MzoScope.parentOfCcc & cccNameOf
-const CACHE_NAME = 'mzo-reports-cache-v528';
+// v529: Exclude Regional Office rows from Division Avg Completion Time bar chart
+const CACHE_NAME = 'mzo-reports-cache-v529';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
