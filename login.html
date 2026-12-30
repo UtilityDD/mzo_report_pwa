@@ -1212,7 +1212,26 @@
         <button type="button" class="mzo-login-close" id="mobileLoginClose" aria-label="Close sign in">
           <i class="fas fa-times" aria-hidden="true"></i>
         </button>
-        <div class="login-header">
+
+        <!-- Returning signed-in user panel (shown instead of auto-redirect) -->
+        <div id="returningPanel" hidden style="display:flex;flex-direction:column;gap:14px;text-align:center;">
+          <div style="width:46px;height:46px;margin:0 auto;border-radius:14px;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);display:flex;align-items:center;justify-content:center;color:#10b981;font-size:18px;">
+            <i class="fas fa-check"></i>
+          </div>
+          <div>
+            <div style="font-size:11.5px;color:var(--text-desc);margin-bottom:2px;">Signed in as</div>
+            <h2 id="returningName" style="font-size:20px;margin:0;">Welcome back</h2>
+            <div id="returningOffice" style="font-size:12px;color:var(--text-desc);margin-top:3px;"></div>
+          </div>
+          <button type="button" class="login-btn" id="returningEnterBtn" style="margin-top:4px;">
+            <span>Enter Portal &rarr;</span>
+          </button>
+          <button type="button" id="returningSwitchBtn" style="background:transparent;border:none;color:var(--text-desc);font-size:12.5px;cursor:pointer;text-decoration:underline;padding:4px;">
+            Switch account / Sign in again
+          </button>
+        </div>
+
+        <div class="login-header" id="loginHeader">
           <h2>Sign In</h2>
         </div>
 
@@ -1573,24 +1592,77 @@
         .catch(() => {});
     }
 
-    // A saved flag without a live session used to bounce login ↔ home forever.
+    // Returning signed-in user: keep the landing page visible with a clean Enter Portal CTA
+    // instead of immediately auto-redirecting away.
+    const returningPanel = document.getElementById('returningPanel');
+    const loginHeader = document.getElementById('loginHeader');
+    const returningEnterBtn = document.getElementById('returningEnterBtn');
+    const returningSwitchBtn = document.getElementById('returningSwitchBtn');
+    let hasLiveSession = false;
+
+    function showReturningState(profile) {
+      hasLiveSession = true;
+      const p = profile || {};
+      const displayName = p.Name || p.name || p.Username || p.username || 'Portal User';
+      const office = [p.ccc_code, p.division_code, p.region_code].filter(Boolean)[0] || (String(p.role || '').toLowerCase() === 'admin' ? 'Administrator' : 'Malda Zone');
+      const rName = document.getElementById('returningName');
+      const rOff = document.getElementById('returningOffice');
+      if (rName) rName.textContent = displayName;
+      if (rOff) rOff.textContent = office;
+      if (returningPanel) returningPanel.hidden = false;
+      if (loginHeader) loginHeader.hidden = true;
+      if (loginForm) loginForm.hidden = true;
+      if (googleBox) googleBox.hidden = true;
+      const mobBtn = document.getElementById('mobileSignInBtn');
+      if (mobBtn) {
+        const sp = mobBtn.querySelector('span');
+        if (sp) sp.textContent = 'Enter Portal';
+      }
+    }
+
+    function showSignInFormState() {
+      hasLiveSession = false;
+      if (returningPanel) returningPanel.hidden = true;
+      if (loginHeader) loginHeader.hidden = false;
+      if (loginForm) loginForm.hidden = false;
+      const mobBtn = document.getElementById('mobileSignInBtn');
+      if (mobBtn) {
+        const sp = mobBtn.querySelector('span');
+        if (sp) sp.textContent = 'Sign In';
+      }
+    }
+
+    if (returningEnterBtn) {
+      returningEnterBtn.addEventListener('click', () => {
+        sessionStorage.setItem('mzo_show_docket_briefing', '1');
+        window.location.href = afterLoginPath();
+      });
+    }
+    if (returningSwitchBtn) {
+      returningSwitchBtn.addEventListener('click', () => {
+        localStorage.removeItem('mzo_authenticated');
+        showSignInFormState();
+      });
+    }
+
     if (localStorage.getItem('mzo_authenticated') === 'true') {
-      showAuthTransition();
-      setAuthCopy('Welcome back', 'Restoring your session');
-      setAuthProgress(55);
       fetch('/api/session-check', { credentials: 'same-origin' })
-        .then((res) => {
+        .then(async (res) => {
           if (res.ok) {
-            sessionStorage.setItem('mzo_show_docket_briefing', '1');
-            window.location.href = afterLoginPath();
+            const data = await res.json().catch(() => null);
+            let prof = data && data.profile ? data.profile : null;
+            if (!prof) {
+              try { prof = JSON.parse(localStorage.getItem('mzo_user_profile') || 'null'); } catch (_) {}
+            } else {
+              localStorage.setItem('mzo_user_profile', JSON.stringify(prof));
+            }
+            showReturningState(prof);
             return;
           }
           localStorage.removeItem('mzo_authenticated');
-          hideAuthTransition();
         })
         .catch(() => {
           localStorage.removeItem('mzo_authenticated');
-          hideAuthTransition();
         });
     }
 
@@ -1620,6 +1692,11 @@
     const mobileLoginBackdrop = document.getElementById('mobileLoginBackdrop');
     const closeMobileLogin = () => document.body.classList.remove('mzo-login-open');
     const openMobileLogin = () => {
+      if (hasLiveSession) {
+        sessionStorage.setItem('mzo_show_docket_briefing', '1');
+        window.location.href = afterLoginPath();
+        return;
+      }
       document.body.classList.add('mzo-login-open');
       setTimeout(() => { if (usernameInput && window.innerWidth < 1024) usernameInput.focus(); }, 180);
     };

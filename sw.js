@@ -157,7 +157,8 @@
 // v533: Fix ICDS KPI independence, strict Y/N wiring count, and valid meter number check
 // v534: Fix gzip auto-decompression bug on Docket KPI & eOffice merge reads
 // v535: Remove "Was Withheld" KPI card from NSC page
-const CACHE_NAME = 'mzo-reports-cache-v535';
+// v536: Show landing page to returning signed-in users with clean Enter Portal CTA
+const CACHE_NAME = 'mzo-reports-cache-v536';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
