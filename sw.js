@@ -158,7 +158,7 @@
 // v534: Fix gzip auto-decompression bug on Docket KPI & eOffice merge reads
 // v535: Remove "Was Withheld" KPI card from NSC page
 // v536: Show landing page to returning signed-in users with clean Enter Portal CTA
-const CACHE_NAME = 'mzo-reports-cache-v536';
+const CACHE_NAME = 'mzo-reports-cache-v537';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
