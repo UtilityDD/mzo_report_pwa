@@ -156,7 +156,8 @@
 // v532: Show short Title-Case agency name cleanly under CCC name on Billing Progress
 // v533: Fix ICDS KPI independence, strict Y/N wiring count, and valid meter number check
 // v534: Fix gzip auto-decompression bug on Docket KPI & eOffice merge reads
-const CACHE_NAME = 'mzo-reports-cache-v534';
+// v535: Remove "Was Withheld" KPI card from NSC page
+const CACHE_NAME = 'mzo-reports-cache-v535';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [
