@@ -155,7 +155,8 @@
 // v531: Billing Progress VM scoped upsert by (CCC, CYCLE) so QPR and MPR never overwrite each other
 // v532: Show short Title-Case agency name cleanly under CCC name on Billing Progress
 // v533: Fix ICDS KPI independence, strict Y/N wiring count, and valid meter number check
-const CACHE_NAME = 'mzo-reports-cache-v533';
+// v534: Fix gzip auto-decompression bug on Docket KPI & eOffice merge reads
+const CACHE_NAME = 'mzo-reports-cache-v534';
 
 // Assets to precache during installation (avoid pinning data-hub — it changes with dataset keys)
 const PRECACHE_ASSETS = [

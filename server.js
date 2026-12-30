@@ -6484,6 +6484,13 @@ function canUploadEoffice_(user) {
     return flagAuthoYes_(flag);
 }
 
+function decodeMaybeGzip_(buf) {
+    if (buf && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+        return zlib.gunzipSync(buf).toString('utf8');
+    }
+    return buf ? buf.toString('utf8') : '';
+}
+
 app.get('/api/docket-kpi/meta', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) return res.status(401).json({ status: 'error', message: 'Unauthorized' });
@@ -6561,9 +6568,11 @@ app.post('/api/docket-kpi/publish-vm', async (req, res) => {
                 { signal: vmCtrl.signal }
             ).finally(() => clearTimeout(vmT));
             if (prevRes && prevRes.ok) {
-                existing = parseRows(zlib.gunzipSync(Buffer.from(await prevRes.arrayBuffer())).toString('utf8'));
+                existing = parseRows(decodeMaybeGzip_(Buffer.from(await prevRes.arrayBuffer())));
             }
-        } catch (_) {}
+        } catch (prevErr) {
+            console.error('[docket-kpi] Failed to read existing summary for merge:', prevErr.message);
+        }
 
         const incoming = parseRows(csvText);
         // Merge by FY|MONTH|CCC_CODE|CATEGORY|PROB_TYPE (incoming replaces matching keys, preserves other FYs)
@@ -6589,6 +6598,7 @@ app.post('/api/docket-kpi/publish-vm', async (req, res) => {
             version: published.version || null,
             rows: published.rows || merged.length,
             incomingRows: incoming.length,
+            existingRows: existing.length,
             reportDate: reportDate || published.reportDate || null
         });
     } catch (err) {
@@ -6692,7 +6702,7 @@ app.post('/api/eoffice/publish-vm', async (req, res) => {
                 ).finally(() => clearTimeout(vmT));
                 if (prevRes && prevRes.ok) {
                     const prevBuf = Buffer.from(await prevRes.arrayBuffer());
-                    const prevCsv = zlib.gunzipSync(prevBuf).toString('utf8');
+                    const prevCsv = decodeMaybeGzip_(prevBuf);
                     existingRows = parseCsvRowsLocal(prevCsv);
                 }
             } catch (_) { /* first upload or unreachable: proceed with incoming rows */ }
